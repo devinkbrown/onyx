@@ -17,10 +17,10 @@ import {
   LEGACY_MESSAGES,
   LEGACY_OUTBOX,
   OWNED_MESSAGES,
-  OWNED_OUTBOX,
   QUARANTINE_DECISIONS,
   VAULT_META,
   openVaultV5,
+  purgeLegacyPlaintextStores,
   requestPromise,
   scopedRecordId,
   transactionPromise,
@@ -126,7 +126,6 @@ interface StoredMessage {
   readonly row: OwnedMessageRow;
 }
 interface StoredDecision { readonly id: string; readonly storeName: 'messages' | 'outbox'; readonly legacyId: string; readonly status: 'recovered' | 'discarded'; readonly decidedAt: number }
-interface StoredReviewOutbox { readonly id: string; readonly ownerKey: string; readonly targetKey: string; readonly state: 'quarantined-review'; readonly target: string; readonly text: string; readonly queuedAt: number }
 
 const ROW_TYPES = new Set<VaultRowType>(['msg', 'action', 'notice', 'join', 'part', 'quit', 'kick', 'mode', 'topic', 'nick', 'system', 'error', 'whisper']);
 const PRIVACY = new Set<MessagePrivacy>(['plain', 'dm-ciphertext', 'room-ciphertext']);
@@ -335,6 +334,15 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
           return disposed ? 'unavailable' : failureStatus;
         }
         candidate = opened.database;
+        if (disposed || changedVersion) {
+          candidate.close();
+          if (!disposed) dbStatus = 'unavailable';
+          return 'unavailable';
+        }
+        // Pre-v5 plaintext history/outbox rows are never read; remove them
+        // so a stolen device does not keep them indefinitely. A failure here
+        // does not block the owned stores (it is retried on the next open).
+        await purgeLegacyPlaintextStores(candidate);
         if (disposed || changedVersion) {
           candidate.close();
           if (!disposed) dbStatus = 'unavailable';
@@ -1056,7 +1064,11 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       const ticket = ticketFor(request);
       if (ticket?.scope.kind !== 'account' || ticket.access !== 'read-write') return result(request, 'unavailable');
       if (!request.reviewed || !validText(request.legacyRecordId, 512)) return result(request, 'invalid');
-      const sourceName = request.sourceStore === 'messages' ? LEGACY_MESSAGES : LEGACY_OUTBOX;
+      // Legacy outbox text would be copied into outbox_owned as plaintext with
+      // no policy projection. Only history rows (projected below) are
+      // recoverable; a legacy outbox row can only be discarded.
+      if (request.sourceStore !== 'messages') return result(request, 'invalid');
+      const sourceName = LEGACY_MESSAGES;
       const readTx = transaction([sourceName, QUARANTINE_DECISIONS], 'readonly');
       if (!readTx) return result(request, 'unavailable');
       const readDone = transactionPromise(readTx);
@@ -1075,9 +1087,8 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       const started = now();
       const legacyObject = legacy as Record<string, unknown>;
       let recoveredMessage: StoredMessage | null = null;
-      let recoveredOutbox: StoredReviewOutbox | null = null;
       let recoveryPolicyRevision: string | null = null;
-      if (request.sourceStore === 'messages') {
+      {
         const messageId = validText(legacyObject.id, 512) ? legacyObject.id as MessageId : null;
         const body = typeof legacyObject.body === 'string' ? legacyObject.body : typeof legacyObject.text === 'string' ? legacyObject.text : '';
         const from = typeof legacyObject.from === 'string' ? legacyObject.from : 'unknown';
@@ -1093,24 +1104,14 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
         if (!projected || !checkScheme(ticketFor(request)!, context.scheme)) return result(request, 'invalid');
         const row: OwnedMessageRow = { ...projected, recordId: candidate.recordId };
         recoveredMessage = { id: scopedRecordId(context.ownerKey, row.recordId), ownerKey: context.ownerKey, targetKey: context.targetKey, scheme: context.scheme, row };
-      } else {
-        const admitted = legacyObject.wire_admitted === true || legacyObject.admitted === true || legacyObject.state === 'dispatching' || legacyObject.state === 'delivery-unknown';
-        if (admitted) return result(request, 'invalid');
-        const target = typeof legacyObject.target === 'string' ? legacyObject.target : mapped.conversationId;
-        const text = typeof legacyObject.text === 'string' ? legacyObject.text : '';
-        const queuedAt = validTime(legacyObject.queued_at) ? legacyObject.queued_at : now();
-        if (!validText(target, 512) || !validText(text, MAX_ROW_BODY)) return result(request, 'invalid');
-        const recordId = randomId();
-        recoveredOutbox = { id: scopedRecordId(context.ownerKey, recordId), ownerKey: context.ownerKey, targetKey: context.targetKey, state: 'quarantined-review', target, text, queuedAt };
       }
       if (checkRequest(request) !== 'ready' || !checkScheme(ticketFor(request)!, context.scheme) || (recoveryPolicyRevision !== null && deps.currentPolicyRevision(request.owner, mapped.conversationId) !== recoveryPolicyRevision)) return result(request, 'stale-owner');
-      const tx = transaction([OWNED_MESSAGES, OWNED_OUTBOX, QUARANTINE_DECISIONS], 'readwrite');
+      const tx = transaction([OWNED_MESSAGES, QUARANTINE_DECISIONS], 'readwrite');
       if (!tx) return result(request, 'unavailable');
       const done = transactionPromise(tx);
       try {
         if (checkRequest(request) !== 'ready' || !checkScheme(ticketFor(request)!, context.scheme)) { abort(tx); return result(request, 'stale-owner'); }
         if (recoveredMessage) tx.objectStore(OWNED_MESSAGES).add(recoveredMessage);
-        else if (recoveredOutbox) tx.objectStore(OWNED_OUTBOX).add(recoveredOutbox);
         const decisionRow: StoredDecision = { id: decisionId(request.sourceStore, request.legacyRecordId), storeName: request.sourceStore, legacyId: request.legacyRecordId, status: 'recovered', decidedAt: now() };
         tx.objectStore(QUARANTINE_DECISIONS).add(decisionRow);
         await done;
@@ -1137,11 +1138,13 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       let exists = false;
       try { exists = await requestPromise(readTx.objectStore(storeName).getKey(request.legacyRecordId)) !== undefined; await readDone; } catch { return result(request, 'unavailable'); }
       if (!exists || checkRequest(request) !== 'ready') return result(request, exists ? 'stale-owner' : 'invalid');
-      const tx = transaction(QUARANTINE_DECISIONS, 'readwrite');
+      const tx = transaction([storeName, QUARANTINE_DECISIONS], 'readwrite');
       if (!tx) return result(request, 'unavailable');
       const done = transactionPromise(tx);
       try {
         if (checkRequest(request) !== 'ready') { abort(tx); return result(request, 'stale-owner'); }
+        // Discard really deletes the legacy plaintext row, atomically with the decision.
+        tx.objectStore(storeName).delete(request.legacyRecordId);
         tx.objectStore(QUARANTINE_DECISIONS).add({ id: decisionId(request.sourceStore, request.legacyRecordId), storeName: request.sourceStore, legacyId: request.legacyRecordId, status: 'discarded', decidedAt: now() } satisfies StoredDecision);
         await done;
       } catch { abort(tx); return result(request, 'unavailable'); }

@@ -3,10 +3,18 @@
  * External trust boundary for OGC1 signer keys.
  *
  * The envelope's signer_pub is only a discovery field.  This module resolves
- * it against an authenticated, owner-scoped ODD1 directory and pins the first
- * accepted key in an injectable durable store.  A per-owner promise lane makes
- * first-use pinning linearizable: two simultaneous candidates cannot both be
- * accepted, and a changed/deleted/storage-failed key is always locked.
+ * it against an authenticated, owner-scoped ODD1 directory and an injectable
+ * durable pin store.  Resolution is READ-ONLY: it never writes a pin.
+ *
+ * Trust-on-first-use is limited to genuine first contact.  A signer with no
+ * pin resolves as a `first-use` candidate only when its account has no pin
+ * rows at all; any additional device for an already-known account is locked
+ * (`untrusted-device`) until the user confirms it through explicit device
+ * trust review.  The caller writes a first-use pin with `pinFirstUseSigner`
+ * only after the control message has been authorized (an authorized
+ * E2EE.COMMIT), never for E2EE.KEYPACKAGE.  A per-owner promise lane makes
+ * that write linearizable, and a changed/deleted/storage-failed key is always
+ * locked.
  */
 
 import { fromB64url, toB64url } from './dmCipher';
@@ -29,12 +37,26 @@ export type TrustedGroupSignerPin = {
   signerPub: string;
   /** Tombstone used to distinguish deliberate deletion from first use. */
   deleted?: boolean;
+  /**
+   * How the pin was written: `first-use` (first contact with an account that
+   * had no pins, after an authorized control message) or `user-confirmed`
+   * (explicit device trust review). Older rows carry no provenance.
+   */
+  provenance?: TrustedGroupSignerPinProvenance;
 };
+
+export type TrustedGroupSignerPinProvenance = 'first-use' | 'user-confirmed';
 
 export interface TrustedGroupSignerStore {
   get(account: string, deviceId: string): Promise<TrustedGroupSignerPin | null>;
   put(pin: TrustedGroupSignerPin): Promise<void>;
   delete?(account: string, deviceId: string): Promise<void>;
+  /**
+   * True when any pin row (including a tombstone) exists for the account in
+   * this owner scope. A store without this method is treated as "account
+   * already known", so first-use is never available through it.
+   */
+  hasAnyForAccount?(account: string): Promise<boolean>;
 }
 
 export type TrustedGroupDirectoryValue = {
@@ -99,6 +121,7 @@ export type ResolveResult =
         | 'bad-signature'
         | 'key-changed'
         | 'trust-store-unavailable'
+        | 'untrusted-device'
         | 'legacy-ogc1';
       account?: string;
       deviceId?: string;
@@ -225,7 +248,11 @@ async function withOwnerLane<T>(owner: string, work: () => Promise<T>): Promise<
   }
 }
 
-/** Resolve and first-use-pin one externally trusted group signer. */
+/**
+ * Resolve one externally trusted group signer. Never writes a pin: an unpinned
+ * device of an account with no pins resolves as `trust: 'first-use'` and the
+ * caller decides (after authorization) whether to call `pinFirstUseSigner`.
+ */
 export async function resolveTrustedGroupControl(
   input: ResolveTrustedGroupControlInput,
 ): Promise<ResolveResult> {
@@ -332,11 +359,17 @@ export async function resolveTrustedGroupControl(
       };
     }
 
+    // No pin for this device. First-use is only for first contact: an account
+    // that already has any pin row must have every new device confirmed.
+    let accountKnown: boolean;
     try {
-      await input.store.put({ account, deviceId, signerPub: wire.b64 });
+      accountKnown = input.store.hasAnyForAccount
+        ? await input.store.hasAnyForAccount(account)
+        : true;
     } catch {
       return { status: 'locked', reason: 'trust-store-unavailable', account, deviceId };
     }
+    if (accountKnown) return { status: 'locked', reason: 'untrusted-device', account, deviceId };
     return {
       status: 'verified',
       trust: 'first-use',
@@ -347,6 +380,47 @@ export async function resolveTrustedGroupControl(
       deviceId,
     };
   });
+}
+
+/**
+ * Write a first-use pin for a resolution that was `trust: 'first-use'`. Call
+ * only after the control message has been authorized (never for KEYPACKAGE).
+ * Re-checks, inside the owner lane, that the device is still unpinned and that
+ * the account still has no pins, so a concurrent first contact cannot add a
+ * second device for the same account.
+ */
+export async function pinFirstUseSigner(
+  store: TrustedGroupSignerStore,
+  resolution: { account: string; deviceId: string; directoryKey: string },
+): Promise<'pinned' | 'already-pinned' | 'blocked'> {
+  const account = canonicalAccount(resolution.account);
+  const deviceId = resolution.deviceId;
+  const signer = fromB64url(resolution.directoryKey);
+  if (!account || !validDeviceId(deviceId) || !signer || signer.byteLength !== 32
+    || toB64url(signer) !== resolution.directoryKey || !store.hasAnyForAccount) return 'blocked';
+  return withOwnerLane(`first-use\u0000${account}`, async () => {
+    try {
+      const pin = await store.get(account, deviceId);
+      if (pin) return pin.deleted !== true && pin.signerPub === resolution.directoryKey ? 'already-pinned' : 'blocked';
+      if (await store.hasAnyForAccount!(account)) return 'blocked';
+      await store.put({ account, deviceId, signerPub: resolution.directoryKey, provenance: 'first-use' });
+      return 'pinned';
+    } catch {
+      return 'blocked';
+    }
+  });
+}
+
+/**
+ * Run a pin-store write for `account` inside the same per-account lane that
+ * `pinFirstUseSigner` uses. Explicit device-trust confirmation and tombstones
+ * go through here so a concurrent first-use pin cannot observe "no pins for
+ * this account" while another device of that account is being written.
+ */
+export async function withAccountPinLane<T>(account: string, work: () => Promise<T>): Promise<T> {
+  const canonical = canonicalAccount(account);
+  if (!canonical) throw new Error('invalid-account');
+  return withOwnerLane(`first-use\u0000${canonical}`, work);
 }
 
 /** Small in-memory store used by focused tests and embedders with their own IDB seam. */
@@ -366,6 +440,11 @@ export function createInMemoryTrustedGroupSignerStore(options: { delayMs?: numbe
     async put(pin) {
       await wait();
       pins.set(key(pin.account, pin.deviceId), { ...pin });
+    },
+    async hasAnyForAccount(account) {
+      await wait();
+      for (const pin of pins.values()) if (pin.account === account) return true;
+      return false;
     },
     async delete(account, deviceId) {
       await wait();

@@ -17,7 +17,7 @@ import { RoomEpochKeyring } from '../../src/lib/e2ee/groupKeyring';
 import { GroupSession, type VerifiedGroupEpochMaterial } from '../../src/lib/e2ee/groupSession';
 import { createGroupControlSessionAdapter, type GroupControlSessionAdapter, type GroupControlAdapterOutcome, type GroupControlAppliedEvidence } from '../../src/lib/e2ee/groupControlSessionAdapter';
 import { decodeGroupDeviceDirectoryEntry, deriveGroupDeviceId, encodeGroupDeviceDirectoryEntry, type GroupDeviceDirectorySnapshot } from '../../src/lib/e2ee/groupDeviceDirectory';
-import type { TrustedGroupSignerPin } from '../../src/lib/e2ee/trustedGroupSigner';
+import { withAccountPinLane, type TrustedGroupSignerPin } from '../../src/lib/e2ee/trustedGroupSigner';
 import { ENVELOPE_PREFIX, MULTI_ENVELOPE_PREFIX, fromB64url, isValidDmEnvelope, openDmWithDeviceKey, toB64url } from '../../src/lib/e2ee/dmCipher';
 import { openGroupMessage, parseGroupEnvelope } from '../../src/lib/e2ee/groupEnvelope';
 import { isValidP256UncompressedPublicKey } from '../../src/lib/e2ee/groupDeviceDirectory';
@@ -348,6 +348,30 @@ function renewLease(db: IDBDatabase, key: IDBValidKey, nonce: string, now: numbe
     tx.oncomplete = () => resolve(renewed ? now + 30_000 : null); tx.onerror = tx.onabort = () => resolve(null);
   });
 }
+/**
+ * True when any row key in `store` starts with `prefix`. Uses a key cursor that
+ * jumps straight to the prefix (no IDBKeyRange global needed), so it reads at
+ * most two keys.
+ */
+function hasKeyPrefix(db: IDBDatabase, store: string, prefix: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction;
+    try { tx = db.transaction(store, 'readonly'); } catch (error) { reject(error); return; }
+    const req = tx.objectStore(store).openKeyCursor();
+    let found = false; let jumped = false;
+    req.onsuccess = () => {
+      const cursor = req.result; if (!cursor) return;
+      const key = cursor.key;
+      if (typeof key === 'string' && key < prefix && !jumped) { jumped = true; cursor.continue(prefix); return; }
+      if (typeof key !== 'string' && !jumped) { jumped = true; cursor.continue(prefix); return; }
+      found = typeof key === 'string' && key.startsWith(prefix);
+    };
+    req.onerror = () => reject(req.error ?? new Error('idb-request'));
+    tx.oncomplete = () => resolve(found);
+    tx.onerror = () => reject(tx.error ?? new Error('idb-transaction'));
+    tx.onabort = () => reject(tx.error ?? new Error('idb-abort'));
+  });
+}
 function backupUsage(db: IDBDatabase, scope: string): Promise<{ count: number; bytes: number } | null> {
   return new Promise((resolve) => {
     let tx: IDBTransaction; try { tx = db.transaction('epoch-backups', 'readonly'); } catch { resolve(null); return; }
@@ -363,7 +387,12 @@ function backupUsage(db: IDBDatabase, scope: string): Promise<{ count: number; b
     tx.oncomplete = () => resolve(failed ? null : { count, bytes }); tx.onerror = tx.onabort = () => resolve(null);
   });
 }
-function openPrivateDatabase(factory: IDBFactory | null): Promise<PrivateDB | null> {
+/**
+ * `onClosed` fires once when the open handle stops being usable: another tab
+ * asked to upgrade/delete the database (versionchange) or the browser closed
+ * the connection abnormally (close). The caller must drop its cached handle.
+ */
+function openPrivateDatabase(factory: IDBFactory | null, onClosed?: (closed: IDBDatabase) => void): Promise<PrivateDB | null> {
   if (!factory) return Promise.resolve(null);
   return new Promise((resolve) => {
     let settled = false;
@@ -378,7 +407,10 @@ function openPrivateDatabase(factory: IDBFactory | null): Promise<PrivateDB | nu
       const db = request.result;
       if (settled) { db.close(); return; }
       if (db.version !== DB_VERSION || STORES.some((store) => !db.objectStoreNames.contains(store))) { db.close(); finish(null); return; }
-      db.onversionchange = () => db.close();
+      let closed = false;
+      const markClosed = () => { if (closed) return; closed = true; try { db.close(); } catch { /* already closed */ } onClosed?.(db); };
+      db.onversionchange = markClosed;
+      db.onclose = markClosed;
       finish({ db, durable: true });
     };
     request.onerror = () => finish(null);
@@ -406,7 +438,9 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     readonly commitHashHex: string; readonly escrowState: 'accepted' | 'history-only' }>();
   const retiredOwners = new Set<string>();
   const verifiedForkCandidates = new Map<string, { owner: OwnerSnapshot; priorEpoch: number; priorHash: Uint8Array; commitHash: Uint8Array }>();
-  const bootstrapCandidates = new Map<string, { readonly owner: OwnerSnapshot; readonly conversationId: ConversationId; readonly room: string; readonly preview: BootstrapPreview; readonly mappingRevision: string; readonly directoryRevision: string; readonly membershipDigestHex: string; readonly priorHashHex: string; readonly expiresAt: number; approved: boolean }>();
+  const bootstrapCandidates = new Map<string, { readonly owner: OwnerSnapshot; readonly conversationId: ConversationId; readonly room: string; readonly preview: BootstrapPreview; readonly mappingRevision: string; readonly directoryRevision: string; readonly membershipDigestHex: string; readonly priorHashHex: string; readonly expiresAt: number; approved: boolean;
+    /** First-contact signer (unpinned until the approved commit is authorized). */
+    readonly firstUse: { readonly accountId: string; readonly deviceId: string; readonly signerPub: string } | null }>();
   const portablePreviews = new Map<string, { readonly owner: OwnerSnapshot; readonly grantRef: symbol | null; readonly selectionRef: string | null; readonly checkpointRef: symbol; readonly expiresAt: number; readonly payload: PortableGroupBackup; readonly epochKey: Uint8Array; readonly signerPublicKey: Uint8Array; readonly preview: PortableBackupPreview; timer: ReturnType<typeof setTimeout> | null }>();
   const approvedHistoryCheckpoints = new Map<symbol, { networkId: string; accountId: string; owner: OwnerSnapshot; expiresAt: number }>();
   const ingressReceipts = new Map<symbol, { owner: OwnerSnapshot; evidence: GroupControlAppliedEvidence; outcome: GroupControlAdapterOutcome }>();
@@ -414,7 +448,6 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
   let adapterOwner: OwnerSnapshot | null = null;
   let ingestTail: Promise<void> = Promise.resolve();
   let ingestQueued = 0;
-  const sharedAgreements = new Map<symbol, CryptoKey>();
   const workspaceLocalKeys = new Map<string, CryptoKey>();
   const intentMacKeys = new Map<string, CryptoKey>();
   const authorLeases = new Map<{ isCurrent: () => boolean; release: () => void }, OwnerSnapshot>();
@@ -508,7 +541,15 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
   async function ensureDB(): Promise<PrivateDB | null> {
     if (disposed) return null;
     if (db) return db;
-    opening ??= openPrivateDatabase(deps.indexedDB);
+    opening ??= openPrivateDatabase(deps.indexedDB, (closed) => {
+      if (db?.db !== closed) return;
+      // Drop the closed handle so the next ensureDB reopens instead of
+      // throwing InvalidStateError forever, rebind the group adapter's pin
+      // store, and tell the UI (a newer build may need a reload).
+      db = null; opening = null;
+      if (groupAdapter) { void groupAdapter.destroy(); groupAdapter = null; adapterOwner = null; }
+      if (!disposed) deps.onReadiness?.(deps.ownerSnapshot(), 'unavailable');
+    });
     const pending = opening;
     const opened = await pending; opening = null;
     if (disposed) { opened?.db.close(); return null; }
@@ -775,7 +816,13 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       return true;
     } catch { return false; }
   }
-  async function providerVerifiedDirectory(context: { schemaVersion: 1; requestId: RequestId; owner: OwnerSnapshot; conversationId: ConversationId }): Promise<VerifiedGroupDirectory | null> {
+  /**
+   * `firstUse` admits exactly one unpinned signer: a first-contact commit
+   * author whose account has no pins, while its authorization is evaluated.
+   * Every other remote device still needs a pin.
+   */
+  async function providerVerifiedDirectory(context: { schemaVersion: 1; requestId: RequestId; owner: OwnerSnapshot; conversationId: ConversationId },
+    firstUse?: { accountId: string; deviceId: string; signerPub: string }): Promise<VerifiedGroupDirectory | null> {
     const owner = context.owner;
     if (!owner.accountId || !await ensureIdentity(owner) || !active(owner)) return null;
     const facts = deps.roomMembershipFacts(owner, context.conversationId);
@@ -818,6 +865,13 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
           // local tombstone pin: it is excluded from recipients (it receives no
           // new epoch keys). An unpinned or mismatched device still fails closed.
           if (active(owner) && pin?.deleted === true && pin.account.toLowerCase() === account && pin.deviceId === row.deviceId) { removed.push(row.deviceId); continue; }
+          const firstUseMatch = !pin && !!firstUse && firstUse.accountId.toLowerCase() === account && firstUse.deviceId === row.deviceId
+            && firstUse.signerPub === signer
+            && await hasKeyPrefix(privateDb.db, 'trusted-signers', `${scope}\0${account}\0`).then((known) => !known, () => false);
+          if (firstUseMatch && active(owner)) {
+            devices.push({ accountId, deviceId: row.deviceId, signerPublicKey: parsed.signerPub.slice(), wrapPublicKey: parsed.encryptionPub.slice(), trusted: true });
+            continue;
+          }
           if (!active(owner) || !pin || pin.deleted === true || pin.account.toLowerCase() !== account || pin.deviceId !== row.deviceId || pin.signerPub !== signer) return null;
         }
         devices.push({ accountId, deviceId: row.deviceId, signerPublicKey: parsed.signerPub.slice(), wrapPublicKey: parsed.encryptionPub.slice(), trusted: true });
@@ -933,6 +987,14 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
         if (!active(owner)) throw new Error('stale-owner');
         if (prior) await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { ...prior, deleted: true });
       },
+      // First-use is only for first contact: any pin row (or tombstone) for
+      // the account in this scope makes every further device need review.
+      async hasAnyForAccount(account: string): Promise<boolean> {
+        if (!privateDb || !active(owner)) throw new Error('trusted-store-unavailable');
+        const known = await hasKeyPrefix(privateDb.db, 'trusted-signers', `${stableScope(owner, local.deviceId)}\0${account}\0`);
+        if (!active(owner)) throw new Error('stale-owner');
+        return known;
+      },
     };
     groupAdapter = createGroupControlSessionAdapter({
       ...(owner.accountId ? { localIdentity: { account: owner.accountId, deviceId: local.deviceId } } : {}),
@@ -1029,7 +1091,8 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
         if (!validParent && !session && !initialSession) {
           const localIdentity = identity;
           const directoryRevision = deps.directoryRevision(owner, conversationId);
-          const verifiedDirectory = await providerVerifiedDirectory({ schemaVersion: 1, requestId: requestId(), owner, conversationId });
+          const verifiedDirectory = await providerVerifiedDirectory({ schemaVersion: 1, requestId: requestId(), owner, conversationId },
+            candidate.firstUseSignerPub ? { accountId: candidate.fromAccount, deviceId: candidate.fromDevice, signerPub: candidate.firstUseSignerPub } : undefined);
           const stagedDigest = localIdentity && owner.accountId && verifiedDirectory ? await buildMembershipDigest({ networkId: String(owner.networkId), priorEpoch,
             priorCommitHash: candidate.commit.priorCommitHash, localAccount: String(owner.accountId), localDeviceId: localIdentity.deviceId, directory: verifiedDirectory! }) : null;
           if (!active(owner) || !localIdentity || !directoryRevision || !verifiedDirectory
@@ -1053,7 +1116,8 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
             signerAccountId: candidate.fromAccount as AccountId, signerDeviceId: candidate.fromDevice, signerFingerprint: fingerprint,
             recipientDeviceId: localIdentity.deviceId, historyVerified: false };
           bootstrapCandidates.set(previewRef, { owner: Object.freeze({ ...owner }), conversationId, room: candidate.room, preview,
-            mappingRevision, directoryRevision, membershipDigestHex: hex(candidate.commit.membershipDigest), priorHashHex: hex(candidate.commit.priorCommitHash), expiresAt: Date.now() + 5 * 60_000, approved: false });
+            mappingRevision, directoryRevision, membershipDigestHex: hex(candidate.commit.membershipDigest), priorHashHex: hex(candidate.commit.priorCommitHash), expiresAt: Date.now() + 5 * 60_000, approved: false,
+            firstUse: candidate.firstUseSignerPub ? { accountId: candidate.fromAccount, deviceId: candidate.fromDevice, signerPub: candidate.firstUseSignerPub } : null });
           stagedDigest.fill(0);
           while (bootstrapCandidates.size > 16) bootstrapCandidates.delete(bootstrapCandidates.keys().next().value!);
           return 'checkpoint-required';
@@ -1300,20 +1364,6 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
           && currentPeer.deviceId === peer.deviceId ? { ...peer, directoryRevision: targetDirectoryRevision } : null;
       } catch { return null; }
     },
-    async establishKeyAgreement(input) {
-      if (!isValidP256UncompressedPublicKey(input.peerPublicKey) || !active(input.owner) || !deps.authorizePurpose({ owner: input.owner, purpose: 'establish-key-agreement' }) || !await ensureIdentity(input.owner)) return null;
-      try {
-        const peer = await crypto.subtle.importKey('raw', cryptoBytes(input.peerPublicKey), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-        const raw = await crypto.subtle.deriveBits({ name: 'ECDH', public: peer }, identity!.wrapping.privateKey, 256);
-        if (!active(input.owner)) { new Uint8Array(raw).fill(0); return null; }
-        const key = await crypto.subtle.importKey('raw', cryptoBytes(new Uint8Array(raw)), { name: 'HKDF' }, false, ['deriveKey']);
-        new Uint8Array(raw).fill(0);
-        if (!active(input.owner)) return null;
-        const handle = Symbol('private-shared-key'); sharedAgreements.set(handle, key);
-        while (sharedAgreements.size > 128) sharedAgreements.delete(sharedAgreements.keys().next().value as symbol);
-        return { publicKey: new Uint8Array(await crypto.subtle.exportKey('raw', identity!.wrapping.publicKey)), sharedKeyHandle: handle };
-      } catch { return null; }
-    },
   };
   /**
    * Explicit device trust (no automatic or first-use trust).
@@ -1365,12 +1415,16 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const privateDb = await ensureDB(); const scope = stableScope(owner, identity.deviceId);
     if (!privateDb || !scope || !active(owner)) return 'blocked';
     const key = `${scope}\0${saved.accountId}\0${saved.deviceId}`;
-    const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
-    if (!active(owner)) return 'blocked';
-    if (prior) return prior.deleted !== true && prior.signerPub === saved.signerB64 ? 'already-pinned' : 'blocked';
-    try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account: saved.accountId, deviceId: saved.deviceId, signerPub: saved.signerB64 } satisfies TrustedGroupSignerPin); }
-    catch { return 'blocked'; }
-    return active(owner) ? 'pinned' : 'blocked';
+    // Same per-account lane as first-use pinning, so a first-contact pin for
+    // another device of this account cannot interleave with this write.
+    return withAccountPinLane(saved.accountId, async () => {
+      const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
+      if (!active(owner)) return 'blocked' as const;
+      if (prior) return prior.deleted !== true && prior.signerPub === saved.signerB64 ? 'already-pinned' as const : 'blocked' as const;
+      try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account: saved.accountId, deviceId: saved.deviceId, signerPub: saved.signerB64, provenance: 'user-confirmed' } satisfies TrustedGroupSignerPin); }
+      catch { return 'blocked' as const; }
+      return active(owner) ? 'pinned' as const : 'blocked' as const;
+    }).catch(() => 'blocked' as const);
   }
   async function tombstoneDevicePin(owner: OwnerSnapshot, accountId: string, deviceId: string): Promise<boolean> {
     if (!active(owner) || !/^[A-Za-z0-9_.-]{1,32}$/u.test(deviceId) || !/^[A-Za-z0-9_.@-]{1,64}$/u.test(accountId) || !await ensureIdentity(owner, false) || !identity) return false;
@@ -1381,10 +1435,12 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const privateDb = await ensureDB(); const scope = identity ? stableScope(owner, identity.deviceId) : null;
     if (!row || !privateDb || !scope || !active(owner)) return false;
     const key = `${scope}\0${account}\0${deviceId}`;
-    const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
-    try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account, deviceId, signerPub: prior?.signerPub ?? row.directoryKey ?? '', deleted: true } satisfies TrustedGroupSignerPin); }
-    catch { return false; }
-    return active(owner);
+    return withAccountPinLane(account, async () => {
+      const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
+      try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account, deviceId, signerPub: prior?.signerPub ?? row.directoryKey ?? '', deleted: true } satisfies TrustedGroupSignerPin); }
+      catch { return false; }
+      return active(owner);
+    }).catch(() => false);
   }
   async function isTrustedDevicePinned(owner: OwnerSnapshot, accountId: AccountId, deviceId: string): Promise<boolean> {
     if (!active(owner) || !/^[A-Za-z0-9_.-]{1,32}$/u.test(deviceId) || !/^[A-Za-z0-9_.@-]{1,64}$/u.test(accountId)
@@ -2049,7 +2105,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const facts = deps.roomMembershipFacts(owner, saved.conversationId);
     if (!facts?.joined || !facts.complete || facts.mappingRevision !== saved.mappingRevision
       || deps.directoryRevision(owner, saved.conversationId) !== saved.directoryRevision) return false;
-    const verifiedDirectory = await providerVerifiedDirectory({ ...input.context, conversationId: saved.conversationId });
+    const verifiedDirectory = await providerVerifiedDirectory({ ...input.context, conversationId: saved.conversationId }, saved.firstUse ?? undefined);
     const parentEpoch = saved.preview.epoch - 1;
     const parentHash = fromHex(saved.priorHashHex);
     const digest = verifiedDirectory && owner.accountId && parentHash
@@ -2226,7 +2282,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
   const workspacePurpose = (purpose: string): boolean => /^(?:draft:[A-Za-z0-9_.:-]{1,128}|outbox:[A-Za-z0-9_.:_-]{1,128}|scheduled:[A-Za-z0-9_-]{1,96}:[1-9][0-9]{0,8}|accepted-control:[^\u0000-\u001f\u007f]{1,256}:[0-9]{1,12}|epoch-escrow:#[^\s\u0000-\u001f\u007f]{1,128}:[0-9]{1,10}:[a-f0-9]{64}|private-backup:[A-Za-z0-9_.:-]{1,128})$/u.test(purpose);
   async function workspaceCrypt(input: { context: { schemaVersion: 1; requestId: RequestId; owner: OwnerSnapshot }; grant: WorkspaceOwnerGrant; conversationId: ConversationId; exactBinding?: string; purpose: string; bytes: Uint8Array; opening: boolean }): Promise<LocalCryptoResult> {
     const { context, grant } = input;
-    if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength > MAX_LOCAL_BYTES || !workspacePurpose(input.purpose)) return { kind: 'invalid' };
+    if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength > (input.opening ? MAX_LOCAL_BYTES + 28 : MAX_LOCAL_BYTES) || !workspacePurpose(input.purpose)) return { kind: 'invalid' };
     if (!localRequestCurrent(context) || !workspaceGrantValid(grant)) return { kind: 'stale-owner' };
     const resolvedTarget = deps.canonicalWorkspaceTarget
       ? deps.canonicalWorkspaceTarget(context, grant, input.conversationId)
@@ -2552,7 +2608,6 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       if (identity && stableScope(owner, identity.deviceId) === identity.scope) {
         registeredScopes.delete(identity.scope); identity = null;
       }
-      sharedAgreements.clear();
       deps.onReadiness?.(owner, 'stale');
     },
     async retire(owner?: OwnerSnapshot): Promise<void> {
@@ -2567,11 +2622,11 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       if (!owner || identity && stableScope(owner, identity.deviceId) === identity.scope) identity = null;
       workspaceLocalKeys.clear(); intentMacKeys.clear(); for (const value of historicalKeyrings.values()) value.clear(); historicalKeyrings.clear();
       for (const ref of [...portablePreviews.keys()]) clearPortablePreview(ref); approvedHistoryCheckpoints.clear();
-      for (const value of historicalAccepted.values()) wipeEvidence(value.evidence); historicalAccepted.clear(); sharedAgreements.clear();
+      for (const value of historicalAccepted.values()) wipeEvidence(value.evidence); historicalAccepted.clear();
       historyCheckpointBindings.clear();
       db?.db.close(); db = null;
       deps.onReadiness?.(owner ?? deps.ownerSnapshot(), 'stale');
     },
-    dispose(): void { disposed = true; generation++; releaseAuthorLeases(); authoring.dispose(); recovery.dispose(); identity = null; workspaceLocalKeys.clear(); intentMacKeys.clear(); for (const value of historicalKeyrings.values()) value.clear(); historicalKeyrings.clear(); historyCheckpointBindings.clear(); for (const ref of [...portablePreviews.keys()]) clearPortablePreview(ref); approvedHistoryCheckpoints.clear(); for (const value of historicalAccepted.values()) wipeEvidence(value.evidence); historicalAccepted.clear(); sharedAgreements.clear(); for (const receipt of ingressReceipts.values()) wipeEvidence(receipt.evidence); ingressReceipts.clear(); for (const accepted of acceptedCommits.values()) wipeEvidence(accepted.evidence); acceptedCommits.clear(); bootstrapCandidates.clear(); for (const fork of verifiedForkCandidates.values()) { fork.priorHash.fill(0); fork.commitHash.fill(0); } verifiedForkCandidates.clear(); for (const session of sessions.values()) session.destroy(); sessions.clear(); if (groupAdapter) void groupAdapter.destroy(); groupAdapter = null; db?.db.close(); db = null; },
+    dispose(): void { disposed = true; generation++; releaseAuthorLeases(); authoring.dispose(); recovery.dispose(); identity = null; workspaceLocalKeys.clear(); intentMacKeys.clear(); for (const value of historicalKeyrings.values()) value.clear(); historicalKeyrings.clear(); historyCheckpointBindings.clear(); for (const ref of [...portablePreviews.keys()]) clearPortablePreview(ref); approvedHistoryCheckpoints.clear(); for (const value of historicalAccepted.values()) wipeEvidence(value.evidence); historicalAccepted.clear(); for (const receipt of ingressReceipts.values()) wipeEvidence(receipt.evidence); ingressReceipts.clear(); for (const accepted of acceptedCommits.values()) wipeEvidence(accepted.evidence); acceptedCommits.clear(); bootstrapCandidates.clear(); for (const fork of verifiedForkCandidates.values()) { fork.priorHash.fill(0); fork.commitHash.fill(0); } verifiedForkCandidates.clear(); for (const session of sessions.values()) session.destroy(); sessions.clear(); if (groupAdapter) void groupAdapter.destroy(); groupAdapter = null; db?.db.close(); db = null; },
   };
 }

@@ -262,6 +262,168 @@ describe('Packet-B group control session adapter', () => {
     expect(sessionForRoom).not.toHaveBeenCalled();
   });
 
+  it('never writes a pin for a KEYPACKAGE from a new directory device', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const keyPackage = await signGroupControlPayload({
+      routing: { channel: '#room', kind: 'key-package', fromAccount: 'alice', fromDevice: value.deviceId },
+      epoch: 1, body: new TextEncoder().encode('public-key-package'), signerPub: value.signer.publicRaw, privateKey: value.signer.privateKey,
+    });
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: () => true,
+    });
+    await expect(adapter.accept(`:server E2EE.KEYPACKAGE #room alice ${value.deviceId} :${keyPackage}`)).resolves.toMatchObject({ status: 'ignored', reason: 'key-package' });
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+  });
+
+  it('leaves no pin when a first-contact COMMIT is unauthorized or awaits a checkpoint', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const authorize = vi.fn(async (_candidate: VerifiedGroupCommitCandidate) => false);
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: authorize,
+    });
+    await expect(adapter.accept(value.commitLine)).resolves.toMatchObject({ status: 'rejected', reason: 'author-unauthorized' });
+    expect(authorize.mock.calls[0]?.[0].firstUseSignerPub).toBe(toB64url(value.signer.publicRaw));
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+
+    const checkpointStore = createInMemoryTrustedGroupSignerStore();
+    const checkpoint = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: checkpointStore,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: () => 'checkpoint-required',
+    });
+    await expect(checkpoint.accept(value.commitLine)).resolves.toMatchObject({ status: 'queued' });
+    expect(await checkpointStore.get('alice', value.deviceId)).toBeNull();
+  });
+
+  it('pins a genuine first-contact signer with first-use provenance only after authorization and pair verification', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    let pinnedDuringAuthorization: unknown = 'unset';
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey,
+      onVerifiedCommit: async () => { pinnedDuringAuthorization = await store.get('alice', value.deviceId); return true; },
+    });
+    await adapter.accept(value.commitLine);
+    expect(pinnedDuringAuthorization).toBeNull();
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    await expect(adapter.accept(value.welcomeLine)).resolves.toMatchObject({ status: 'applied' });
+    expect(await store.get('alice', value.deviceId)).toMatchObject({ signerPub: toB64url(value.signer.publicRaw), provenance: 'first-use' });
+  });
+
+  it('locks a COMMIT from a new device of an account that already has a pin, without authorizing or pinning it', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    await store.put({ account: 'alice', deviceId: 'knowndevice', signerPub: toB64url(bytes(9)), provenance: 'user-confirmed' });
+    const authorize = vi.fn(async () => true);
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: authorize,
+    });
+    await expect(adapter.accept(value.commitLine)).resolves.toMatchObject({ status: 'locked', reason: 'trust-failed' });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+  });
+
+  it('never first-use pins a new device of the local user\'s own account on a server-asserted authorization', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const authorize = vi.fn(async () => true as const);
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: authorize,
+      localIdentity: { account: 'Alice', deviceId: 'phone' },
+    });
+    // Own account has zero pins and a live session; the commit is authorized.
+    await expect(adapter.accept(value.commitLine)).resolves.toMatchObject({ status: 'queued' });
+    await expect(adapter.accept(value.welcomeLine)).resolves.toMatchObject({ status: 'queued', reason: 'epoch-gap' });
+    expect(authorize).toHaveBeenCalled();
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    expect(value.session.epoch).toBe(0n);
+    await adapter.destroy(); value.session.destroy();
+  });
+
+  it('writes no first-use pin until the authorized pair has verified', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: () => true,
+    });
+    // Authorized commit, welcome never arrives: nothing is pinned.
+    await expect(adapter.accept(value.commitLine)).resolves.toMatchObject({ status: 'queued' });
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    // A welcome whose membership digest does not match the commit fails to apply: still nothing pinned.
+    const bad = await signedWelcome(value, { membershipDigest: bytes(8) });
+    const result = await adapter.accept(bad.line);
+    expect(result.status).not.toBe('applied');
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    expect(value.session.epoch).toBe(0n);
+    await adapter.destroy(); value.session.destroy();
+  });
+
+  it('refuses to install the epoch when the first-use pin is blocked at apply time', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const escrow = vi.fn();
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => value.session, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, onVerifiedCommit: () => true, onVerifiedEpochMaterial: escrow,
+    });
+    await expect(adapter.accept(value.commitLine)).resolves.toMatchObject({ status: 'queued' });
+    // Another device of the account is confirmed before the welcome arrives.
+    await store.put({ account: 'alice', deviceId: 'otherdevice', signerPub: toB64url(bytes(9)), provenance: 'user-confirmed' });
+    await expect(adapter.accept(value.welcomeLine)).resolves.toMatchObject({ status: 'locked', reason: 'trust-failed' });
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    expect(value.session.epoch).toBe(0n);
+    expect(escrow).not.toHaveBeenCalled();
+    await adapter.destroy(); value.session.destroy();
+  });
+
+  it('does not adopt a bootstrapped session when the approved first-use pin is blocked', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    const adopt = vi.fn(() => true);
+    let approved = false;
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => null, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, localIdentity: { account: 'alice', deviceId: 'phone' },
+      adoptBootstrappedSession: adopt, onVerifiedCommit: () => approved ? true : 'checkpoint-required',
+    });
+    await adapter.accept(value.commitLine);
+    await adapter.accept(value.welcomeLine);
+    await store.put({ account: 'alice', deviceId: 'otherdevice', signerPub: toB64url(bytes(9)), provenance: 'user-confirmed' });
+    approved = true;
+    const result = await adapter.retryPendingBootstrap([...value.preparedCommit.commitHash].map((byte) => byte.toString(16).padStart(2, '0')).join(''));
+    expect(result).toMatchObject({ status: 'locked', reason: 'trust-failed' });
+    expect(adopt).not.toHaveBeenCalled();
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    await adapter.destroy(); value.session.destroy();
+  });
+
+  it('pins an approved own-account checkpoint signer with first-use provenance after bootstrap verifies', async () => {
+    const value = await fixture();
+    const store = createInMemoryTrustedGroupSignerStore();
+    let approved = false;
+    const adopted: GroupSession[] = [];
+    const adapter = createGroupControlSessionAdapter({
+      sessionForRoom: () => null, directoryForAccount: () => value.directory, trustedSignerStore: store,
+      recipientPrivateKeyFor: () => value.recipient.privateKey, localIdentity: { account: 'alice', deviceId: 'phone' },
+      adoptBootstrappedSession: (session) => { adopted.push(session); return true; },
+      onVerifiedCommit: () => approved ? true : 'checkpoint-required',
+    });
+    await adapter.accept(value.commitLine);
+    await adapter.accept(value.welcomeLine);
+    expect(await store.get('alice', value.deviceId)).toBeNull();
+    approved = true;
+    await expect(adapter.retryPendingBootstrap([...value.preparedCommit.commitHash].map((byte) => byte.toString(16).padStart(2, '0')).join(''))).resolves.toMatchObject({ status: 'applied' });
+    expect(await store.get('alice', value.deviceId)).toMatchObject({ signerPub: toB64url(value.signer.publicRaw), provenance: 'first-use' });
+    adopted[0]?.destroy(); await adapter.destroy(); value.session.destroy();
+  });
+
   it('returns locked outcomes for malformed, legacy, incomplete, and trust failures', async () => {
     const value = await fixture();
     await expect(value.adapter.accept('not an E2EE control')).resolves.toMatchObject({ status: 'ignored' });

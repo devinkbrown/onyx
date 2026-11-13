@@ -207,7 +207,8 @@ function decodePayload(bytes: Uint8Array, row: StoredRow): PersistedPayload | nu
 
 export function createScheduledCustody(deps: ScheduledCustodyDependencies) {
   let disposed = false;
-  let opening: ReturnType<typeof openVaultV5> | null = null;
+  let opening: Promise<IDBDatabase | null> | null = null;
+  let vault: IDBDatabase | null = null;
   const activeRequests = new Set<RequestId>();
   const requestOwners = new Map<RequestId, OwnerSnapshot>();
   type VolatileEntry = { readonly owner: OwnerSnapshot; readonly context: RequestContext; readonly operationId: string; readonly clientIntentId: RequestId; readonly conversationId: ConversationId;
@@ -342,11 +343,64 @@ export function createScheduledCustody(deps: ScheduledCustodyDependencies) {
       if (rows.size === 0) volatileByOwner.delete(key);
     }
   }
+  /**
+   * Shared vault connection. A non-ready open (blocked upgrade, deadline,
+   * error) is never cached, so the next call retries; a handle closed by
+   * versionchange or an abnormal close is dropped so the next call reopens
+   * instead of throwing InvalidStateError for the rest of the session.
+   */
   async function database(): Promise<IDBDatabase | null> {
     if (!deps.indexedDB || disposed) return null;
-    opening ??= openVaultV5({ indexedDB: deps.indexedDB });
-    const result = await opening;
-    return !disposed && result.kind === 'ready' ? result.database : null;
+    if (vault) return vault;
+    const factory = deps.indexedDB;
+    const pending = opening ??= (async () => {
+      let opened: IDBDatabase | null = null;
+      const result = await openVaultV5({ indexedDB: factory, onVersionChange: () => { if (vault === opened) vault = null; } });
+      if (result.kind !== 'ready') return null;
+      opened = result.database;
+      if (disposed) { opened.close(); return null; }
+      const handle = opened;
+      await scrubLegacyRows(handle);
+      if (disposed) { handle.close(); return null; }
+      handle.addEventListener('close', () => { if (vault === handle) vault = null; });
+      vault = handle;
+      return handle;
+    })().finally(() => { if (opening === pending) opening = null; });
+    return await pending;
+  }
+  /**
+   * Legacy (pre-v5) scheduled rows carry plaintext bodies and can never be
+   * dispatched or reviewed. Keep only an owner stub so the aggregate held
+   * count stays visible, and drop every other field (the plaintext). Rows
+   * without a usable id are deleted. Bounded like scanOwned; failures are
+   * ignored and retried on the next open.
+   */
+  function scrubLegacyRows(db: IDBDatabase): Promise<void> {
+    return new Promise((resolve) => {
+      let tx: IDBTransaction;
+      try { tx = db.transaction(SCHEDULED, 'readwrite'); } catch { resolve(); return; }
+      let count = 0;
+      const request = tx.objectStore(SCHEDULED).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || ++count > MAX_SCAN_ROWS) return;
+        const value: unknown = cursor.value;
+        const id = typeof (value as { id?: unknown })?.id === 'string' ? (value as { id: string }).id : '';
+        if (!decodeRow(value, id)) {
+          const rawOwner = (value as { ownerKey?: unknown })?.ownerKey;
+          const ownerKey = typeof rawOwner === 'string' && rawOwner.length <= 512 ? rawOwner : null;
+          const keys = value && typeof value === 'object' ? Object.keys(value) : [];
+          const alreadyStub = keys.every((key) => key === 'id' || key === 'ownerKey' || key === 'legacy');
+          try {
+            if (!id || cursor.key !== id) cursor.delete();
+            else if (!alreadyStub) cursor.update(ownerKey === null ? { id, legacy: 'scrubbed' } : { id, ownerKey, legacy: 'scrubbed' });
+          } catch { /* leave the row for the next open */ }
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => resolve();
+    });
   }
   async function readRow(db: IDBDatabase, id: string): Promise<StoredRow | null> {
     const tx = db.transaction(SCHEDULED, 'readonly');
@@ -876,7 +930,7 @@ async function readInputBytes(inputRef: string, context: RequestContext, ticket:
     }
   }
   function dispose(): void {
-    disposed = true; opening = null; activeRequests.clear(); requestOwners.clear();
+    disposed = true; opening = null; vault?.close(); vault = null; activeRequests.clear(); requestOwners.clear();
     for (const ref of createAdmissions.keys()) retireCreateAdmission(ref);
     for (const rows of volatileByOwner.values()) for (const row of rows.values()) wipeVolatile(row);
     volatileByOwner.clear(); volatileBytes = 0;

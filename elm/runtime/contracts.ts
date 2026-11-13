@@ -420,7 +420,6 @@ export interface PrivateIdentity {
   getMediaPublicIdentity(input: { readonly owner: OwnerSnapshot; readonly conversationId: ConversationId; readonly requestId: RequestId; readonly callRef: MediaCallRef }): Promise<{ readonly deviceId: string; readonly ecdhPublicRaw: Uint8Array; readonly signingPublicRaw: Uint8Array; readonly directoryRevision: string } | null>;
   verifyMediaPeerBinding(input: { readonly owner: OwnerSnapshot; readonly conversationId: ConversationId; readonly requestId: RequestId; readonly callRef: MediaCallRef; readonly peerNick: string; readonly attachmentId: Uint8Array; readonly ecdhPublicRaw: Uint8Array; readonly signingPublicRaw: Uint8Array; readonly handshakeTranscript: Uint8Array; readonly signature: Uint8Array }): Promise<{ readonly accountId: AccountId; readonly deviceId: string; readonly directoryRevision: string } | null>;
   verifyTrustedDevice(input: { readonly owner: OwnerSnapshot; readonly accountId: AccountId; readonly deviceId: string; readonly proof: Uint8Array }): Promise<boolean>;
-  establishKeyAgreement(input: { readonly owner: OwnerSnapshot; readonly accountId: AccountId; readonly peerPublicKey: Uint8Array }): Promise<{ readonly publicKey: Uint8Array; readonly sharedKeyHandle: symbol } | null>;
 }
 export interface RuntimeFactoryContext {
   readonly ownerSnapshot: () => OwnerSnapshot;

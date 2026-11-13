@@ -35,6 +35,7 @@ import {
   type VerifiedGroupEpochMaterial,
 } from './groupSession';
 import {
+  pinFirstUseSigner,
   resolveTrustedGroupControl,
   type ResolveResult,
   type TrustedGroupSignerDirectory,
@@ -98,7 +99,14 @@ export type GroupControlAppliedEvidence = {
   readonly acceptedSignerPublicKey?: Uint8Array;
   readonly acceptedSignerTrust?: 'first-use' | 'pinned';
 };
-export type VerifiedGroupCommitCandidate = { readonly room: string; readonly fromAccount: string; readonly fromDevice: string; readonly commit: GroupCommit; readonly commitHash: Uint8Array };
+export type VerifiedGroupCommitCandidate = { readonly room: string; readonly fromAccount: string; readonly fromDevice: string; readonly commit: GroupCommit; readonly commitHash: Uint8Array;
+  /**
+   * Present only for genuine first contact: the signer verified against the
+   * authenticated directory but is not pinned yet, and its account has no
+   * pins. The authorizer may treat exactly this signer as provisionally
+   * trusted; the adapter writes the `first-use` pin only after it returns true.
+   */
+  readonly firstUseSignerPub?: string };
 
 function zeroCommitRecord(record: GroupCommit): void {
   record.priorCommitHash.fill(0);
@@ -163,6 +171,13 @@ type SafePart = {
   resolution: SafeVerifiedResolution;
   checkpointRequired?: boolean;
   checkpointExpiresAt?: number;
+  /**
+   * Set on a `first-use` commit once its author is authorized for first
+   * contact (an outright authorized remote account, or an explicitly approved
+   * checkpoint). The `first-use` pin is written only after the pair's
+   * commit/welcome has fully verified, immediately before the state swap.
+   */
+  firstUseApproved?: boolean;
 };
 
 type PendingPair = {
@@ -557,11 +572,50 @@ export function createGroupControlSessionAdapter(
     return outcome('rejected', 'commit-apply-failed', pair);
   }
 
+  /**
+   * Per-pair first-use gate. A `first-use` commit that was approved for first
+   * contact is pinned only here: after the welcome opened and the session has
+   * verified the commit, its key commitment and membership, and immediately
+   * before the state swap (GroupSession calls the epoch-material hook at that
+   * point). A blocked pin aborts the pair's signal, so the session returns
+   * before installing the epoch, nothing is escrowed, and no bootstrapped
+   * session is adopted. A first-use commit that was never approved is not
+   * pinned here either.
+   */
+  type FirstUseGate = { readonly signal: AbortSignal; blocked: boolean; admit(): Promise<boolean>; dispose(): void };
+  function firstUseGate(commit: SafePart): FirstUseGate {
+    const local = new AbortController();
+    const relay = () => local.abort();
+    if (abortController.signal.aborted) local.abort();
+    else abortController.signal.addEventListener('abort', relay, { once: true });
+    let admitted: Promise<boolean> | null = null;
+    const gate: FirstUseGate = {
+      signal: local.signal,
+      blocked: false,
+      admit() {
+        admitted ??= (async () => {
+          if (commit.resolution.trust !== 'first-use' || commit.firstUseApproved !== true) return true;
+          let result: 'pinned' | 'already-pinned' | 'blocked';
+          try { result = await pinFirstUseSigner(options.trustedSignerStore, commit.resolution); }
+          catch { result = 'blocked'; }
+          if (result !== 'blocked') return true;
+          gate.blocked = true;
+          local.abort();
+          return false;
+        })();
+        return admitted;
+      },
+      dispose() { abortController.signal.removeEventListener('abort', relay); },
+    };
+    return gate;
+  }
+
   async function bootstrapOpenedPair(
     pair: PendingPair,
     commit: SafePart,
     welcome: SafePart,
     opened: OpenedGroupWelcome,
+    gate: FirstUseGate,
   ): Promise<GroupControlAdapterOutcome> {
     const localAccount = options.localIdentity?.account
       ?? canonicalAccount(welcome.routing.toAccount ?? '');
@@ -577,6 +631,7 @@ export function createGroupControlSessionAdapter(
     if (!localAccount || !localDevice) return outcome('rejected', 'welcome-stage-failed', pair);
     if (destroyed) return outcome('ignored', 'destroyed', pair);
     const escrow = async (material: VerifiedGroupEpochMaterial) => {
+      if (!await gate.admit()) return;
       if (!options.onVerifiedEpochMaterial) return;
       const record = pair.commit ? decodeGroupCommit(pair.commit.body) ?? decodeGroupCommit(new TextDecoder().decode(pair.commit.body)) : null;
       if (!record) throw new Error('invalid-commit');
@@ -603,7 +658,7 @@ export function createGroupControlSessionAdapter(
           room: pair.room,
           account: localAccount,
           deviceId: localDevice,
-          signal: abortController.signal,
+          signal: gate.signal,
           onVerifiedEpochMaterial: escrow,
         });
       } else {
@@ -617,16 +672,27 @@ export function createGroupControlSessionAdapter(
           account: localAccount,
           deviceId: localDevice,
           expectedEpoch: pair.epoch,
-          signal: abortController.signal,
+          signal: gate.signal,
           onVerifiedEpochMaterial: escrow,
         });
       }
     } catch {
+      if (gate.blocked && !destroyed) return outcome('locked', 'trust-failed', pair);
       return destroyed
         ? outcome('ignored', 'destroyed', pair)
         : outcome('rejected', 'commit-apply-failed', pair);
     }
-    if (!bootstrapped.ok) return await mapSessionResult(bootstrapped, pair);
+    if (!bootstrapped.ok) {
+      if (gate.blocked && !destroyed) return outcome('locked', 'trust-failed', pair);
+      return await mapSessionResult(bootstrapped, pair);
+    }
+    if (gate.blocked || !await gate.admit()) {
+      // Defensive: a session that verified without reaching the hook is
+      // still pinned (or refused) before it can be adopted.
+      if (!bootstrapped.session.isDestroyed) bootstrapped.session.destroy();
+      zeroApplyResult(bootstrapped);
+      return destroyed ? outcome('ignored', 'destroyed', pair) : outcome('locked', 'trust-failed', pair);
+    }
     let adopted = false;
     try {
       if (options.adoptBootstrappedSession) {
@@ -722,9 +788,10 @@ export function createGroupControlSessionAdapter(
       consumeAndZeroOpenedWelcome(opened);
       return outcome('ignored', 'destroyed', pair);
     }
+    const gate = firstUseGate(commit);
     try {
       if (!session) {
-        return await bootstrapOpenedPair(pair, commit, welcome, opened);
+        return await bootstrapOpenedPair(pair, commit, welcome, opened, gate);
       }
       if (session.applyVerifiedPair) {
         const applied = await session.applyVerifiedPair({
@@ -733,8 +800,9 @@ export function createGroupControlSessionAdapter(
           welcomeRouting: welcome.routing,
           commitResolution: commit.resolution,
           commitRouting: commit.routing,
-          signal: abortController.signal,
+          signal: gate.signal,
           onVerifiedEpochMaterial: async (material) => {
+            if (!await gate.admit()) return;
             if (!options.onVerifiedEpochMaterial) return;
             const record = decodeGroupCommit(commit.body) ?? decodeGroupCommit(new TextDecoder().decode(commit.body));
             if (!record) throw new Error('invalid-commit');
@@ -753,6 +821,13 @@ export function createGroupControlSessionAdapter(
               record.membershipDigest.fill(0); record.newEpochKeyCommitment.fill(0); }
           },
         });
+        if (gate.blocked && !destroyed) { zeroApplyResult(applied); return outcome('locked', 'trust-failed', pair); }
+        if (applied.ok && !await gate.admit()) {
+          // Unreachable with GroupSession (the hook always runs before the
+          // swap); kept so a session double cannot skip the pin decision.
+          zeroApplyResult(applied);
+          return outcome('locked', 'trust-failed', pair);
+        }
         const result = await mapSessionResult(applied, pair);
         zeroApplyResult(applied);
         return result;
@@ -763,7 +838,7 @@ export function createGroupControlSessionAdapter(
       // stage+apply one transaction and removes any pending welcome on error.
       let staged: GroupSessionApplyResult;
       try {
-        staged = await session.stageVerifiedWelcome(opened, welcome.resolution, welcome.routing, abortController.signal);
+        staged = await session.stageVerifiedWelcome(opened, welcome.resolution, welcome.routing, gate.signal);
       } catch {
         return destroyed
           ? outcome('ignored', 'destroyed', pair)
@@ -778,15 +853,19 @@ export function createGroupControlSessionAdapter(
       }
       zeroApplyResult(staged);
       if (destroyed) return outcome('ignored', 'destroyed', pair);
-      const applied = await session.applyVerifiedCommit(commit.resolution, commit.routing, abortController.signal);
+      // The welcome verified against the commit; pin before the commit applies.
+      if (!await gate.admit()) return destroyed ? outcome('ignored', 'destroyed', pair) : outcome('locked', 'trust-failed', pair);
+      const applied = await session.applyVerifiedCommit(commit.resolution, commit.routing, gate.signal);
       const result = await mapSessionResult(applied, pair);
       zeroApplyResult(applied);
       return result;
     } catch {
+      if (gate.blocked && !destroyed) return outcome('locked', 'trust-failed', pair);
       return destroyed
         ? outcome('ignored', 'destroyed', pair)
         : outcome('rejected', 'commit-apply-failed', pair);
     } finally {
+      gate.dispose();
       consumeAndZeroOpenedWelcome(opened);
     }
   }
@@ -833,12 +912,17 @@ export function createGroupControlSessionAdapter(
       let authorization: boolean | 'checkpoint-required' = false;
       if (record && commitHash && expiresAt > Date.now() && options.onVerifiedCommit) {
         try { authorization = await options.onVerifiedCommit({ room: entry.room, fromAccount: checkpointCommit.routing.fromAccount,
-          fromDevice: checkpointCommit.routing.fromDevice, commit: record, commitHash }); } catch { authorization = false; }
+          fromDevice: checkpointCommit.routing.fromDevice, commit: record, commitHash,
+          ...(checkpointCommit.resolution.trust === 'first-use' ? { firstUseSignerPub: checkpointCommit.resolution.directoryKey } : {}) }); } catch { authorization = false; }
       }
       commitHash?.fill(0);
       if (record) { record.priorCommitHash.fill(0); record.commitId.fill(0); record.membershipDigest.fill(0); record.newEpochKeyCommitment.fill(0); }
       if (expiresAt <= Date.now()) { zeroPendingEntry(entry.key); return outcome('ignored', 'evicted', entry); }
       if (authorization !== true || (bootstrapApprovals.get(hashHex) ?? 0) <= Date.now()) return outcome('queued', 'epoch-gap', entry);
+      if (destroyed) return outcome('ignored', 'destroyed', entry);
+      // The user approved this exact checkpoint commit: a first-use signer may
+      // now be pinned, but only once the pair verifies (see processPair).
+      if (checkpointCommit.resolution.trust === 'first-use') checkpointCommit.firstUseApproved = true;
     }
     pending.delete(entry.key);
     const readyCommit = entry.commit;
@@ -946,6 +1030,8 @@ export function createGroupControlSessionAdapter(
     }
 
     let checkpointRequired = false;
+    let firstUseApproved = false;
+    const localAccount = options.localIdentity ? canonicalAccount(options.localIdentity.account) : null;
     if (delivery.command === 'E2EE.COMMIT' && !canonicalCommitBody(resolution.parts.body)) {
       zeroResolution(resolution);
       return outcome('rejected', 'invalid-commit', initial);
@@ -970,19 +1056,29 @@ export function createGroupControlSessionAdapter(
           return outcome('ignored', 'destroyed', initial);
         }
         let authorized: boolean | 'checkpoint-required' = false;
-        try { authorized = commitHash !== null ? await options.onVerifiedCommit({ room: delivery.channel, fromAccount: delivery.fromAccount, fromDevice: delivery.fromDevice, commit: record, commitHash }) : false; }
+        try { authorized = commitHash !== null ? await options.onVerifiedCommit({ room: delivery.channel, fromAccount: delivery.fromAccount, fromDevice: delivery.fromDevice, commit: record, commitHash,
+          ...(resolution.trust === 'first-use' ? { firstUseSignerPub: resolution.directoryKey } : {}) }) : false; }
         catch { authorized = false; }
         commitHash?.fill(0);
         zeroCommitRecord(record);
         if (destroyed) { zeroResolution(resolution); return outcome('ignored', 'destroyed', initial); }
         if (!authorized) { zeroResolution(resolution); return outcome('rejected', 'author-unauthorized', initial); }
         checkpointRequired = authorized === 'checkpoint-required';
+        if (authorized === true && resolution.trust === 'first-use') {
+          // A new device on the local user's OWN account is never trusted on
+          // a server-asserted authorization alone (op mode, membership and the
+          // server's device list are all server facts). It must go through
+          // the user-approved checkpoint before it can be pinned.
+          if (localAccount !== null && canonicalAccount(delivery.fromAccount) === localAccount) checkpointRequired = true;
+          else firstUseApproved = true;
+        }
       } else if (record) zeroCommitRecord(record);
     }
 
     const pair = pairKey(delivery);
     const part = controlPart(delivery, resolution);
     if (delivery.command === 'E2EE.COMMIT' && checkpointRequired) { part.checkpointRequired = true; part.checkpointExpiresAt = Date.now() + 5 * 60_000; }
+    else if (delivery.command === 'E2EE.COMMIT' && firstUseApproved) part.firstUseApproved = true;
     zeroResolution(resolution);
     const currentInFlight = inFlight.get(pair.key);
     if (currentInFlight) {

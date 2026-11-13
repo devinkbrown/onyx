@@ -326,6 +326,83 @@ describe('private crypto provider group authoring wiring', () => {
       expect(await provider.isTrustedDevicePinned(liveOwner, 'alice' as AccountId, remoteDeviceId!)).toBe(false);
     } finally { provider.dispose(); }
   });
+  it('never auto-pins a server-added device for a peer that already has a pin; DM sealing stays closed (crypto-storage-1)', async () => {
+    const indexedDB = new IDBFactory();
+    const dm = 'bob' as ConversationId;
+    const enrolled: { current: { deviceId: string } | null } = { current: null };
+    const makeDevice = async () => {
+      const signer = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
+      const wrapping = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+      const signerPub = new Uint8Array(await crypto.subtle.exportKey('raw', signer.publicKey));
+      const encryptionPub = new Uint8Array(await crypto.subtle.exportKey('raw', wrapping.publicKey));
+      const publicKey = encodeGroupDeviceDirectoryEntry({ signerPub, encryptionPub })!;
+      const deviceId = (await deriveGroupDeviceId(publicKey))!;
+      return { signer, signerPub, deviceId, record: { account: 'bob', deviceId, algorithm: 'onyx-ogc1-v1', publicKey, directoryKey: toB64url(signerPub),
+        trusted: true, legacy: false, entry: { signerPub: signerPub.slice(), encryptionPub: encryptionPub.slice() } } };
+    };
+    const known = await makeDevice();
+    const rogue = await makeDevice();
+    let bobDevices = [known.record];
+    const snapshot = (): GroupDeviceDirectorySnapshot => ({ account: 'bob', devices: bobDevices, trusted: bobDevices,
+      bySigner: new Map(bobDevices.map((record) => [record.directoryKey, record])) });
+    const provider = createPrivateCryptoProvider({
+      ...baseDeps({}), indexedDB,
+      ensureRegisteredDevice: async (_candidate, deviceId) => { enrolled.current = { deviceId }; return true; },
+      conversationPolicy: (_owner, target) => target === dm ? { revision: 'dm-policy-v1', encryption: 'dm-required', eligible: true, room: null, epoch: null } : null,
+      resolvePeerConversation: (candidate, target) => target === dm ? { owner: candidate, conversationId: dm, canonicalTarget: 'bob', accountId: 'bob' as AccountId,
+        mappingGeneration: 1, routingRevision: 'route-v1', source: 'authenticated-server' } : null,
+      authenticatedDirectory: async (candidate, accountId) => accountId === 'bob'
+        ? { owner: candidate, accountId, revision: `bob:${bobDevices.length}`, provenance: 'authenticated-exact-server', trusted: false, snapshot: snapshot() } : null,
+      conversationForRoom: (_owner, target) => target === '#room' ? room : null,
+      authorizeRemoteGroupAuthor: () => true,
+    });
+    const pinRow = (deviceId: string) => new Promise<unknown>((resolve, reject) => {
+      const open = indexedDB.open('onyx-elm-private');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const tx = database.transaction('trusted-signers', 'readonly');
+        const req = tx.objectStore('trusted-signers').get(`account\0net\0alice\0${enrolled.current!.deviceId}\0bob\0${deviceId}`);
+        req.onsuccess = () => { database.close(); resolve(req.result ?? null); };
+        req.onerror = () => { database.close(); reject(req.error); };
+      };
+    });
+    const writePin = (deviceId: string, signerPub: string) => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('onyx-elm-private');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const database = open.result;
+        const tx = database.transaction('trusted-signers', 'readwrite');
+        tx.objectStore('trusted-signers').put({ account: 'bob', deviceId, signerPub, provenance: 'user-confirmed' },
+          `account\0net\0alice\0${enrolled.current!.deviceId}\0bob\0${deviceId}`);
+        tx.oncomplete = () => { database.close(); resolve(); };
+        tx.onerror = () => { database.close(); reject(tx.error); };
+      };
+    });
+    const seal = () => provider.privateIdentity.encryptForConversation({ owner, conversationId: dm, requestId: 'dmSealRequest'.padEnd(24, '0') as RequestContext['requestId'],
+      plaintext: new TextEncoder().encode('hello bob') });
+    try {
+      expect(await provider.ensureEnrolledIdentity(owner)).toBe(true);
+      await writePin(known.deviceId, known.record.directoryKey);
+      expect(await seal()).not.toBeNull();
+
+      // Hostile server: lists a rogue device for bob and delivers validly signed controls from it.
+      bobDevices = [known.record, rogue.record];
+      const keyPackage = await signGroupControlPayload({ routing: { channel: '#room', kind: 'key-package', fromAccount: 'bob', fromDevice: rogue.deviceId },
+        epoch: 1, body: new TextEncoder().encode('public-key-package'), signerPub: rogue.signerPub, privateKey: rogue.signer.privateKey });
+      const commitPayload = await signGroupControlPayload({ routing: { channel: '#room', kind: 'commit', fromAccount: 'bob', fromDevice: rogue.deviceId },
+        epoch: 1, body: new Uint8Array(64).fill(3), signerPub: rogue.signerPub, privateKey: rogue.signer.privateKey });
+      const ctx = context('rogueIngest');
+      await provider.groupProviders.ingestGroupControl({ context: ctx, line: `:server E2EE.KEYPACKAGE #room bob ${rogue.deviceId} :${keyPackage}` });
+      const commitOutcome = await provider.groupProviders.ingestGroupControl({ context: ctx, line: `:server E2EE.COMMIT #room bob ${rogue.deviceId} :${commitPayload}` });
+      expect(commitOutcome.status).toBe('locked');
+
+      expect(await pinRow(rogue.deviceId)).toBeNull();
+      expect(await seal()).toBeNull();
+      // Explicit trust review is the only way in.
+      expect(await pinRow(known.deviceId)).toMatchObject({ provenance: 'user-confirmed' });
+    } finally { provider.dispose(); }
+  });
   it('pins a member device only after an explicit fingerprint review and confirm (fix G)', async () => {
     const enrolled: { current: { deviceId: string; signer: Uint8Array; wrap: Uint8Array } | null } = { current: null };
     const bobPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);

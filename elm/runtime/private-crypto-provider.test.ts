@@ -250,6 +250,60 @@ describe('private crypto provider', () => {
     dmSealed.bytes?.fill(0); dmOpened.bytes?.fill(0); provider.dispose();
   });
 
+  it('drops a private DB handle closed by versionchange, reports unavailable, and reopens on next use', async () => {
+    const indexedDB = new IDBFactory();
+    let current: OwnerSnapshot = { ...owner, accountId: 'alice' as AccountId };
+    const readiness: string[] = [];
+    const provider = createPrivateCryptoProvider({ ...deps(), indexedDB,
+      ownerSnapshot: () => current, isCurrent: (candidate) => candidate.ownerRef === current.ownerRef,
+      async ensureRegisteredDevice() { return true; },
+      onReadiness: (_owner, state) => { readiness.push(state); } });
+    try {
+      expect(await provider.ensureEnrolledIdentity(current)).toBe(true);
+      expect(readiness.at(-1)).toBe('ready');
+      // Another tab deletes the database: the old handle must close (not block it).
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.deleteDatabase('onyx-elm-private');
+        req.onsuccess = () => resolve(); req.onerror = () => reject(req.error);
+        req.onblocked = () => reject(new Error('blocked by a stale handle'));
+      });
+      expect(readiness).toContain('unavailable');
+      // A new owner needs the DB again: it must reopen and durably persist, not reuse the closed handle.
+      current = { ...owner, accountId: 'bob' as AccountId, ownerRef: 'owner-bob' as OwnerSnapshot['ownerRef'] };
+      readiness.length = 0;
+      expect(await provider.ensureEnrolledIdentity(current)).toBe(true);
+      expect(readiness.at(-1)).toBe('ready');
+    } finally { provider.dispose(); }
+  });
+
+  it('exposes no raw ECDH key-agreement entry point over the long-term wrapping key', () => {
+    const provider = createPrivateCryptoProvider(deps());
+    try {
+      expect('establishKeyAgreement' in provider.privateIdentity).toBe(false);
+    } finally { provider.dispose(); }
+  });
+
+  it('opens a workspace seal at the exact MAX_LOCAL_BYTES boundary (seal/open size limits are per mode)', async () => {
+    const workspaceScope = { kind: 'guest' as const, networkId: owner.networkId, accountId: null, physicalRef: owner.physicalRef!,
+      workspaceRef: 'workspace-boundary', installationDeviceId: 'install-boundary', localWorkspaceEpoch: 1 };
+    const grant: WorkspaceOwnerGrant = { scope: workspaceScope, stableLocalOwnerKey: localOwnerStableKey(workspaceScope), ref: Symbol('workspace-grant') };
+    const provider = createPrivateCryptoProvider({ ...deps(), validateWorkspaceGrant: (candidate) => candidate === grant });
+    const context = { schemaVersion: 1 as const, requestId: '0123456789abcdef0123456789abcdef' as never, owner };
+    try {
+      const max = new Uint8Array(1024 * 1024).fill(7);
+      const sealed = await provider.sealWorkspaceLocal({ context, grant, conversationId: 'room-1' as never, purpose: 'draft:boundary', plaintext: max });
+      expect(sealed.kind).toBe('sealed');
+      expect(sealed.bytes!.byteLength).toBe(1024 * 1024 + 28);
+      const opened = await provider.openWorkspaceLocal({ context, grant, conversationId: 'room-1' as never, purpose: 'draft:boundary', ciphertext: sealed.bytes! });
+      expect(opened.kind).toBe('opened');
+      expect(opened.bytes!.byteLength).toBe(1024 * 1024);
+      const tooLarge = await provider.sealWorkspaceLocal({ context, grant, conversationId: 'room-1' as never, purpose: 'draft:boundary', plaintext: new Uint8Array(1024 * 1024 + 1) });
+      expect(tooLarge.kind).toBe('invalid');
+      const tooLargeOpen = await provider.openWorkspaceLocal({ context, grant, conversationId: 'room-1' as never, purpose: 'draft:boundary', ciphertext: new Uint8Array(1024 * 1024 + 29) });
+      expect(tooLargeOpen.kind).toBe('invalid');
+    } finally { provider.dispose(); }
+  });
+
   it('keeps selected local custody usable after live-owner retirement while refusing live enrollment', async () => {
     const input = deps();
     const workspaceGrant: WorkspaceOwnerGrant = {
