@@ -28,7 +28,7 @@ roster model =
                 div [ class "onyx-empty-small" ] [ text "—" ]
 
             Just name ->
-                case Dict.get (String.toLower name) model.channels of
+                case Dict.get (App.ircCaseKey model name) model.channels of
                     Nothing ->
                         div [ class "onyx-empty-small" ] [ text "—" ]
 

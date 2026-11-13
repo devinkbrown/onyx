@@ -72,7 +72,7 @@ thread model =
                     ]
 
             Just name ->
-                case Dict.get (String.toLower name) model.channels of
+                case Dict.get (App.ircCaseKey model name) model.channels of
                     Nothing ->
                         div [ class "onyx-empty" ]
                             [ p [] [ text "Choose a conversation from Rooms." ] ]
@@ -98,7 +98,7 @@ thread model =
                                         |> List.take win.rendered
 
                                 dividerId =
-                                    Dict.get (String.toLower channel.name) model.viewUnreadDividerId
+                                    Dict.get (App.ircCaseKey model channel.name) model.viewUnreadDividerId
 
                                 parents =
                                     App.threadParentIds channel.messages
@@ -140,12 +140,12 @@ thread model =
                                         [ button
                                             [ class "onyx-earlier-button"
                                             , onClick App.ThreadShowEarlier
-                                            , disabled (Set.member (String.toLower channel.name) model.historyLoading || (win.hiddenBefore == 0 && model.connection /= App.Live))
+                                            , disabled (Set.member (App.ircCaseKey model channel.name) model.historyLoading || (win.hiddenBefore == 0 && model.connection /= App.Live))
                                             , attribute "aria-label"
                                                 (if win.hiddenBefore > 0 then "Show earlier messages (" ++ String.fromInt win.hiddenBefore ++ " not shown)" else "Load older messages from the network")
                                             ]
                                             [ text
-                                                (if Set.member (String.toLower channel.name) model.historyLoading then "Loading history…" else if win.hiddenBefore > 0 then "Show earlier messages " else if model.connection /= App.Live then "Reconnect to load older messages" else "Load older messages")
+                                                (if Set.member (App.ircCaseKey model channel.name) model.historyLoading then "Loading history…" else if win.hiddenBefore > 0 then "Show earlier messages " else if model.connection /= App.Live then "Reconnect to load older messages" else "Load older messages")
                                             , if win.hiddenBefore > 0 then span [ class "onyx-earlier-count" ] [ text (String.fromInt win.hiddenBefore) ] else text ""
                                             ]
                                         ]
@@ -240,7 +240,7 @@ to the newest row is not read out as a new message; nothing is
 announced until the clock has ticked once. -}
 incomingAnnouncement : Model -> String
 incomingAnnouncement model =
-    case model.activeChannel |> Maybe.andThen (\name -> Dict.get (String.toLower name) model.channels) of
+    case model.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels) of
         Nothing ->
             ""
 
@@ -383,7 +383,7 @@ ephemeralPolicyNotice model conversationId =
 
 retentionScopeNotice : Model -> String -> Html Msg
 retentionScopeNotice model conversationId =
-    case Dict.get (String.toLower conversationId) model.retentionReadScopes of
+    case Dict.get (App.ircCaseKey model conversationId) model.retentionReadScopes of
         Just scope ->
             case ( scope.kind, scope.lastSyncMs ) of
                 ( "cached", Just lastSyncMs ) ->
@@ -410,7 +410,7 @@ retentionScopeNotice model conversationId =
 loadedMessageCount : Model -> Int
 loadedMessageCount model =
     model.activeChannel
-        |> Maybe.andThen (\name -> Dict.get (String.toLower name) model.channels)
+        |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels)
         |> Maybe.map (.messages >> List.length)
         |> Maybe.withDefault 0
 
@@ -449,7 +449,7 @@ threadPanelDialog model =
             text ""
 
         Just panel ->
-            case Dict.get (String.toLower panel.channel) model.channels of
+            case Dict.get (App.ircCaseKey model panel.channel) model.channels of
                 Nothing ->
                     text ""
 
@@ -698,7 +698,7 @@ topicTools model channel =
                 Topic.summarizeTopics (chronologicalTopicRows channel)
 
             forumOpen =
-                Maybe.withDefault False (Dict.get (String.toLower channel.name) model.forumView)
+                Maybe.withDefault False (Dict.get (App.ircCaseKey model channel.name) model.forumView)
 
             pinned =
                 App.forumPinnedFor model channel.name
@@ -799,7 +799,7 @@ forumCards : Model -> App.Channel -> Html Msg
 forumCards model channel =
     let
         forumOpen =
-            Maybe.withDefault False (Dict.get (String.toLower channel.name) model.forumView)
+            Maybe.withDefault False (Dict.get (App.ircCaseKey model channel.name) model.forumView)
 
         summaries =
             Topic.summarizeTopics (chronologicalTopicRows channel)
@@ -1048,7 +1048,7 @@ topicUnreadFor : Model -> App.Channel -> Dict.Dict String Int
 topicUnreadFor model channel =
     let
         key =
-            String.toLower channel.name
+            App.ircCaseKey model channel.name
 
         boundary =
             case Dict.get key model.viewUnreadDividerId of

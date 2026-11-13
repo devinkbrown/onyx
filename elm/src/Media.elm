@@ -13,6 +13,9 @@ module Media exposing
     , classifyHubPresentation
     , decodeEngineSnapshot
     , foldMediaLine
+    , handRaisedIn
+    , mutedIn
+    , speakingIn
     , validEngineChannel
     , validEngineNick
     , hubRoomLabel
@@ -119,11 +122,14 @@ type alias TranscriptEntry =
     }
 
 
+{-| Per-call peer flags are keyed by lowercased channel, then by
+lowercased nick: a peer muted or speaking in one call says nothing about
+another call, and a LEAVE in one channel clears only that channel. -}
 type alias MediaState =
     { participants : Dict String (List String)
-    , speaking : Set String
-    , muted : Set String
-    , hands : Set String
+    , speaking : Dict String (Set String)
+    , muted : Dict String (Set String)
+    , hands : Dict String (Set String)
     , transcripts : Dict String (List TranscriptEntry)
     , reactions : List MediaReaction
     }
@@ -132,9 +138,9 @@ type alias MediaState =
 blankMediaState : MediaState
 blankMediaState =
     { participants = Dict.empty
-    , speaking = Set.empty
-    , muted = Set.empty
-    , hands = Set.empty
+    , speaking = Dict.empty
+    , muted = Dict.empty
+    , hands = Dict.empty
     , transcripts = Dict.empty
     , reactions = []
     }
@@ -155,7 +161,13 @@ foldMediaLine state knownChannels chantypes message =
                     String.toUpper verbRaw
             in
             if verb == "CAPTION" || verb == "TRANSCRIPT" then
-                foldCaption state chantypes channel message.tags rest
+                -- Captions honour the joined-channel gate presence uses:
+                -- unknown channels never claim transcript slots.
+                if Set.member (String.toLower channel) knownChannels then
+                    foldCaption state chantypes channel message.tags rest
+
+                else
+                    state
 
             else
                 foldPresence state knownChannels chantypes channel verb rest message
@@ -296,9 +308,9 @@ applyVerb state channel verb actor tail =
         in
         { state
             | participants = participants
-            , speaking = Set.remove lowered state.speaking
-            , muted = Set.remove lowered state.muted
-            , hands = Set.remove lowered state.hands
+            , speaking = removeFlag key lowered state.speaking
+            , muted = removeFlag key lowered state.muted
+            , hands = removeFlag key lowered state.hands
         }
 
     else if (verb == "SPEAKING" || verb == "SILENT") && not (String.isEmpty actor) then
@@ -308,10 +320,10 @@ applyVerb state channel verb actor tail =
             { state
                 | speaking =
                     if verb == "SPEAKING" then
-                        Set.insert lowered state.speaking
+                        insertFlag key lowered state.speaking
 
                     else
-                        Set.remove lowered state.speaking
+                        removeFlag key lowered state.speaking
             }
 
         else
@@ -319,25 +331,25 @@ applyVerb state channel verb actor tail =
 
     else if (verb == "MUTE" || verb == "UNMUTE") && not (String.isEmpty actor) then
         if verb == "MUTE" then
-            if present && (Set.size state.muted < maxParticipants || Set.member lowered state.muted) then
-                { state | muted = Set.insert lowered state.muted }
+            if present && (Set.size (flagsIn key state.muted) < maxParticipants || flagged key lowered state.muted) then
+                { state | muted = insertFlag key lowered state.muted }
 
             else
                 state
 
         else
-            { state | muted = Set.remove lowered state.muted }
+            { state | muted = removeFlag key lowered state.muted }
 
     else if verb == "HAND" && not (String.isEmpty actor) then
         if String.toLower arg == "up" then
-            if present && (Set.size state.hands < maxParticipants || Set.member lowered state.hands) then
-                { state | hands = Set.insert lowered state.hands }
+            if present && (Set.size (flagsIn key state.hands) < maxParticipants || flagged key lowered state.hands) then
+                { state | hands = insertFlag key lowered state.hands }
 
             else
                 state
 
         else
-            { state | hands = Set.remove lowered state.hands }
+            { state | hands = removeFlag key lowered state.hands }
 
     else if verb == "REACT" && not (String.isEmpty actor) then
         -- Membership-gated, emoji-validated like the oracle's
@@ -364,6 +376,52 @@ applyVerb state channel verb actor tail =
 
     else
         state
+
+
+flagsIn : String -> Dict String (Set String) -> Set String
+flagsIn key flags =
+    Maybe.withDefault Set.empty (Dict.get key flags)
+
+
+flagged : String -> String -> Dict String (Set String) -> Bool
+flagged key nick flags =
+    Set.member nick (flagsIn key flags)
+
+
+insertFlag : String -> String -> Dict String (Set String) -> Dict String (Set String)
+insertFlag key nick flags =
+    Dict.insert key (Set.insert nick (flagsIn key flags)) flags
+
+
+removeFlag : String -> String -> Dict String (Set String) -> Dict String (Set String)
+removeFlag key nick flags =
+    let
+        remaining =
+            Set.remove nick (flagsIn key flags)
+    in
+    if Set.isEmpty remaining then
+        Dict.remove key flags
+
+    else
+        Dict.insert key remaining flags
+
+
+{-| Whether `nick` is speaking in the call for `channel`. -}
+speakingIn : MediaState -> String -> String -> Bool
+speakingIn state channel nick =
+    flagged (String.toLower channel) (String.toLower nick) state.speaking
+
+
+{-| Whether `nick` is muted in the call for `channel`. -}
+mutedIn : MediaState -> String -> String -> Bool
+mutedIn state channel nick =
+    flagged (String.toLower channel) (String.toLower nick) state.muted
+
+
+{-| Whether `nick` has a hand raised in the call for `channel`. -}
+handRaisedIn : MediaState -> String -> String -> Bool
+handRaisedIn state channel nick =
+    flagged (String.toLower channel) (String.toLower nick) state.hands
 
 
 isE2eeVerb : String -> Bool

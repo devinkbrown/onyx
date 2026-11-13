@@ -1,4 +1,4 @@
-module App exposing (connectGateVisible, navSelect, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, isRoomSpaceChar, isJoinableRoomChar, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor)
+module App exposing (connectGateVisible, navSelect, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, answerCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, isRoomSpaceChar, isJoinableRoomChar, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor, retainMessages, maxPreviewSetEntries)
 
 {-| Onyx Elm application core — pure Model/Msg/update for the revamped
 UI, wired to the parity core (`Wire`, `Isupport`, `Modes`, `Session`,
@@ -833,6 +833,7 @@ type alias Model =
     , ctcpVersionReply : String
     , ctcpTimeEnabled : Bool
     , ctcpPingEnabled : Bool
+    , ctcpReplyLog : List ( String, Float )
     , ctcpOwner : Maybe DeviceMemoryOwner
     , identityOverridesOwner : Maybe DeviceMemoryOwner
     , namesBursts : Dict String NamesBurst
@@ -1430,7 +1431,7 @@ query). -}
 vaultPrivacyFor : Model -> String -> VaultDmPrivacy
 vaultPrivacyFor model target =
     Maybe.withDefault DmPrivacyUnknown
-        (Dict.get (String.toLower target) model.vaultDmPrivacy)
+        (Dict.get (ircCaseKey model target) model.vaultDmPrivacy)
 
 
 {-| Commit a host proof scan (mirroring `commitVaultDmSearchPrivacy`:
@@ -1440,7 +1441,7 @@ foldVaultDmPrivacy : Model -> String -> String -> Model
 foldVaultDmPrivacy model target raw =
     { model
         | vaultDmPrivacy =
-            Dict.insert (String.toLower target) (parseVaultDmPrivacy raw) model.vaultDmPrivacy
+            Dict.insert (ircCaseKey model target) (parseVaultDmPrivacy raw) model.vaultDmPrivacy
     }
 
 
@@ -1453,12 +1454,12 @@ trackVaultDmPrivacy model target body =
         model
 
     else if DmCipher.isEnvelope body || GroupEnvelope.isGroupEnvelope body then
-        { model | vaultDmPrivacy = Dict.insert (String.toLower target) DmPrivacyEncrypted model.vaultDmPrivacy }
+        { model | vaultDmPrivacy = Dict.insert (ircCaseKey model target) DmPrivacyEncrypted model.vaultDmPrivacy }
 
     else
         case vaultPrivacyFor model target of
             DmPrivacyPlain ->
-                { model | vaultDmPrivacy = Dict.remove (String.toLower target) model.vaultDmPrivacy }
+                { model | vaultDmPrivacy = Dict.remove (ircCaseKey model target) model.vaultDmPrivacy }
 
             _ ->
                 model
@@ -2416,7 +2417,7 @@ statsMatchingDetail model =
     in
     case ( model.statsDetail, String.isEmpty room ) of
         ( Just detail, False ) ->
-            if String.toLower detail.channel == String.toLower room then
+            if ircCaseKey model detail.channel == ircCaseKey model room then
                 Just detail
 
             else
@@ -2444,7 +2445,7 @@ statsInspectorAwaiting model =
     else
         case model.statsDetail of
             Just stale ->
-                String.toLower stale.channel /= String.toLower room
+                ircCaseKey model stale.channel /= ircCaseKey model room
 
             Nothing ->
                                                 False
@@ -3332,7 +3333,7 @@ messageRetentionFor : Model -> String -> Int
 messageRetentionFor model target =
     case model.activeChannel of
         Just active ->
-            if String.toLower active == String.toLower target then
+            if ircCaseKey model active == ircCaseKey model target then
                 activeConversationKeep
 
             else
@@ -3806,6 +3807,7 @@ init nick url =
     , ctcpVersionReply = defaultCtcpVersionReply
     , ctcpTimeEnabled = True
     , ctcpPingEnabled = True
+    , ctcpReplyLog = []
     , ctcpOwner = Nothing
     , identityOverridesOwner = Nothing
     , namesBursts = Dict.empty
@@ -4402,6 +4404,7 @@ blank =
     , ctcpVersionReply = defaultCtcpVersionReply
     , ctcpTimeEnabled = True
     , ctcpPingEnabled = True
+    , ctcpReplyLog = []
     , ctcpOwner = Nothing
     , identityOverridesOwner = Nothing
     , namesBursts = Dict.empty
@@ -4816,7 +4819,7 @@ foldLine model message =
                         chan :: _ ->
                             case message.nick of
                                 Just nick ->
-                                    if String.isEmpty nick || String.toLower nick /= String.toLower model.ourNick then
+                                    if String.isEmpty nick || ircCaseKey model nick /= ircCaseKey model model.ourNick then
                                         ( foldJoin model message, [] )
 
                                     else if channelJoinRefused model chan then
@@ -6317,7 +6320,7 @@ activeWhoisNick model value =
     else
         case model.whoisTarget of
             Just active ->
-                if String.toLower active == String.toLower value then
+                if ircCaseKey model active == ircCaseKey model value then
                     Just value
 
                 else
@@ -6986,7 +6989,13 @@ addMessageReactor reactions emoji nick =
         reactions
 
     else if not (List.any (\r -> r.emoji == emoji) reactions) then
-        reactions ++ [ { emoji = emoji, users = [ nick ] } ]
+        -- Peer-controlled growth is capped: past the bucket cap a new
+        -- emoji is ignored (existing buckets still toggle).
+        if List.length reactions >= maxReactionBuckets then
+            reactions
+
+        else
+            reactions ++ [ { emoji = emoji, users = [ nick ] } ]
 
     else
         List.map
@@ -6997,10 +7006,41 @@ addMessageReactor reactions emoji nick =
                 else if List.any (sameReactionNick nick) r.users then
                     r
 
+                else if List.length r.users >= maxReactionUsers then
+                    r
+
                 else
                     { r | users = r.users ++ [ nick ] }
             )
             reactions
+
+
+{-| Most distinct reaction buckets one row keeps. -}
+maxReactionBuckets : Int
+maxReactionBuckets =
+    32
+
+
+{-| Most reactors one bucket keeps. -}
+maxReactionUsers : Int
+maxReactionUsers =
+    256
+
+
+{-| Longest reaction token accepted from the wire. -}
+maxReactionTokenLength : Int
+maxReactionTokenLength =
+    64
+
+
+{-| A wire reaction token: non-empty, bounded, no control characters
+(the TAGMSG and REACT paths were otherwise unbounded). -}
+validReactionToken : String -> Bool
+validReactionToken raw =
+    not (String.isEmpty raw)
+        && String.length raw
+        <= maxReactionTokenLength
+        && not (String.any (\c -> Char.toCode c < 32 || Char.toCode c == 127) raw)
 
 
 {-| Drop a single nick from an emoji bucket without toggling-on when
@@ -7044,7 +7084,7 @@ match — mirroring the oracle `m.id === msgid` row hunt over the
 single conversation map). -}
 reactionRow : Model -> String -> String -> Maybe ChatMessage
 reactionRow model convo msgid =
-    case Dict.get (String.toLower convo) model.channels of
+    case Dict.get (ircCaseKey model convo) model.channels of
         Nothing ->
             Nothing
 
@@ -7060,7 +7100,7 @@ updateReactionRow : Model -> String -> String -> (List MessageReaction -> List M
 updateReactionRow model convo msgid fn =
     let
         key =
-            String.toLower convo
+            ircCaseKey model convo
     in
     case Dict.get key model.channels of
         Nothing ->
@@ -7263,7 +7303,7 @@ foldTagmsgReact model message =
                     in
                     case ( emoji, reply, message.params ) of
                         ( Just e, Just r, target :: _ ) ->
-                            if String.isEmpty e || String.isEmpty r then
+                            if not (validReactionToken e) || not (validWireToken r maxVaultMessageIdLength) then
                                 model
 
                             else
@@ -7279,7 +7319,7 @@ foldTagmsgReact model message =
                                             |> Maybe.andThen
                                                 (\raw ->
                                                     if validWireToken raw maxVaultMessageIdLength then
-                                                        Just (String.toLower convo ++ " " ++ raw)
+                                                        Just (ircCaseKey model convo ++ " " ++ raw)
 
                                                     else
                                                         Nothing
@@ -7360,7 +7400,7 @@ foldReactCommand model message =
                                         emoji =
                                             String.trim (String.dropLeft (idx + 1) body)
                                     in
-                                    if String.isEmpty msgid || String.isEmpty emoji then
+                                    if not (validWireToken msgid maxVaultMessageIdLength) || not (validReactionToken emoji) then
                                         model
 
                                     else
@@ -7476,7 +7516,7 @@ foldRedact model message =
                         dmMutateBucket model target (Maybe.withDefault "" message.nick)
 
                     key =
-                        String.toLower convo
+                        ircCaseKey model convo
                 in
                 case Dict.get key model.channels of
                     Nothing ->
@@ -7513,29 +7553,53 @@ foldEdit model message =
                         dmMutateBucket model target (Maybe.withDefault "" message.nick)
 
                     key =
-                        String.toLower convo
+                        ircCaseKey model convo
 
                     editText =
                         Maybe.withDefault "" (List.head rest)
+
+                    actor =
+                        Maybe.withDefault "" message.nick
+
+                    -- Only the author may rewrite a row, and a deleted or
+                    -- redacted row stays retracted (the same guards as the
+                    -- CTCP and self-echo edit paths).
+                    editable m =
+                        m.msgid
+                            == Just oldId
+                            && not (String.isEmpty actor)
+                            && ircCaseKey model m.from
+                            == ircCaseKey model actor
+                            && not m.deleted
+                            && not m.redacted
+                            && not (messageLocked m)
                 in
                 case Dict.get key model.channels of
                     Nothing ->
                         model
 
                     Just ch ->
-                        let
-                            messages =
-                                List.map
-                                    (\m ->
-                                        if m.msgid == Just oldId && not (messageLocked m) then
-                                            { m | body = editText, edited = True }
+                        case List.filter editable ch.messages of
+                            [] ->
+                                model
 
-                                        else
-                                            m
-                                    )
-                                    ch.messages
-                        in
-                        { model | channels = Dict.insert key { ch | messages = messages } model.channels }
+                            original :: _ ->
+                                let
+                                    messages =
+                                        List.map
+                                            (\m ->
+                                                if editable m then
+                                                    { m | body = editText, edited = True }
+
+                                                else
+                                                    m
+                                            )
+                                            ch.messages
+                                in
+                                { model
+                                    | channels = Dict.insert key { ch | messages = messages } model.channels
+                                    , editHistory = recordEdit model.editHistory oldId original.body (rowTime model message)
+                                }
 
         _ ->
             model
@@ -7686,7 +7750,7 @@ foldCtcpMutation : Model -> String -> String -> { verb : String, msgid : String,
 foldCtcpMutation model target sender parsed =
     let
         key =
-            String.toLower (dmFileBucket model target sender)
+            ircCaseKey model (dmFileBucket model target sender)
     in
     case Dict.get key model.channels of
         Nothing ->
@@ -7697,7 +7761,7 @@ foldCtcpMutation model target sender parsed =
                 messages =
                     List.map
                         (\m ->
-                            if m.msgid /= Just parsed.msgid || String.toLower m.from /= String.toLower sender then
+                            if m.msgid /= Just parsed.msgid || ircCaseKey model m.from /= ircCaseKey model sender then
                                 m
 
                             else if parsed.verb == "DELETE" then
@@ -7816,13 +7880,121 @@ foldCtcpQuery model sender body =
                     [ SendLine (Wire.formatIrcLine "NOTICE" [ sender, "\u{0001}PING\u{0001}" ]) ]
 
                 else
-                    [ SendLine (Wire.formatIrcLine "NOTICE" [ sender, "\u{0001}PING " ++ query.arg ++ "\u{0001}" ]) ]
+                    [ SendLine (Wire.formatIrcLine "NOTICE" [ sender, "\u{0001}PING " ++ String.left maxCtcpPingEchoLength query.arg ++ "\u{0001}" ]) ]
 
             else if query.cmd == "CLIENTINFO" then
                 [ SendLine (Wire.formatIrcLine "NOTICE" [ sender, "\u{0001}CLIENTINFO VERSION TIME PING CLIENTINFO\u{0001}" ]) ]
 
             else
                 []
+
+
+{-| Apply a conversation's retention to a freshly prepended buffer
+without copying it: `List.take` rebuilds up to `keep` cells on every
+inbound row, so trim only when the buffer actually exceeds the bound
+(the length probe walks at most `keep + 1` cells and allocates nothing). -}
+retainMessages : Int -> List a -> List a
+retainMessages keep messages =
+    if longerThan keep messages then
+        List.take keep messages
+
+    else
+        messages
+
+
+longerThan : Int -> List a -> Bool
+longerThan n list =
+    case list of
+        [] ->
+            False
+
+        _ :: rest ->
+            if n <= 0 then
+                True
+
+            else
+                longerThan (n - 1) rest
+
+
+{-| Session cap for the per-URL preview/media consent and failure sets
+(matching the `linkPreviews` cache bound). -}
+maxPreviewSetEntries : Int
+maxPreviewSetEntries =
+    300
+
+
+{-| Insert into a bounded set: at the cap a new member evicts the
+smallest existing one, so peer-posted URLs cannot grow it forever. -}
+insertBoundedSet : Int -> comparable -> Set comparable -> Set comparable
+insertBoundedSet cap value set =
+    if Set.member value set || Set.size set < cap then
+        Set.insert value set
+
+    else
+        case List.head (Set.toList set) of
+            Just evicted ->
+                Set.insert value (Set.remove evicted set)
+
+            Nothing ->
+                Set.insert value set
+
+
+{-| Joined channels in the String.toLower fold that Media and Ircx key by
+(their own sets; `model.channels` itself is keyed by `ircCaseKey`). -}
+lowercaseJoinedChannels : Model -> Set String
+lowercaseJoinedChannels model =
+    Set.fromList (List.map (\channel -> String.toLower channel.name) (Dict.values model.channels))
+
+
+{-| Longest PING argument echoed back. -}
+maxCtcpPingEchoLength : Int
+maxCtcpPingEchoLength =
+    64
+
+
+{-| CTCP reply budget window. -}
+ctcpReplyWindowMs : Float
+ctcpReplyWindowMs =
+    10000
+
+
+{-| Most CTCP replies sent in one window, across all senders. -}
+maxCtcpRepliesPerWindow : Int
+maxCtcpRepliesPerWindow =
+    3
+
+
+{-| Answer an inbound CTCP query under the reply budget: no replies to
+channel-targeted queries (every member answering is the classic
+amplification), none while replaying history, at most one per sender
+and `maxCtcpRepliesPerWindow` overall per `ctcpReplyWindowMs`. Excess
+queries are swallowed silently, so a CTCP flood can no longer push us
+past the server's flood/SendQ limits. -}
+answerCtcpQuery : Model -> String -> String -> String -> ( Model, List Outbound )
+answerCtcpQuery model target sender body =
+    let
+        recent =
+            List.filter (\( _, at ) -> model.nowMs - at < ctcpReplyWindowMs && at <= model.nowMs) model.ctcpReplyLog
+
+        senderKey =
+            ircCaseKey model sender
+
+        throttled =
+            model.historyMerging
+                || isChannelName model target
+                || List.any (\( key, _ ) -> key == senderKey) recent
+                || List.length recent >= maxCtcpRepliesPerWindow
+    in
+    if throttled then
+        ( { model | ctcpReplyLog = recent }, [] )
+
+    else
+        case foldCtcpQuery model sender body of
+            [] ->
+                ( { model | ctcpReplyLog = recent }, [] )
+
+            replies ->
+                ( { model | ctcpReplyLog = List.take 64 (( senderKey, model.nowMs ) :: recent) }, replies )
 
 
 {-| Fold one inbound CTCP SCREENSHARE wrapper (mirroring the oracle
@@ -8028,7 +8200,7 @@ the bar and the send re-resolve it so a later REDACT cannot keep
 painting retained plaintext. -}
 armReply : Model -> String -> String -> Model
 armReply model target msgid =
-    case Dict.get (String.toLower target) model.channels of
+    case Dict.get (ircCaseKey model target) model.channels of
         Nothing ->
             model
 
@@ -8041,7 +8213,7 @@ armReply model target msgid =
                     { model
                         | replyingTo =
                             Just
-                                { target = String.toLower target
+                                { target = ircCaseKey model target
                                 , msgid = msgid
                                 , from = row.from
                                 , preview = persistedReplyPreviewText row
@@ -8069,7 +8241,7 @@ activeEditFor model target =
 the current buffer (a redacted-or-gone row yields nothing). -}
 editRowBody : Model -> String -> String -> Maybe String
 editRowBody model target messageId =
-    case Dict.get (String.toLower target) model.channels of
+    case Dict.get (ircCaseKey model target) model.channels of
         Nothing ->
             Nothing
 
@@ -8173,7 +8345,7 @@ composer banner effect): a parent redacted after arming paints (and
 sends) the withdrawn placeholder, never retained plaintext. -}
 resolveReplyDisplay : Model -> ReplyParent -> ReplyParent
 resolveReplyDisplay model parent =
-    case Dict.get (String.toLower parent.target) model.channels of
+    case Dict.get (ircCaseKey model parent.target) model.channels of
         Nothing ->
             parent
 
@@ -8430,7 +8602,7 @@ canEditRow model target messageId =
 
         Just row ->
             not (String.isEmpty row.from)
-                && String.toLower row.from == String.toLower model.ourNick
+                && ircCaseKey model row.from == ircCaseKey model model.ourNick
                 -- A matching nick is not authorship: a guest nick is
                 -- reusable, so a replayed row is ours only when it was
                 -- authored under this owner (sent from this client, a
@@ -8527,7 +8699,7 @@ requestEdit model target messageId newText =
                 else
                     let
                         key =
-                            String.toLower target
+                            ircCaseKey model target
 
                         editKey =
                             messageMutationKey target messageId
@@ -8896,7 +9068,7 @@ typingLine model channel =
 
 foldAccess : Model -> Wire.IrcMessage -> ( Model, List Outbound )
 foldAccess model message =
-    case Ircx.foldAccessLine (Set.fromList (Dict.keys model.channels)) model.access message of
+    case Ircx.foldAccessLine (lowercaseJoinedChannels model) model.access message of
         Ircx.AccessNoChange ->
             ( model, [] )
 
@@ -8906,7 +9078,7 @@ foldAccess model message =
         Ircx.AccessServiceNote { kind, text } ->
             case message.params of
                 _ :: channel :: _ ->
-                    if Dict.member (String.toLower channel) model.channels then
+                    if Dict.member (ircCaseKey model channel) model.channels then
                         ( appendChat model channel kind text False False "system", [] )
 
                     else
@@ -8945,7 +9117,7 @@ foldEvent model message =
             ( { model
                 | media =
                     Media.foldMediaLine model.media
-                        (Set.fromList (Dict.keys model.channels))
+                        (lowercaseJoinedChannels model)
                         model.isupport.chantypes
                         { message | params = params }
                 , mediaAvailable = runtimeFeatureReady model "onyx/media"
@@ -9004,17 +9176,17 @@ dmDesignated : Model -> String -> Bool
 dmDesignated model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         -- The peer's conversation spans our-nick bucket (inbound,
         -- matched by sender) and the peer bucket (our echoes).
         inbound =
-            case Dict.get (String.toLower model.ourNick) model.channels of
+            case Dict.get (ircCaseKey model model.ourNick) model.channels of
                 Nothing ->
                     []
 
                 Just own ->
-                    List.filter (\m -> String.toLower m.from == key) own.messages
+                    List.filter (\m -> ircCaseKey model m.from == key) own.messages
 
         echoes =
             case Dict.get key model.channels of
@@ -9098,7 +9270,7 @@ sendRequiredRoomSeal model target =
                 , searchOpen = False
                 , composerDrafts = Dict.remove (ircCaseKey model target) model.composerDrafts
                 , messageSeq = model.messageSeq + 1
-                , roomSeals = Dict.insert (String.toLower target) text model.roomSeals
+                , roomSeals = Dict.insert (ircCaseKey model target) text model.roomSeals
             }
 
         ( stopped, stopOut ) =
@@ -9175,7 +9347,7 @@ sealKeysFor : Model -> String -> List String
 sealKeysFor model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     DmCipher.normalizePeerDeviceKeys
         (Maybe.withDefault [] (Dict.get key model.dmDirectory.devices)
@@ -9216,7 +9388,7 @@ sendDesignatedDm : Model -> String -> ( Model, List Outbound )
 sendDesignatedDm model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         keys =
             sealKeysFor model target
@@ -9301,93 +9473,6 @@ sendDesignatedDm model target =
                 )
 
 
-{-| Dispatch one due scheduled row to a designated-E2EE DM: seal it
-through ports like the composer path instead of sending plaintext
-(the oracle dispatches through `sendMessage`, which seals at send
-time). The durable claim is the uncertainty boundary: seal-request
-refusals and seal failures keep it (never auto-retried, one
-uncertainty toast), while a seal-send settles it admitted exactly
-like the unlabeled dispatch branch. Like composer seals, scheduled
-seals skip `@label=` correlation — the send settles on admission.
--}
-requestScheduledSeal : Model -> Schedule.ScheduledMessage -> Schedule.ScheduledMessageOwner -> String -> ( Model, List Outbound )
-requestScheduledSeal model row owner token =
-    let
-        target =
-            row.channel
-
-        keys =
-            sealKeysFor model target
-
-        holdUncertain refused =
-            addToast (scheduledUncertainToast 1) refused.nowMs refused
-    in
-    case deviceMemoryOwner model of
-        Nothing ->
-            let
-                toasted =
-                    addToast
-                        { variant = ToastError
-                        , title = "Encryption unavailable"
-                        , description = Just ("Your message to " ++ target ++ " was NOT sent because Onyx could not resolve the active account's encryption trust store.")
-                        , duration = Nothing
-                        , groupKey = Nothing
-                        , undo = Nothing
-                        }
-                        model.nowMs
-                        { model
-                            | serviceLog = List.take maxServiceLog (("Encryption unavailable — message to " ++ target ++ " was not sent (no active account trust namespace).") :: model.serviceLog)
-                        }
-            in
-            ( holdUncertain toasted, [] )
-
-        Just dmOwner ->
-            if List.isEmpty keys then
-                let
-                    notice =
-                        "Encryption unavailable — message to " ++ target ++ " was not sent (no valid device key)."
-
-                    toasted =
-                        addToast
-                            { variant = ToastError
-                            , title = "Encryption unavailable"
-                            , description = Just ("Your message to " ++ target ++ " was NOT sent — no valid device key is published for this peer.")
-                            , duration = Nothing
-                            , groupKey = Nothing
-                            , undo = Nothing
-                            }
-                            model.nowMs
-                            { model
-                                | serviceLog = List.take maxServiceLog (notice :: model.serviceLog)
-                            }
-
-                    notified =
-                        addNotification toasted
-                            { kind = NotifError
-                            , text = notice
-                            , from = Nothing
-                            , channel = Nothing
-                            , topic = Nothing
-                            }
-                in
-                ( holdUncertain notified, [] )
-
-            else
-                ( { model
-                    | scheduledSeals =
-                        Dict.insert row.id
-                            { target = target
-                            , text = row.text
-                            , keys = keys
-                            , owner = owner
-                            , token = token
-                            }
-                            model.scheduledSeals
-                  }
-                , [ DmSealRequested { target = target, keys = keys, plaintext = row.text, owner = Just dmOwner, schedId = Just row.id } ]
-                )
-
-
 {-| Fill decrypted plaintext into one stored envelope, verifying the
 body still matches (stale-response guard, mirroring the oracle's
 `current.text !== envelope` check). Scans every bucket — inbound DMs
@@ -9395,22 +9480,33 @@ fold under our nick, echoes under the peer.
 -}
 fillPlaintext : Model -> Int -> String -> String -> Model
 fillPlaintext model messageId envelope plaintext =
+    let
+        matches m =
+            m.id == messageId && m.body == envelope
+    in
     { model
         | channels =
             Dict.map
                 (\_ channel ->
-                    { channel
-                        | messages =
-                            List.map
-                                (\m ->
-                                    if m.id == messageId && m.body == envelope then
-                                        { m | plaintext = Just plaintext }
+                    -- Only the conversation holding the row is rebuilt;
+                    -- every other channel keeps its identity (Html.Lazy
+                    -- skips it) and no list is reallocated for it.
+                    if List.any matches channel.messages then
+                        { channel
+                            | messages =
+                                List.map
+                                    (\m ->
+                                        if matches m then
+                                            { m | plaintext = Just plaintext }
 
-                                    else
-                                        m
-                                )
-                                channel.messages
-                    }
+                                        else
+                                            m
+                                    )
+                                    channel.messages
+                        }
+
+                    else
+                        channel
                 )
                 model.channels
     }
@@ -9432,7 +9528,7 @@ foldRoomEnvelope model target body messageId =
     else
         let
             flight =
-                ( String.toLower target, messageId, body )
+                ( ircCaseKey model target, messageId, body )
         in
         if Set.member flight model.roomOpensInFlight then
             ( model, [] )
@@ -9445,7 +9541,7 @@ foldRoomEnvelope model target body messageId =
 
 clearRoomFlight : Model -> String -> Int -> String -> Model
 clearRoomFlight model target messageId body =
-    { model | roomOpensInFlight = Set.remove ( String.toLower target, messageId, body ) model.roomOpensInFlight }
+    { model | roomOpensInFlight = Set.remove ( ircCaseKey model target, messageId, body ) model.roomOpensInFlight }
 
 
 {-| Fold a 761 value burst (or 766 unset) into the peer device-key
@@ -9476,7 +9572,7 @@ foldMetadata model message unset =
                         List.head (List.drop 1 rest) |> Maybe.withDefault ""
 
                 nickKey =
-                    String.toLower target
+                    ircCaseKey model target
             in
             if not (validMetadataTarget target) || not (validMetadataKey rawKey) then
                 ( model, [] )
@@ -9978,7 +10074,7 @@ clearOwnUserMetadata : Model -> Model
 clearOwnUserMetadata model =
     let
         ownKey =
-            String.toLower model.ourNick
+            ircCaseKey model model.ourNick
     in
     { model
         | userMetadata = Dict.remove ownKey model.userMetadata
@@ -10014,7 +10110,7 @@ quarantineOwnerChange model =
         active =
             case model.activeChannel of
                 Just current ->
-                    if Dict.member (String.toLower current) shells then
+                    if Dict.member (ircCaseKey model current) shells then
                         Just current
 
                     else
@@ -10170,6 +10266,32 @@ quarantineOwnerChange model =
             , navigationStarRemoves = []
             , navigationForumAdds = []
             , navigationForumRemoves = []
+            -- Owner-bound working sets that used to survive the switch:
+            -- vault ids are `target:seq` (not owner-scoped), translations
+            -- can hold decrypted DM plaintext, msgid ledgers would drop
+            -- the new identity's replays, and the group/E2EE projections
+            -- and offline queue belong to the outgoing account.
+            , vaultSeenIds = VaultSeenIds.empty
+            , vaultPersistSig = Dict.empty
+            , vaultPersistOrder = []
+            , translations = Dict.empty
+            , translationCopyPending = Nothing
+            , seenMsgids = Dict.empty
+            , offlineMemo = Dict.empty
+            , memoOrder = 0
+            , notifyOnOpen = Set.empty
+            , peerKeyChanges = Set.empty
+            , dmDirectory = DmCipher.blankDirectory
+            , groupRooms = Dict.empty
+            , groupInstalledEpochs = Dict.empty
+            , groupDirectory = Dict.empty
+            , groupPending = Dict.empty
+            , groupCollectors = Dict.empty
+            , groupWelcomeInFlight = Dict.empty
+            , groupControlInFlight = Set.empty
+            , roomOpensInFlight = Set.empty
+            , outbox = []
+            , outboxUncertain = []
         }
 
 
@@ -11242,7 +11364,7 @@ clearJoinPromptFor : Model -> String -> Model
 clearJoinPromptFor model channel =
     case model.channelJoinPrompt of
         Just prompt ->
-            if String.toLower prompt.channel == String.toLower channel then
+            if ircCaseKey model prompt.channel == ircCaseKey model channel then
                 { model | channelJoinPrompt = Nothing }
 
             else
@@ -11989,7 +12111,7 @@ mergeReportDraft model draft =
             String.toLower PersonSafety.reportRoom
 
         current =
-            if Maybe.map String.toLower model.activeChannel == Just key then
+            if Maybe.map (ircCaseKey model) model.activeChannel == Just key then
                 model.composer
 
             else
@@ -11998,7 +12120,7 @@ mergeReportDraft model draft =
         merged =
             (ComposerInject.mergeComposerInsert current draft ComposerInject.InjectAppend).text
     in
-    if Maybe.map String.toLower model.activeChannel == Just key then
+    if Maybe.map (ircCaseKey model) model.activeChannel == Just key then
         { model | composer = merged, composerDrafts = Dict.insert key merged model.composerDrafts }
 
     else
@@ -12195,7 +12317,7 @@ channel/DM keeps its shell — only the message list empties, and only
 when present). -}
 clearScrollback : Model -> String -> Model
 clearScrollback model target =
-    case Dict.get (String.toLower target) model.channels of
+    case Dict.get (ircCaseKey model target) model.channels of
         Nothing ->
             model
 
@@ -13350,7 +13472,7 @@ admitSchedulePending model row =
             keepDraft =
                 case model.activeChannel of
                     Just current ->
-                        String.toLower current /= String.toLower row.channel
+                        ircCaseKey model current /= ircCaseKey model row.channel
 
                     Nothing ->
                         True
@@ -13375,7 +13497,7 @@ admitSchedulePending model row =
                                 model.composerDrafts
 
                             else
-                                Dict.remove (String.toLower row.channel) model.composerDrafts
+                                Dict.remove (ircCaseKey model row.channel) model.composerDrafts
                         , composer =
                             if keepDraft then
                                 model.composer
@@ -14028,7 +14150,7 @@ admitScheduledSeal model sid target envelope =
             in
             if not liveMatches then
                 ( { unsealed
-                    | peerKeyChanges = Set.insert (String.toLower seal.target) unsealed.peerKeyChanges
+                    | peerKeyChanges = Set.insert (ircCaseKey model seal.target) unsealed.peerKeyChanges
                     , serviceLog =
                         List.take maxServiceLog
                             (("Peer key changed for " ++ seal.target ++ " — DM stays locked until re-verified.") :: unsealed.serviceLog)
@@ -14138,7 +14260,7 @@ rejectScheduledSeal model sid keyChanged =
                 flagged =
                     if keyChanged then
                         { unsealed
-                            | peerKeyChanges = Set.insert (String.toLower seal.target) unsealed.peerKeyChanges
+                            | peerKeyChanges = Set.insert (ircCaseKey model seal.target) unsealed.peerKeyChanges
                             , serviceLog =
                                 List.take maxServiceLog
                                     (("Peer key changed for " ++ seal.target ++ " — DM stays locked until re-verified.") :: unsealed.serviceLog)
@@ -14443,7 +14565,7 @@ composerNickCandidates model =
 
         Just name ->
             if isChannelName model name then
-                case Dict.get (String.toLower name) model.channels of
+                case Dict.get (ircCaseKey model name) model.channels of
                     Just channel ->
                         List.map .nick (Dict.values channel.members)
 
@@ -17515,7 +17637,14 @@ roomsOwnedByNick rooms nick =
                         Nothing
 
                     else
-                        case Dict.get key room.members of
+                        -- Rosters are keyed by the live CASEMAPPING fold
+                        -- (`ircCaseKey`), which this pure helper cannot see,
+                        -- so match on each member's wire nick instead.
+                        case
+                            Dict.values room.members
+                                |> List.filter (\member -> String.toLower (String.trim member.nick) == key)
+                                |> List.head
+                        of
                             Just me ->
                                 if Set.member 'Q' me.modes || Set.member 'q' me.modes then
                                     Just ( name, String.toLower name )
@@ -18131,7 +18260,7 @@ enterBrowserRoom model name =
         target =
             String.toLower name
     in
-    if Dict.member target model.channels then
+    if Dict.member (ircCaseKey model name) model.channels then
         update (ChannelSelect name) model
 
     else if model.connection /= Live then
@@ -18161,7 +18290,7 @@ settleBrowserJoin model channel =
         key =
             String.toLower channel
     in
-    if not (Dict.member key model.channels) then
+    if not (Dict.member (ircCaseKey model channel) model.channels) then
         model
 
     else if model.browserPendingJoin == Just key then
@@ -18714,34 +18843,6 @@ trailingParam params =
     Maybe.withDefault "" (List.head (List.reverse params))
 
 
-{-| Token-acceptance gate, mirroring `_canAcceptSessionToken` minus
-the restore-generation path Elm has no equivalent of: writes must
-be allowed (no terminal resume failure revoked them) and an
-account proof must name the owner. A guest or revoked session
-neither persists nor chats token notes. -}
-sessionTokenGate : Model -> Bool
-sessionTokenGate model =
-    model.sessionTokenWritesAllowed && model.accountName /= Nothing
-
-
-{-| Credential slot for the ports-side store: endpoint plus the
-proven account (or current nick before proof). Subset of the
-oracle's per-server/nick keying — no remembered-identities or
-handoff machinery. -}
-credentialSlot : Model -> { server : String, nick : String }
-credentialSlot model =
-    { server = Maybe.withDefault "" model.endpoint
-    , nick =
-        String.toLower
-            (if model.credentialCanonicalOnly then
-                Maybe.withDefault "" model.accountName
-
-             else
-                Maybe.withDefault model.ourNick model.accountName
-            )
-    }
-
-
 {-| Persist a captured Bearer [REDACTED] ports-side and merge it into the live
 holdings (merge, never clobber — mirroring `updateResumeTokens`).
 `expiresAt` arrives as unix seconds off the wire; the mesh
@@ -18860,29 +18961,6 @@ sessionRecoveryIntentFor stamp requestId credentialRef =
 
         Nothing ->
             Nothing
-
-
-{-| Terminal rejection of the in-flight `SESSION RESUME`: retire only the
-opaque credential selected by this attempt. Sibling credentials are separate
-authority and remain available.
--}
-revokeSessionTokens : Model -> ( Model, List Outbound )
-revokeSessionTokens model =
-    case model.sessionReclaim of
-        Just attempt ->
-            let
-                commands =
-                    attempt.credentialRef
-                        |> Maybe.map (\credentialRef -> CredentialForgetRequested { credentialRef = credentialRef })
-                        |> Maybe.map List.singleton
-                        |> Maybe.withDefault []
-            in
-            ( { model | sessionReclaim = Just { phase = ReclaimFailed, kind = attempt.kind, credentialKind = attempt.credentialKind, credentialRef = Nothing, outcome = Session.ResumeInvalid } }
-            , ReclaimTimersCleared :: commands
-            )
-
-        Nothing ->
-            ( model, [] )
 
 
 {-| Session failures are applied to an in-flight RESUME only. Other session
@@ -19080,45 +19158,6 @@ recoveryViewClearsTimer view =
     recoveryViewSettlesRequest view
 
 
-updateResumeFailure : Model -> Session.ResumeOutcome -> ( Model, List Outbound )
-updateResumeFailure model outcome =
-    case model.sessionReclaim of
-        Just notice ->
-            if notice.phase == Restoring then
-                ( { model | sessionReclaim = Just { notice | phase = ReclaimFailed, outcome = outcome } }, [] )
-
-            else
-                ( model, [] )
-
-        Nothing ->
-            ( model, [] )
-
-
-{-| `SESSION LIST` / `DROP` account-roster replies live in the same
-server-sourced NOTICE gate as the credential captures (empty sender,
-non-channel target, no CTCP) so a peer PM can never rewrite the roster.
-Mirrors the `SESSION LIST / DROP` arm of `src/lib/store/store.ts`:
-row upsert sorted by index, end-of-list clears pending, DROP success
-refreshes via a fresh `SESSION LIST`, free-form `FAIL SESSION` /
-`SESSION:` errors surface (200-unit bound) except the end marker.
--}
-foldAccountSessionNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
-foldAccountSessionNotice model message =
-    case message.params of
-        target :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
-                Nothing
-
-            else if String.startsWith "\u{0001}" (trailingParam message.params) then
-                Nothing
-
-            else
-                foldAccountSessionBody model (trailingParam message.params)
-
-        [] ->
-            Nothing
-
-
 foldAccountSessionBody : Model -> String -> Maybe ( Model, List Outbound )
 foldAccountSessionBody model body =
     case Session.parseSessionListLine body of
@@ -19170,18 +19209,6 @@ foldAccountSessionBody model body =
 
                         else
                             Nothing
-
-
-{-| `SESSION DROP` target: the row's physical SID when known, else the
-legacy 1-based LIST ordinal (`sid=<hex>` / `#<n>`). -}
-sessionDropSelector : Maybe Session.AccountSessionRow -> Int -> String
-sessionDropSelector maybeRow index =
-    case Maybe.andThen .sid maybeRow of
-        Just sid ->
-            "sid=" ++ sid
-
-        Nothing ->
-            "#" ++ String.fromInt index
 
 
 isFailSessionText : String -> Bool
@@ -19276,7 +19303,7 @@ foldAwayNotice model message =
                                 not (String.isEmpty text)
 
                     userKey =
-                        String.toLower sender
+                        ircCaseKey model sender
 
                     markMember channel =
                         case Dict.get userKey channel.members of
@@ -19309,13 +19336,86 @@ foldIsupportLine model message =
             Isupport.applyIsupportLine oldSupport message.params
 
         updated =
-            { model | isupport = newSupport }
+            rekeyForCasemapping oldSupport.casemapping { model | isupport = newSupport }
     in
     if newSupport.prefixToMode == oldSupport.prefixToMode then
         updated
 
     else
         { updated | channels = remapRosterPrefixModes updated.channels oldSupport.modeToPrefix newSupport.prefixToMode }
+
+
+{-| A changed CASEMAPPING re-folds every stored conversation and roster
+key, plus every other per-conversation map keyed by `ircCaseKey`, so
+stored keys always match the live `ircCaseKey` that every reader uses.
+Keys folding together under the new mapping collapse into one entry
+(the one Elm's key order visits last), except the DM privacy proof,
+where an `encrypted` proof always wins so the downgrade guard fails
+closed. -}
+rekeyForCasemapping : String -> Model -> Model
+rekeyForCasemapping oldCasemapping model =
+    if String.toLower oldCasemapping == String.toLower model.isupport.casemapping then
+        model
+
+    else
+        let
+            fold =
+                ircCaseKey model
+
+            rekeyMembers members =
+                Dict.foldl (\_ member acc -> Dict.insert (fold member.nick) member acc) Dict.empty members
+
+            rekeyed =
+                Dict.foldl
+                    (\_ channel acc -> Dict.insert (fold channel.name) { channel | members = rekeyMembers channel.members } acc)
+                    Dict.empty
+                    model.channels
+
+            rekeyDict : Dict String v -> Dict String v
+            rekeyDict dict =
+                Dict.foldl (\key value acc -> Dict.insert (fold key) value acc) Dict.empty dict
+
+            rekeySet : Set String -> Set String
+            rekeySet set =
+                Set.map fold set
+
+            keepEncrypted value existing =
+                case existing of
+                    Just DmPrivacyEncrypted ->
+                        Just DmPrivacyEncrypted
+
+                    _ ->
+                        Just value
+
+            privacy =
+                Dict.foldl (\key value acc -> Dict.update (fold key) (keepEncrypted value) acc) Dict.empty model.vaultDmPrivacy
+
+            directory =
+                model.dmDirectory
+        in
+        { model
+            | channels = rekeyed
+            , firstUnreadId = rekeyDict model.firstUnreadId
+            , viewUnreadDividerId = rekeyDict model.viewUnreadDividerId
+            , readMarkers = rekeyDict model.readMarkers
+            , viewedReadMarkers = rekeyDict model.viewedReadMarkers
+            , lastReadAt = rekeyDict model.lastReadAt
+            , historyLoading = rekeySet model.historyLoading
+            , pendingHistoryRequests = rekeyDict model.pendingHistoryRequests
+            , historyExhausted = rekeySet model.historyExhausted
+            , composerDrafts = rekeyDict model.composerDrafts
+            , roomSeals = rekeyDict model.roomSeals
+            , pendingSeals = rekeyDict model.pendingSeals
+            , vaultDmPrivacy = privacy
+            , peerKeyChanges = rekeySet model.peerKeyChanges
+            , dmDirectory = { directory | primary = rekeyDict directory.primary, devices = rekeyDict directory.devices }
+            , seenMsgids = rekeyDict model.seenMsgids
+            , offlineMemo = rekeyDict model.offlineMemo
+            , channelEvents = rekeyDict model.channelEvents
+            , activeChannelTopics = rekeyDict model.activeChannelTopics
+            , forumView = rekeyDict model.forumView
+            , retentionReadScopes = rekeyDict model.retentionReadScopes
+        }
 
 
 {-| Re-derive roster mode letters across every channel after ISUPPORT
@@ -19532,14 +19632,14 @@ offlineMemoFor : Model -> String -> Maybe { count : Int, firstMsgId : Int }
 offlineMemoFor model target =
     Maybe.map
         (\agg -> { count = agg.count, firstMsgId = agg.firstMsgId })
-        (Dict.get (String.toLower target) model.offlineMemo)
+        (Dict.get (ircCaseKey model target) model.offlineMemo)
 
 
 {-| Drop a memo aggregate (mirroring `clearOfflineMemo`, called when
 the DM opens). -}
 clearOfflineMemo : Model -> String -> Model
 clearOfflineMemo model target =
-    { model | offlineMemo = Dict.remove (String.toLower target) model.offlineMemo }
+    { model | offlineMemo = Dict.remove (ircCaseKey model target) model.offlineMemo }
 
 
 {-| Audit-log entry kind (mirroring the oracle `AuditEntry` type
@@ -19678,7 +19778,7 @@ addChannelEvent : Model -> String -> ChannelEventKind -> String -> String -> Mod
 addChannelEvent model channel kind nick text =
     let
         key =
-            String.trim (String.toLower channel)
+            String.trim (ircCaseKey model channel)
     in
     if String.isEmpty key then
         model
@@ -19753,7 +19853,7 @@ takeLast n items =
 {-| Drop one channel's events (mirroring `clearChannelEvents`). -}
 clearChannelEvents : Model -> String -> Model
 clearChannelEvents model channel =
-    { model | channelEvents = Dict.remove (String.toLower channel) model.channelEvents }
+    { model | channelEvents = Dict.remove (ircCaseKey model channel) model.channelEvents }
 
 
 {-| One ban-list entry (mirroring `BanListEntry`). -}
@@ -20759,7 +20859,7 @@ fetchBansOnOpGrant before after message =
                     else
                         open
             in
-            if String.toLower room /= String.toLower open then
+            if ircCaseKey after room /= ircCaseKey after open then
                 []
 
             else if after.connection /= Live then
@@ -20784,12 +20884,12 @@ isChannelOp model channel =
     -- a mode the server never advertised ranks nothing, and a network
     -- without `o` grants no moderator rank. Operator status still
     -- needs the room: an oper outside a joined room gets no desk.
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (ircCaseKey model channel) model.channels of
         Nothing ->
             False
 
         Just ch ->
-            case Dict.get (String.toLower model.ourNick) ch.members of
+            case Dict.get (ircCaseKey model model.ourNick) ch.members of
                 Nothing ->
                     False
 
@@ -20892,7 +20992,7 @@ banListViewFor : Model -> String -> BanListView
 banListViewFor model channel =
     let
         key =
-            String.toLower channel
+            ircCaseKey model channel
 
         entries =
             Maybe.withDefault [] (Maybe.map .entries (Dict.get key model.banList))
@@ -21400,12 +21500,6 @@ requestModex model raw =
             )
 
 
-{-| The retention policy in force (mirroring `policy()`). -}
-currentRetention : Model -> Retention.RetentionPolicy
-currentRetention model =
-    model.retentionPolicy
-
-
 {-| Option ids for one retention radio group (mirroring
 `VAULT_KEEP_OPTIONS` / `VAULT_AGE_OPTIONS` with the `none` age). -}
 retentionOptionIds : String -> List String
@@ -21466,7 +21560,7 @@ runSlashExport model formatArg =
             let
                 rows =
                     Maybe.withDefault []
-                        (Maybe.map .messages (Dict.get (String.toLower target) model.channels))
+                        (Maybe.map .messages (Dict.get (ircCaseKey model target) model.channels))
 
                 exportedAt =
                     millisToIso model.nowMs
@@ -21550,7 +21644,7 @@ foldModexList model message =
                 Just _ ->
                     let
                         key =
-                            String.toLower target
+                            ircCaseKey model target
 
                         names =
                             Modes.parseModexListRow (String.join " " rest)
@@ -21581,7 +21675,7 @@ foldModexEnd model message =
                 Just _ ->
                     let
                         key =
-                            String.toLower target
+                            ircCaseKey model target
                     in
                     case Dict.get key model.modexPending of
                         Nothing ->
@@ -22785,7 +22879,7 @@ foldMemoNotice model message =
                     Nothing
 
                 Just ( memoFrom, memoText ) ->
-                    if message.command /= "NOTICE" || not (isTrustedPrivateServerNotice model message) || String.toLower target /= String.toLower model.ourNick || not (validWireToken memoFrom 256) then
+                    if message.command /= "NOTICE" || not (isTrustedPrivateServerNotice model message) || ircCaseKey model target /= ircCaseKey model model.ourNick || not (validWireToken memoFrom 256) then
                         Nothing
 
                     else
@@ -22817,7 +22911,7 @@ isTrustedPrivateServerNotice model message =
             message.command == "NOTICE"
                 && message.nick == Nothing
                 && source == trusted
-                && String.toLower target == String.toLower model.ourNick
+                && ircCaseKey model target == ircCaseKey model model.ourNick
 
         _ ->
             False
@@ -22827,7 +22921,7 @@ deliverOfflineMemo : Model -> Wire.IrcMessage -> String -> String -> ( Model, Li
 deliverOfflineMemo model message memoFrom memoText =
     let
         key =
-            String.toLower memoFrom
+            ircCaseKey model memoFrom
 
         ( room, admitted ) =
             case Dict.get key model.channels of
@@ -22879,12 +22973,12 @@ deliverOfflineMemo model message memoFrom memoText =
 
             stored =
                 updateChannel { room | messageSeq = rowId + 1 } memoFrom
-                    (\c -> { c | messages = List.take (messageRetentionFor room memoFrom) (row :: c.messages) })
+                    (\c -> { c | messages = retainMessages (messageRetentionFor room memoFrom) (row :: c.messages) })
 
             counted =
                 case stored.activeChannel of
                     Just active ->
-                        if String.toLower active == key then
+                        if ircCaseKey model active == key then
                             updateChannel stored memoFrom (\c -> { c | unread = 0, highlights = 0 })
 
                         else
@@ -23058,7 +23152,7 @@ foldStandardReply model message =
                         ( { model
                             | media =
                                 Media.foldMediaLine model.media
-                                    (Set.fromList (Dict.keys model.channels))
+                                    (lowercaseJoinedChannels model)
                                     model.isupport.chantypes
                                     message
                             , mediaAvailable = runtimeFeatureReady model "onyx/media"
@@ -23279,7 +23373,7 @@ foldSearchFail model reply =
     in
     case model.serverSearchPending of
         Just pending ->
-            if model.serverSearchStatus == ServerSearchPending && String.toLower model.serverSearchTarget == pending.targetKey && model.serverSearchQuery == pending.query then
+            if model.serverSearchStatus == ServerSearchPending && ircCaseKey model model.serverSearchTarget == pending.targetKey && model.serverSearchQuery == pending.query then
                 ( { model
                     | serverSearchPending = Nothing
                     , serverSearchStatus = ServerSearchError
@@ -23320,7 +23414,7 @@ clearUnclaimedStale model =
                             keys
 
                         _ ->
-                            Set.insert (String.toLower collector.target) keys
+                            Set.insert (ircCaseKey model collector.target) keys
                 )
                 Set.empty
                 model.historyBatches
@@ -23488,7 +23582,7 @@ runAttributionEffects effects =
 (mirroring the oracle `membersOf` snapshot). -}
 stewardMembersOf : Model -> String -> List Stewardship.StewardMember
 stewardMembersOf model channel =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (ircCaseKey model channel) model.channels of
         Nothing ->
             []
 
@@ -23506,7 +23600,7 @@ stewardMembersOf model channel =
 the raw argument when we hold no room). -}
 stewardRoomName : Model -> String -> String
 stewardRoomName model channel =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (ircCaseKey model channel) model.channels of
         Just room ->
             room.name
 
@@ -23819,7 +23913,7 @@ requestStewardGrantTransfer model channel =
 
 requestStewardReconcileTransfer : Model -> String -> ( Model, List Outbound )
 requestStewardReconcileTransfer model channel =
-    case ( model.runtimeOwnerStamp, Dict.get (Stewardship.channelKey channel) model.stewardTransferAttempts, Dict.get (String.toLower channel) model.channels ) of
+    case ( model.runtimeOwnerStamp, Dict.get (Stewardship.channelKey channel) model.stewardTransferAttempts, Dict.get (ircCaseKey model channel) model.channels ) of
         ( Just owner, Just attempt, Just room ) ->
             if attempt.owner /= owner
                 || Stewardship.channelKey attempt.channel /= Stewardship.channelKey channel
@@ -23871,7 +23965,7 @@ settleStewardTransferRoster model message =
                 key =
                     Stewardship.channelKey channel
             in
-            case ( Dict.get key model.stewardTransferAttempts, model.runtimeOwnerStamp, Dict.get (String.toLower channel) model.channels ) of
+            case ( Dict.get key model.stewardTransferAttempts, model.runtimeOwnerStamp, Dict.get (ircCaseKey model channel) model.channels ) of
                 ( Just attempt, Just owner, Just _ ) ->
                     case attempt.status of
                         "reconciling" ->
@@ -25483,7 +25577,7 @@ appendChat model target from body whisper countUnread msgType =
                                 (\c ->
                                     { c
                                         | messages =
-                                            List.take (messageRetentionFor admitted target)
+                                            retainMessages (messageRetentionFor admitted target)
                                                 ({ id = model.messageSeq
                                                  , from = from
                                                  , body = effectiveBody
@@ -25575,14 +25669,14 @@ timestamp zero.
 -}
 refreshChannelRoster : Model -> String -> ( Model, List Outbound )
 refreshChannelRoster model name =
-    case Dict.get (String.toLower name) model.channels of
+    case Dict.get (ircCaseKey model name) model.channels of
         Nothing ->
             ( model, [] )
 
         Just channel ->
             let
                 key =
-                    String.toLower name
+                    ircCaseKey model name
             in
             if model.connection /= Live then
                 ( model, [] )
@@ -25687,7 +25781,7 @@ rejoinLiveChannels model =
         let
             step channel ( acc, outs ) =
                 if isChannelName acc channel.name then
-                    ( beginNamesBurst acc (String.toLower channel.name)
+                    ( beginNamesBurst acc (ircCaseKey model channel.name)
                     , outs
                         ++ [ SendLine (Wire.formatIrcLine "JOIN" [ channel.name ])
                            , SendLine (Wire.formatIrcLine "NAMES" [ channel.name ])
@@ -25836,7 +25930,7 @@ settleNamesBurst model message =
         _ :: chan :: _ ->
             let
                 key =
-                    String.toLower chan
+                    ircCaseKey model chan
             in
             case recentNamesBurst model key of
                 Just burst ->
@@ -25901,17 +25995,24 @@ ircCaseKey model value =
     Wire.normalizeCase value model.isupport.casemapping
 
 
+{-| Reset ISUPPORT for a new socket but carry the last known CASEMAPPING
+until the new 005 says otherwise (stored keys stay readable). -}
+keepCasemapping : ISupport -> ISupport -> ISupport
+keepCasemapping previous fresh =
+    { fresh | casemapping = previous.casemapping }
+
+
 {-| Whether we are currently a member of `room` (channel and member keys
-use `String.toLower`, as `model.channels` does). Calls are only offered in
+use `ircCaseKey`, as `model.channels` does). Calls are only offered in
 rooms we have joined. -}
 selfInRoom : Model -> String -> Bool
 selfInRoom model room =
-    case Dict.get (String.toLower room) model.channels of
+    case Dict.get (ircCaseKey model room) model.channels of
         Nothing ->
             False
 
         Just channel ->
-            Dict.member (String.toLower model.ourNick) channel.members
+            Dict.member (ircCaseKey model model.ourNick) channel.members
 
 
 {-| Tokenize one 353 names trailing (mirroring
@@ -26045,7 +26146,7 @@ appendLiveRow model channel body message =
         (\c ->
             { c
                 | messages =
-                    List.take (messageRetentionFor model channel)
+                    retainMessages (messageRetentionFor model channel)
                         ({ id = model.messageSeq
                          , from = ""
                          , body = body
@@ -26132,6 +26233,11 @@ foldJoin model message =
                         if Dict.member (ircCaseKey model nick) channel.members then
                             includeBurstNick model chan nick
 
+                        else if Dict.size channel.members >= maxLiveChannelUsers then
+                            -- The roster cap NAMES enforces holds for JOIN
+                            -- floods too.
+                            model
+
                         else
                             includeBurstNick
                                 (addChannelEvent
@@ -26201,7 +26307,7 @@ fetchJoinHistory model target key =
         in
         ( { model
             | historyLoading = Set.insert key model.historyLoading
-            , pendingHistoryRequests = Dict.insert (String.toLower target) { direction = HistoryLatestRequest, connectionGeneration = model.physicalConnectionGeneration } model.pendingHistoryRequests
+            , pendingHistoryRequests = Dict.insert (ircCaseKey model target) { direction = HistoryLatestRequest, connectionGeneration = model.physicalConnectionGeneration } model.pendingHistoryRequests
           }
         , markRead ++ [ SendLine (Wire.formatIrcLine "CHATHISTORY" [ "LATEST", target, "*", String.fromInt historyPageSize ]) ]
         )
@@ -26298,7 +26404,7 @@ resolveKnownChannelTopic model channel requested =
                 Just found
 
             [] ->
-                case Dict.get key model.channels of
+                case Dict.get (ircCaseKey model channel) model.channels of
                     Nothing ->
                         Nothing
 
@@ -26367,7 +26473,7 @@ requestRewindHistory : Model -> String -> ( Model, List Outbound )
 requestRewindHistory model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     if model.connection /= Live || serverSearchOwnsTarget model target || Set.member key model.historyLoading || Set.member key model.historyExhausted then
         ( model, [] )
@@ -26402,7 +26508,7 @@ reconciliation proof.
 requestCatchUpHistory : Model -> String -> ( Model, List Outbound )
 requestCatchUpHistory model target =
     let
-        key = String.toLower target
+        key = ircCaseKey model target
     in
     if model.connection /= Live || not (hasChatHistoryCap model) || serverSearchOwnsTarget model target || Set.member key model.historyLoading || historyBatchOpenFor model key then
         ( model, [] )
@@ -26427,7 +26533,7 @@ caller keeps that limitation visible and does not claim a closed gap.
 requestHistoryBetween : Model -> String -> ( Model, List Outbound )
 requestHistoryBetween model target =
     let
-        key = String.toLower target
+        key = ircCaseKey model target
     in
     if model.connection /= Live || not (hasChatHistoryCap model) || serverSearchOwnsTarget model target || Set.member key model.historyLoading || historyBatchOpenFor model key then
         ( model, [] )
@@ -26468,7 +26574,7 @@ requestPinnedMessage model channel messageId =
             String.trim messageId
 
         key =
-            String.toLower target
+            ircCaseKey model target
 
         pendingTravelKey =
             Maybe.map .target model.pendingTravel
@@ -26521,9 +26627,9 @@ foldPart model message =
             else
                 let
                     key =
-                        String.toLower chan
+                        ircCaseKey model chan
                 in
-                if String.toLower nick == String.toLower model.ourNick then
+                if ircCaseKey model nick == ircCaseKey model model.ourNick then
                     -- Our own PART drops the whole room and
                     -- deactivates it (mirroring the oracle self
                     -- branch, including the join-scoped ACCESS
@@ -26538,12 +26644,13 @@ foldPart model message =
                             { model
                                 | channels = Dict.remove key model.channels
                                 , firstUnreadId = Dict.remove key model.firstUnreadId
+                                , seenMsgids = Dict.remove key model.seenMsgids
                                 , namesBursts = Dict.remove key model.namesBursts
                                 , lastRosterRefresh = Dict.remove key model.lastRosterRefresh
                                 , activeChannel =
                                     case model.activeChannel of
                                         Just active ->
-                                            if String.toLower active == key then
+                                            if ircCaseKey model active == key then
                                                 Nothing
 
                                             else
@@ -26569,14 +26676,14 @@ foldPart model message =
                 else
                     case Dict.get key model.channels of
                         Just channel ->
-                            if Dict.member (String.toLower nick) channel.members then
+                            if Dict.member (ircCaseKey model nick) channel.members then
                                 ( excludeBurstNick
                                     (addChannelEvent
                                         (appendLiveRow
                                             { model
                                                 | channels =
                                                     Dict.insert key
-                                                        { channel | members = Dict.remove (String.toLower nick) channel.members }
+                                                        { channel | members = Dict.remove (ircCaseKey model nick) channel.members }
                                                         model.channels
                                             }
                                             chan
@@ -26630,14 +26737,14 @@ foldQuit model message =
                 drop key acc =
                     case Dict.get key acc.channels of
                         Just channel ->
-                            if Dict.member (String.toLower nick) channel.members then
+                            if Dict.member (ircCaseKey model nick) channel.members then
                                 excludeBurstNick
                                     (addChannelEvent
                                         (appendLiveRow
                                             { acc
                                                 | channels =
                                                     Dict.insert key
-                                                        { channel | members = Dict.remove (String.toLower nick) channel.members }
+                                                        { channel | members = Dict.remove (ircCaseKey model nick) channel.members }
                                                         acc.channels
                                             }
                                             channel.name
@@ -26722,7 +26829,7 @@ releases it; otherwise any running reclaim stops (mirroring
 -}
 startNickReclaim : Model -> String -> ( Model, List Outbound )
 startNickReclaim model desired =
-    if model.currentNickIsAlias && String.toLower model.ourNick /= String.toLower desired then
+    if model.currentNickIsAlias && ircCaseKey model model.ourNick /= ircCaseKey model desired then
         ( { model
             | nickReclaimTarget = Just desired
             , nickReclaimDueMs = model.nowMs + nickReclaimIntervalMs
@@ -27119,7 +27226,7 @@ foldInvite model message =
                     inviter =
                         Maybe.withDefault "someone" message.nick
                 in
-                if String.toLower invitee == String.toLower model.ourNick then
+                if ircCaseKey model invitee == ircCaseKey model model.ourNick then
                     ( addNotificationWith { noExtras | atMs = Just (toFloat (rowTime model message)) }
                         model
                         { kind = NotifInvite
@@ -27500,7 +27607,7 @@ removeMonitorContactIfUnused model nick =
         stillWanted =
             Dict.member key model.friends
                 || List.any (\entry -> String.toLower entry.nick == key) model.watchList
-                || Dict.member key model.channels
+                || Dict.member (ircCaseKey model nick) model.channels
     in
     if stillWanted then
         ( model, [] )
@@ -27914,7 +28021,7 @@ setDmShellAway : Model -> String -> Bool -> Model
 setDmShellAway model nick away =
     let
         key =
-            String.toLower (String.trim nick)
+            ircCaseKey model (String.trim nick)
     in
     if String.isEmpty key || isChannelName model nick then
         model
@@ -30687,7 +30794,7 @@ foldAccount : Model -> Wire.IrcMessage -> ( Model, List Outbound )
 foldAccount model message =
     case ( message.nick, message.params ) of
         ( Just nick, raw :: _ ) ->
-            if String.toLower nick /= String.toLower model.ourNick then
+            if ircCaseKey model nick /= ircCaseKey model model.ourNick then
                 ( model, [] )
 
             else
@@ -31017,27 +31124,28 @@ foldKick model message =
             else
                 let
                     key =
-                        String.toLower ch
+                        ircCaseKey model ch
 
                     removed =
                         case Dict.get key model.channels of
                             Just channel ->
-                                Dict.member (String.toLower target) channel.members
+                                Dict.member (ircCaseKey model target) channel.members
 
                             Nothing ->
                                 False
 
                     afterRoster =
-                        if String.toLower target == String.toLower model.ourNick then
+                        if ircCaseKey model target == ircCaseKey model model.ourNick then
                             { model
                                 | channels = Dict.remove key model.channels
                                 , firstUnreadId = Dict.remove key model.firstUnreadId
+                                , seenMsgids = Dict.remove key model.seenMsgids
                                 , namesBursts = Dict.remove key model.namesBursts
                                 , lastRosterRefresh = Dict.remove key model.lastRosterRefresh
                                 , activeChannel =
                                     case model.activeChannel of
                                         Just active ->
-                                            if String.toLower active == key then
+                                            if ircCaseKey model active == key then
                                                 Nothing
 
                                             else
@@ -31050,7 +31158,7 @@ foldKick model message =
                         else if removed then
                             excludeBurstNick
                                 (updateChannel model ch
-                                    (\c -> { c | members = Dict.remove (String.toLower target) c.members })
+                                    (\c -> { c | members = Dict.remove (ircCaseKey model target) c.members })
                                 )
                                 ch
                                 target
@@ -31059,7 +31167,7 @@ foldKick model message =
                             model
 
                     selfRemoved =
-                        String.toLower target == String.toLower model.ourNick && not model.historyMerging
+                        ircCaseKey model target == ircCaseKey model model.ourNick && not model.historyMerging
 
                     -- Being removed from a room files a removal row
                     -- (with Rejoin) — the room itself is gone from the
@@ -31088,7 +31196,7 @@ foldKick model message =
                             afterRoster
 
                     withEvent =
-                        if removed && String.toLower target /= String.toLower model.ourNick then
+                        if removed && ircCaseKey model target /= ircCaseKey model model.ourNick then
                             addChannelEvent
                                 (appendLiveRow afterRoster
                                     ch
@@ -31167,17 +31275,17 @@ foldRename model message =
                 ( model, [] )
 
             else
-                case Dict.get (String.toLower oldName) model.channels of
+                case Dict.get (ircCaseKey model oldName) model.channels of
                     Nothing ->
                         ( model, [] )
 
                     Just _ ->
                         let
                             oldKey =
-                                String.toLower oldName
+                                ircCaseKey model oldName
 
                             newKey =
-                                String.toLower newName
+                                ircCaseKey model newName
 
                             renamer =
                                 actor
@@ -31234,7 +31342,7 @@ foldRename model message =
                                     , activeChannel =
                                         case noted.activeChannel of
                                             Just active ->
-                                                if String.toLower active == oldKey then
+                                                if ircCaseKey model active == oldKey then
                                                     Just newKey
 
                                                 else
@@ -31284,7 +31392,7 @@ foldMode model message =
                     Maybe.withDefault "server" message.nick
             in
             if isChannelName model target then
-                if Dict.member (String.toLower target) model.channels then
+                if Dict.member (ircCaseKey model target) model.channels then
                     let
                         row =
                             { id = model.messageSeq
@@ -31318,7 +31426,7 @@ foldMode model message =
                                                 model.isupport.chanGroups
                                                 (Set.fromList (Dict.keys model.isupport.modeToPrefix))
                                         , members = foldStatusModes model c modeStr modeArgs
-                                        , messages = List.take (messageRetentionFor model target) (row :: c.messages)
+                                        , messages = retainMessages (messageRetentionFor model target) (row :: c.messages)
                                     }
                                 )
                     in
@@ -31330,7 +31438,7 @@ foldMode model message =
                     -- the live session must not seed channel state.
                     model
 
-            else if String.toLower target == String.toLower model.ourNick then
+            else if ircCaseKey model target == ircCaseKey model model.ourNick then
                 foldOwnUserMode model message modeStr modeText
 
             else
@@ -31348,7 +31456,7 @@ foldChannelModeIs : Model -> Wire.IrcMessage -> ( Model, List Outbound )
 foldChannelModeIs model message =
     case message.params of
         _ :: rawTarget :: rest ->
-            if isChannelName model rawTarget && Dict.member (String.toLower rawTarget) model.channels then
+            if isChannelName model rawTarget && Dict.member (ircCaseKey model rawTarget) model.channels then
                 let
                     modeStr =
                         Maybe.withDefault "" (List.head rest)
@@ -31380,7 +31488,7 @@ foldCreationTime : Model -> Wire.IrcMessage -> ( Model, List Outbound )
 foldCreationTime model message =
     case message.params of
         _ :: rawTarget :: rest ->
-            case ( List.head rest, Dict.get (String.toLower rawTarget) model.channels ) of
+            case ( List.head rest, Dict.get (ircCaseKey model rawTarget) model.channels ) of
                 ( Just stamp, Just _ ) ->
                     case parseBoundedUnix stamp of
                         Just unix ->
@@ -31469,7 +31577,7 @@ foldOwnUserMode model message modeStr modeText =
         byWhom =
             case message.nick of
                 Just nick ->
-                    if String.toLower nick /= String.toLower model.ourNick then
+                    if ircCaseKey model nick /= ircCaseKey model model.ourNick then
                         nick ++ " set "
 
                     else
@@ -31506,7 +31614,7 @@ foldStatusModes model channel modeStr args =
                         case argRest of
                             nick :: nickRest ->
                                 go tail adding nickRest
-                                    (applyStatus members nick ch adding)
+                                    (applyStatus model members nick ch adding)
 
                             [] ->
                                 go tail adding [] members
@@ -31530,14 +31638,14 @@ foldStatusModes model channel modeStr args =
     go (String.toList modeStr) True args channel.members
 
 
-applyStatus : Dict String Member -> String -> Char -> Bool -> Dict String Member
-applyStatus members nick mode adding =
-    case Dict.get (String.toLower nick) members of
+applyStatus : Model -> Dict String Member -> String -> Char -> Bool -> Dict String Member
+applyStatus model members nick mode adding =
+    case Dict.get (ircCaseKey model nick) members of
         Nothing ->
             members
 
         Just member ->
-            Dict.insert (String.toLower nick)
+            Dict.insert (ircCaseKey model nick)
                 { member
                     | modes =
                         if adding then
@@ -31562,7 +31670,7 @@ foldModeEntries model target modeStr modeArgs actor modeText =
             Set.fromList (Dict.keys model.isupport.modeToPrefix)
 
         members =
-            case Dict.get (String.toLower target) model.channels of
+            case Dict.get (ircCaseKey model target) model.channels of
                 Just channel ->
                     channel.members
 
@@ -31647,7 +31755,7 @@ foldModeEntries model target modeStr modeArgs actor modeText =
                                 userExists =
                                     case arg of
                                         Just nick ->
-                                            Dict.member (String.toLower nick) members
+                                            Dict.member (ircCaseKey model nick) members
 
                                         Nothing ->
                                             False
@@ -31732,7 +31840,7 @@ searchResults model =
             []
 
         Just name ->
-            case Dict.get (String.toLower name) model.channels of
+            case Dict.get (ircCaseKey model name) model.channels of
                 Nothing ->
                     []
 
@@ -31868,7 +31976,7 @@ vaultHits : Model -> List VaultHit
 vaultHits model =
     let
         activeTarget =
-            Maybe.map String.toLower model.activeChannel
+            Maybe.map (ircCaseKey model) model.activeChannel
 
         liveIds =
             case model.activeChannel of
@@ -31876,7 +31984,7 @@ vaultHits model =
                     Set.empty
 
                 Just name ->
-                    case Dict.get (String.toLower name) model.channels of
+                    case Dict.get (ircCaseKey model name) model.channels of
                         Nothing ->
                             Set.empty
 
@@ -31890,7 +31998,7 @@ vaultHits model =
                     False
 
                 Just target ->
-                    if String.toLower hit.target /= target then
+                    if ircCaseKey model hit.target /= target then
                         False
 
                     else
@@ -32072,12 +32180,12 @@ threadAnchorIndex model channel =
                     Just active ->
                         -- The captured divider wins over the live
                         -- first-unread id.
-                        case Dict.get (String.toLower active) model.viewUnreadDividerId of
+                        case Dict.get (ircCaseKey model active) model.viewUnreadDividerId of
                             Just dividerId ->
                                 indexOfRow dividerId
 
                             Nothing ->
-                                Maybe.andThen indexOfRow (Dict.get (String.toLower active) model.firstUnreadId)
+                                Maybe.andThen indexOfRow (Dict.get (ircCaseKey model active) model.firstUnreadId)
     in
     MessageWindow.selectMessageAnchorIndex
         { searchIndex = Maybe.map toFloat searchIdx
@@ -32124,12 +32232,12 @@ threadAnchorIndexForChronological model chronological =
                         Nothing
 
                     Just active ->
-                        case Dict.get (String.toLower active) model.viewUnreadDividerId of
+                        case Dict.get (ircCaseKey model active) model.viewUnreadDividerId of
                             Just dividerId ->
                                 indexOfRow dividerId
 
                             Nothing ->
-                                Maybe.andThen indexOfRow (Dict.get (String.toLower active) model.firstUnreadId)
+                                Maybe.andThen indexOfRow (Dict.get (ircCaseKey model active) model.firstUnreadId)
     in
     MessageWindow.selectMessageAnchorIndex
         { searchIndex = Maybe.map toFloat searchIdx
@@ -32194,7 +32302,7 @@ searchTargetLabel model =
         Just name ->
             let
                 label =
-                    case Dict.get (String.toLower name) model.channels of
+                    case Dict.get (ircCaseKey model name) model.channels of
                         Just channel ->
                             channel.name
 
@@ -32226,7 +32334,7 @@ isLiveSelfEcho model message =
                     False
 
                 Just nick ->
-                    String.toLower nick == String.toLower model.ourNick
+                    ircCaseKey model nick == ircCaseKey model model.ourNick
            )
 
 
@@ -32247,11 +32355,11 @@ msgidOf message =
     if message.command == "PRIVMSG" || message.command == "NOTICE" then
         case Dict.get "msgid" message.tags of
             Just raw ->
-                if String.isEmpty raw then
-                    Nothing
+                if validWireToken raw maxVaultMessageIdLength then
+                    Just raw
 
                 else
-                    Just raw
+                    Nothing
 
             Nothing ->
                 Nothing
@@ -32295,7 +32403,7 @@ new and drops before the store and the vault — mirroring the
 oracle's msgid-merge dedup. -}
 isRepeatDelivery : Model -> Wire.IrcMessage -> Bool
 isRepeatDelivery model message =
-    case ( msgidOf message, repeatTargetOf message ) of
+    case ( msgidOf message, repeatTargetOf model message ) of
         ( Just msgid, Just key ) ->
             case Dict.get key model.seenMsgids of
                 Just seen ->
@@ -32308,13 +32416,13 @@ isRepeatDelivery model message =
             False
 
 
-repeatTargetOf : Wire.IrcMessage -> Maybe String
-repeatTargetOf message =
+repeatTargetOf : Model -> Wire.IrcMessage -> Maybe String
+repeatTargetOf model message =
     case message.params of
         target :: _ ->
             let
                 key =
-                    String.toLower target
+                    ircCaseKey model target
             in
             if String.isEmpty key then
                 Nothing
@@ -32330,21 +32438,46 @@ repeatTargetOf message =
 target; untagged lines leave no trace). -}
 rememberDelivery : Model -> Wire.IrcMessage -> Model
 rememberDelivery model message =
-    case ( msgidOf message, repeatTargetOf message ) of
+    case ( msgidOf message, repeatTargetOf model message ) of
         ( Just msgid, Just key ) ->
-            let
-                filed =
-                    case Dict.get key model.seenMsgids of
-                        Just seen ->
-                            List.take maxSeenMsgids (msgid :: List.filter (\known -> known /= msgid) seen)
+            if isChannelName model key && not (Dict.member key model.channels) then
+                -- A refused row (unjoined room) is not on file: a later
+                -- replay must not be dropped as already seen, and wire
+                -- targets cannot grow the ledger's key set.
+                model
 
-                        Nothing ->
-                            [ msgid ]
-            in
-            { model | seenMsgids = Dict.insert key filed model.seenMsgids }
+            else
+                let
+                    filed =
+                        case Dict.get key model.seenMsgids of
+                            Just seen ->
+                                List.take maxSeenMsgids (msgid :: List.filter (\known -> known /= msgid) seen)
+
+                            Nothing ->
+                                [ msgid ]
+
+                    room =
+                        if Dict.member key model.seenMsgids || Dict.size model.seenMsgids < maxSeenMsgidTargets then
+                            model.seenMsgids
+
+                        else
+                            case List.head (Dict.keys model.seenMsgids) of
+                                Just evicted ->
+                                    Dict.remove evicted model.seenMsgids
+
+                                Nothing ->
+                                    model.seenMsgids
+                in
+                { model | seenMsgids = Dict.insert key filed room }
 
         _ ->
             model
+
+
+{-| Most conversation keys the rewind-dedup ledger keeps. -}
+maxSeenMsgidTargets : Int
+maxSeenMsgidTargets =
+    512
 
 
 {-| Validated inbound `@label=` value, fail-closed: only a
@@ -32383,7 +32516,7 @@ registerLabeledSend model target messageIds text =
         entry =
             { messageIds = messageIds
             , target = target
-            , targetKey = String.toLower target
+            , targetKey = ircCaseKey model target
             , text = text
             , seq = seq
             , generation = model.physicalConnectionGeneration
@@ -32520,19 +32653,6 @@ registerFlushedLabels model pairs =
         pairs
 
 
-{-| Retire the oldest in-flight response label (smallest mint seq).
-Its row remains pending with an explicit delivery-unknown state so a
-bounded registry never turns missing evidence into acceptance. -}
-evictOldestLabel : Model -> Model
-evictOldestLabel model =
-    case oldestPendingLabel model.pendingLabels of
-        Nothing ->
-            model
-
-        Just label ->
-            promoteLabeledSend model label
-
-
 oldestPendingLabel : Dict String PendingLabeledSend -> Maybe String
 oldestPendingLabel registry =
     List.foldl
@@ -32551,32 +32671,6 @@ oldestPendingLabel registry =
         Nothing
         (Dict.toList registry)
         |> Maybe.map Tuple.first
-
-
-{-| Confirm a send's rows in place, wherever they sit in their
-target's buffer: the pending flag clears and the outbox link drops
-(flush placeholders become ordinary confirmed rows, mirroring the
-oracle's promote, which rebuilds the row without the outbox id).
-Online rows never carry an outbox id, so the unlink is a no-op for
-them. -}
-clearPendingRows : Model -> String -> List Int -> Model
-clearPendingRows model target messageIds =
-    updateChannel { model | deliveryUnknownIds = List.foldl Set.remove model.deliveryUnknownIds messageIds }
-        target
-        (\c ->
-            { c
-                | messages =
-                    List.map
-                        (\m ->
-                            if List.member m.id messageIds then
-                                { m | pending = False, outboxId = Nothing }
-
-                            else
-                                m
-                        )
-                        c.messages
-            }
-        )
 
 
 {-| Move one response label into delivery-unknown state. The row keeps
@@ -32676,7 +32770,7 @@ resolveLabeledEcho model message =
                 Nothing
 
             Just nick ->
-                if String.toLower nick /= String.toLower model.ourNick then
+                if ircCaseKey model nick /= ircCaseKey model model.ourNick then
                     Nothing
 
                 else
@@ -32695,7 +32789,7 @@ resolveLabeledEcho model message =
                                             if
                                                 pending.generation /= model.physicalConnectionGeneration
                                                     || pending.ownerStamp /= model.runtimeOwnerStamp
-                                                    || String.toLower target /= pending.targetKey
+                                                    || ircCaseKey model target /= pending.targetKey
                                                     || String.isEmpty (Maybe.withDefault "" (Dict.get "msgid" message.tags))
                                             then
                                                 Nothing
@@ -32890,11 +32984,11 @@ isTopicVisibleConversation model target rowTopic =
             False
 
         Just active ->
-            if String.toLower active /= String.toLower target then
+            if ircCaseKey model active /= ircCaseKey model target then
                 False
 
             else
-                case Dict.get (String.toLower target) model.activeChannelTopics of
+                case Dict.get (ircCaseKey model target) model.activeChannelTopics of
                     Nothing ->
                         True
 
@@ -32932,7 +33026,7 @@ trackUnread model target rowId from body highlight rowTopic =
     if model.historyMerging then
         model
 
-    else if String.toLower from == String.toLower model.ourNick then
+    else if ircCaseKey model from == ircCaseKey model model.ourNick then
         model
 
     else if isTopicVisibleConversation model target rowTopic then
@@ -32970,7 +33064,7 @@ addUnread : Model -> String -> Int -> Bool -> Model
 addUnread model target rowId highlight =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         counted =
             updateChannel model target
@@ -33004,7 +33098,7 @@ applyReadMarker : Model -> String -> String -> Model
 applyReadMarker model target iso =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         marked =
             { model | readMarkers = Dict.insert key iso model.readMarkers }
@@ -33031,10 +33125,10 @@ applyReadMarker model target iso =
         Just markerMs ->
             let
                 ourLower =
-                    String.toLower marked.ourNick
+                    ircCaseKey model marked.ourNick
 
                 countable row =
-                    String.toLower row.from /= ourLower
+                    ircCaseKey model row.from /= ourLower
 
                 ours channel =
                     List.filter (\row -> countable row && row.at > markerMs) channel.messages
@@ -33042,7 +33136,7 @@ applyReadMarker model target iso =
                 openActive =
                     case marked.activeChannel of
                         Just active ->
-                            String.toLower active == key
+                            ircCaseKey model active == key
 
                         Nothing ->
                             False
@@ -33092,7 +33186,7 @@ foldMarkread model maybeNick params =
                             True
 
                         Just nick ->
-                            String.toLower nick == String.toLower model.ourNick
+                            ircCaseKey model nick == ircCaseKey model model.ourNick
             in
             if not self then
                 ( model, [] )
@@ -33100,11 +33194,11 @@ foldMarkread model maybeNick params =
             else
                 case rest of
                     [] ->
-                        ( { model | readMarkers = Dict.remove (String.toLower target) model.readMarkers }, [] )
+                        ( { model | readMarkers = Dict.remove (ircCaseKey model target) model.readMarkers }, [] )
 
                     token :: _ ->
                         if token == "*" then
-                            ( { model | readMarkers = Dict.remove (String.toLower target) model.readMarkers }, [] )
+                            ( { model | readMarkers = Dict.remove (ircCaseKey model target) model.readMarkers }, [] )
 
                         else
                             let
@@ -33140,11 +33234,11 @@ activeMarkerTopic : Model -> String -> Maybe String
 activeMarkerTopic model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     case model.activeChannel of
         Just active ->
-            if String.toLower active == key then
+            if ircCaseKey model active == key then
                 Dict.get key model.activeChannelTopics
 
             else
@@ -33164,17 +33258,17 @@ captureUnreadDivider model name =
     -- (mirroring `captureUnreadDivider`/`markViewedRead`: the
     -- divider id is the first-unread id, or nothing when caught
     -- up — re-opening with no unread clears a stale divider).
-    case Dict.get (String.toLower name) model.firstUnreadId of
+    case Dict.get (ircCaseKey model name) model.firstUnreadId of
         Nothing ->
-            { model | viewUnreadDividerId = Dict.remove (String.toLower name) model.viewUnreadDividerId }
+            { model | viewUnreadDividerId = Dict.remove (ircCaseKey model name) model.viewUnreadDividerId }
 
         Just dividerId ->
-            { model | viewUnreadDividerId = Dict.insert (String.toLower name) dividerId model.viewUnreadDividerId }
+            { model | viewUnreadDividerId = Dict.insert (ircCaseKey model name) dividerId model.viewUnreadDividerId }
 
 
 recordLocalReadMarker : Model -> String -> ( Model, List Outbound )
 recordLocalReadMarker model name =
-    case Dict.get (String.toLower name) model.channels of
+    case Dict.get (ircCaseKey model name) model.channels of
         Nothing ->
             ( model, [] )
 
@@ -33193,14 +33287,14 @@ recordLocalReadMarker model name =
 
                 marked =
                     { cleared
-                        | readMarkers = Dict.insert (String.toLower name) iso cleared.readMarkers
-                        , viewedReadMarkers = Dict.insert (String.toLower name) iso cleared.viewedReadMarkers
-                        , lastReadAt = Dict.insert (String.toLower name) (round model.nowMs) cleared.lastReadAt
-                        , firstUnreadId = Dict.remove (String.toLower name) cleared.firstUnreadId
+                        | readMarkers = Dict.insert (ircCaseKey model name) iso cleared.readMarkers
+                        , viewedReadMarkers = Dict.insert (ircCaseKey model name) iso cleared.viewedReadMarkers
+                        , lastReadAt = Dict.insert (ircCaseKey model name) (round model.nowMs) cleared.lastReadAt
+                        , firstUnreadId = Dict.remove (ircCaseKey model name) cleared.firstUnreadId
                     }
 
                 newestVisibleId =
-                    Dict.get (String.toLower name) model.channels
+                    Dict.get (ircCaseKey model name) model.channels
                         |> Maybe.andThen (.messages >> List.head >> Maybe.map .id)
 
                 ( markedWithRequest, anchorRequest ) =
@@ -33504,9 +33598,6 @@ applyBlocklistAction notify model msg =
 
         MuteDm nick ->
             let
-                key =
-                    String.toLower (String.trim nick)
-
                 muted =
                     { model
                         | mutedDMs = parseNameBlocklist 512 128 (nick :: Set.toList model.mutedDMs)
@@ -33524,7 +33615,7 @@ applyBlocklistAction notify model msg =
                             (\c -> { c | unread = 0, highlights = 0 })
 
                 cleared =
-                    { quieted | firstUnreadId = Dict.remove key quieted.firstUnreadId }
+                    { quieted | firstUnreadId = Dict.remove (ircCaseKey model (String.trim nick)) quieted.firstUnreadId }
 
                 -- The DM mute/unmute toasts live in the oracle's ribbon
                 -- component around the plain store calls (mirroring the
@@ -33845,7 +33936,7 @@ recordFollowNotification =
 
 recordFollowNotificationWith : NotificationExtras -> Model -> String -> String -> String -> Maybe String -> Model
 recordFollowNotificationWith extras model target sender body topic =
-    if String.toLower sender == String.toLower model.ourNick then
+    if ircCaseKey model sender == ircCaseKey model model.ourNick then
         model
 
     else if isTopicVisibleConversation model target topic then
@@ -33894,7 +33985,7 @@ recordMentionNotificationWith extras model target sender body highlight =
     if not (highlight || (not (GroupEnvelope.isGroupEnvelope body) && isHighlightWorthy model body)) then
         model
 
-    else if String.toLower sender == String.toLower model.ourNick then
+    else if ircCaseKey model sender == ircCaseKey model model.ourNick then
         model
 
     else if notifyLevel model target == "none" then
@@ -33929,7 +34020,7 @@ recordDmNotificationWith extras model sender body =
     if String.isEmpty (String.trim sender) || String.contains "." sender then
         model
 
-    else if String.toLower sender == String.toLower model.ourNick then
+    else if ircCaseKey model sender == ircCaseKey model model.ourNick then
         model
 
     else if Set.member (String.toLower sender) model.mutedDMs then
@@ -33968,7 +34059,8 @@ notifyDmPlaintext model messageId envelope plaintext =
             List.filter (\m -> m.id == messageId && m.body == envelope) channel.messages
                 |> List.head
 
-        found =
+        -- Searched lazily: only an armed row pays for the scan.
+        findRow () =
             List.foldl
                 (\channel acc ->
                     case acc of
@@ -33986,16 +34078,21 @@ notifyDmPlaintext model messageId envelope plaintext =
         -- and a second open of the same row stay silent.
         armed =
             Set.member messageId model.notifyOnOpen
-
-        disarmed =
-            { model | notifyOnOpen = Set.remove messageId model.notifyOnOpen }
     in
-    case ( armed, found ) of
-        ( True, Just row ) ->
-            recordDmPlaintextRow { msgid = row.msgid, atMs = Just (toFloat row.at), key = Nothing } disarmed row.from plaintext
+    if not armed then
+        model
 
-        _ ->
-            disarmed
+    else
+        let
+            disarmed =
+                { model | notifyOnOpen = Set.remove messageId model.notifyOnOpen }
+        in
+        case findRow () of
+            Just row ->
+                recordDmPlaintextRow { msgid = row.msgid, atMs = Just (toFloat row.at), key = Nothing } disarmed row.from plaintext
+
+            Nothing ->
+                disarmed
 
 
 {-| Arm one post-decrypt notification for a live envelope row (bounded:
@@ -34026,7 +34123,7 @@ recordDmPlaintextRow extras model peer plaintext =
     if String.isEmpty (String.trim peer) || String.contains "." peer then
         model
 
-    else if String.toLower peer == String.toLower model.ourNick then
+    else if ircCaseKey model peer == ircCaseKey model model.ourNick then
         model
 
     else if Set.member (String.toLower peer) model.mutedDMs then
@@ -34112,12 +34209,12 @@ alertForDelivery : Model -> String -> String -> String -> Bool -> Maybe String -
 alertForDelivery model target sender body highlight topic =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         openRoom =
             case model.activeChannel of
                 Just active ->
-                    String.toLower active == key
+                    ircCaseKey model active == key
 
                 Nothing ->
                     False
@@ -34125,7 +34222,7 @@ alertForDelivery model target sender body highlight topic =
         channelTarget =
             isChannelName model target
     in
-    if openRoom || String.toLower sender == String.toLower model.ourNick then
+    if openRoom || ircCaseKey model sender == ircCaseKey model model.ourNick then
         ( model, [] )
 
     else
@@ -34397,7 +34494,7 @@ isSelfLine model message =
             False
 
         Just nick ->
-            String.toLower nick == String.toLower model.ourNick
+            ircCaseKey model nick == ircCaseKey model model.ourNick
 
 
 {-| A chat line inside one of our own tracked echo batches: already
@@ -34468,6 +34565,8 @@ type alias HistoryBatch =
     , requestDirection : Maybe HistoryRequestDirection
     , incomplete : Bool
     , query : String
+      -- Buffered child lines, NEWEST FIRST (prepended in O(1)); every
+      -- reader that replays them in wire order reverses once.
     , raws : List Wire.IrcMessage
     , hits : List VaultHit
     , seenIds : List String
@@ -34576,7 +34675,7 @@ openPlainBatchRefFor : Model -> String -> Maybe String
 openPlainBatchRefFor model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     Dict.foldl
         (\ref collector found ->
@@ -34585,7 +34684,7 @@ openPlainBatchRefFor model target =
                     found
 
                 Nothing ->
-                    if collector.kind == PlainHistory && String.toLower collector.target == key then
+                    if collector.kind == PlainHistory && ircCaseKey model collector.target == key then
                         Just ref
 
                     else
@@ -34866,7 +34965,7 @@ mergeReplayEvents model target events =
         _ ->
             let
                 key =
-                    String.toLower target
+                    ircCaseKey model target
 
                 rows =
                     List.indexedMap
@@ -34894,7 +34993,7 @@ mergeReplayEvents model target events =
                         events
 
                 withRows =
-                    updateChannel model target (\c -> { c | messages = List.take (messageRetentionFor model target) (rows ++ c.messages) })
+                    updateChannel model target (\c -> { c | messages = retainMessages (messageRetentionFor model target) (rows ++ c.messages) })
             in
             sortChannelByStamp
                 { withRows | messageSeq = model.messageSeq + List.length events }
@@ -34977,7 +35076,7 @@ in-flight history stream per conversation). -}
 historyBatchOpenFor : Model -> String -> Bool
 historyBatchOpenFor model targetKey =
     Dict.foldl
-        (\_ collector found -> found || String.toLower collector.target == targetKey)
+        (\_ collector found -> found || ircCaseKey model collector.target == targetKey)
         False
         model.historyBatches
 
@@ -35024,10 +35123,10 @@ runServerSearch model =
                             in
                             ( failed, [ ClassifyVaultDm { target = clean } ] )
 
-                        else if Dict.member (String.toLower clean) model.staleServerSearches then
+                        else if Dict.member (ircCaseKey model clean) model.staleServerSearches then
                             failServerSearch model "A prior search response is still ambiguous. Reconnect before searching again."
 
-                        else if historyBatchOpenFor model (String.toLower clean) then
+                        else if historyBatchOpenFor model (ircCaseKey model clean) then
                             failServerSearch model "Wait for the current history request to finish before searching this conversation."
 
                         else
@@ -35055,7 +35154,7 @@ startServerSearch model target query =
         pending =
             { generation = generation
             , target = target
-            , targetKey = String.toLower target
+            , targetKey = ircCaseKey model target
             , query = query
             , batchRef = Nothing
             , deadline = model.nowMs + serverSearchTimeoutMs
@@ -35246,7 +35345,7 @@ expireOneHistoryBatch model ref collector =
                 dropped =
                     { base
                         | historyBatches = Dict.remove ref base.historyBatches
-                        , historyLoading = Set.remove (String.toLower collector.target) base.historyLoading
+                        , historyLoading = Set.remove (ircCaseKey model collector.target) base.historyLoading
                     }
             in
             ( addToast
@@ -35254,7 +35353,7 @@ expireOneHistoryBatch model ref collector =
                 , title = "History response incomplete"
                 , description = Just "The server did not finish this history batch. Incomplete messages were discarded."
                 , duration = Nothing
-                , groupKey = Just ("history-incomplete:" ++ String.toLower collector.target)
+                , groupKey = Just ("history-incomplete:" ++ ircCaseKey model collector.target)
                 , undo = Nothing
                 }
                 dropped.nowMs
@@ -35284,7 +35383,7 @@ serverSearchMatchesContext model =
                     False
 
                 Just target ->
-                    String.length target == String.length model.serverSearchTarget && String.toLower target == String.toLower model.serverSearchTarget
+                    String.length target == String.length model.serverSearchTarget && ircCaseKey model target == ircCaseKey model model.serverSearchTarget
            )
         && model.serverSearchQuery == String.trim model.searchQuery
 
@@ -35318,7 +35417,7 @@ serverResultsForPanel model =
             Just target ->
                 List.filter
                     (\hit ->
-                        String.length hit.target == String.length target && String.toLower hit.target == String.toLower target && not (DmCipher.isEnvelope hit.text) && not (GroupEnvelope.isGroupEnvelope hit.text)
+                        String.length hit.target == String.length target && ircCaseKey model hit.target == ircCaseKey model target && not (DmCipher.isEnvelope hit.text) && not (GroupEnvelope.isGroupEnvelope hit.text)
                     )
                     model.serverSearchResults
 
@@ -35457,14 +35556,14 @@ historyPageSize =
 no refetch runs). -}
 isHistoryExhausted : Model -> String -> Bool
 isHistoryExhausted model target =
-    Set.member (String.toLower target) model.historyExhausted
+    Set.member (ircCaseKey model target) model.historyExhausted
 
 
 {-| Prove a conversation exhausted (mirroring
 `setHistoryExhausted`). -}
 markHistoryExhausted : Model -> String -> Model
 markHistoryExhausted model target =
-    { model | historyExhausted = Set.insert (String.toLower target) model.historyExhausted }
+    { model | historyExhausted = Set.insert (ircCaseKey model target) model.historyExhausted }
 
 
 {-| Byte cap on a batch ref (mirroring `BATCH_REF_MAX = 128`). -}
@@ -35648,7 +35747,7 @@ openHistoryBatch model message ref maybeType maybeTarget =
                                         Just parent ->
                                             case parent.kind of
                                                 PlainHistory ->
-                                                    if String.toLower parent.target == String.toLower target then
+                                                    if ircCaseKey model parent.target == ircCaseKey model target then
                                                         insertPlainBatch model ref parent.target
 
                                                     else
@@ -35803,7 +35902,7 @@ openBatchCollector : Model -> String -> String -> ( Model, List Outbound )
 openBatchCollector model ref target =
     let
         targetKey =
-            String.toLower target
+            ircCaseKey model target
 
         openRefForTarget =
             Dict.foldl
@@ -35813,7 +35912,7 @@ openBatchCollector model ref target =
                             found
 
                         Nothing ->
-                            if String.toLower collector.target == targetKey then
+                            if ircCaseKey model collector.target == targetKey then
                                 Just otherRef
 
                             else
@@ -35861,7 +35960,7 @@ insertPlainBatch model ref target =
             blankHistoryBatch target
 
         key =
-            String.toLower target
+            ircCaseKey model target
 
         capturedRequest =
             case Dict.get key model.pendingHistoryRequests of
@@ -36059,7 +36158,7 @@ closeNestedHistoryBatch model ref collector parent =
                                 []
 
                     _ ->
-                        collector.raws
+                        List.reverse collector.raws
 
             appended =
                 appendCappedBatchRows parent.raws nestedRows
@@ -36067,7 +36166,7 @@ closeNestedHistoryBatch model ref collector parent =
             parentRef =
                 Maybe.withDefault "" collector.parentRef
         in
-        ( { removed | historyBatches = Dict.insert parentRef { parent | raws = appended } removed.historyBatches }, [] )
+        ( { removed | historyBatches = Dict.insert parentRef { parent | raws = appended, receivedRows = rawCountAfterAppend parent appended } removed.historyBatches }, [] )
 
     else if collector.kind == LabeledResponse then
         -- A labeled wrapper nested in another nonhistorical wrapper
@@ -36106,9 +36205,9 @@ closeWrapperBatch model ref collector =
         Just parent ->
             let
                 appended =
-                    appendCappedBatchRows parent.raws collector.raws
+                    appendCappedBatchRows parent.raws (List.reverse collector.raws)
             in
-            ( { marked | historyBatches = Dict.insert (Maybe.withDefault "" collector.parentRef) { parent | raws = appended } marked.historyBatches }, [] )
+            ( { marked | historyBatches = Dict.insert (Maybe.withDefault "" collector.parentRef) { parent | raws = appended, receivedRows = rawCountAfterAppend parent appended } marked.historyBatches }, [] )
 
         Nothing ->
             case ( collector.kind, collector.responseLabel ) of
@@ -36135,7 +36234,7 @@ settleLabeledResponse model collector =
         Just label ->
             let
                 ( resolved, outs ) =
-                    List.foldl (resolveLabeledWrapperChild label) ( model, [] ) collector.raws
+                    List.foldl (resolveLabeledWrapperChild label) ( model, [] ) (List.reverse collector.raws)
 
                 completed =
                     markPendingEditUnknown label (markLabeledUnknown resolved (Just label))
@@ -36187,7 +36286,29 @@ resolveLabeledEditOrMessage model correlated outs =
 
 appendCappedBatchRows : List Wire.IrcMessage -> List Wire.IrcMessage -> List Wire.IrcMessage
 appendCappedBatchRows existing incoming =
-    List.take maxHistoryBatchRows (existing ++ incoming)
+    let
+        room =
+            maxHistoryBatchRows - List.length existing
+    in
+    if room <= 0 then
+        existing
+
+    else
+        -- `existing` is newest-first (see `HistoryBatch.raws`) and
+        -- `incoming` is chronological: prepend each kept row so no
+        -- append copies the buffer.
+        List.foldl (::) existing (List.take room incoming)
+
+
+{-| A PlainHistory collector counts its buffered raws in
+`receivedRows` (the O(1) cap check); other kinds keep their own use. -}
+rawCountAfterAppend : HistoryBatch -> List Wire.IrcMessage -> Int
+rawCountAfterAppend parent appended =
+    if parent.kind == PlainHistory then
+        List.length appended
+
+    else
+        parent.receivedRows
 
 
 removeBatchTag : Wire.IrcMessage -> Wire.IrcMessage
@@ -36201,19 +36322,72 @@ closePlainBatch model ref collector =
         unbatched =
             { model
                 | historyBatches = Dict.remove ref model.historyBatches
-                , historyLoading = Set.remove (String.toLower collector.target) model.historyLoading
+                , historyLoading = Set.remove (ircCaseKey model collector.target) model.historyLoading
                 , historyMerging = True
             }
 
-        step raw ( m, outs ) =
-            let
-                ( m2, o2 ) =
-                    foldParsed m (removeBatchTag raw)
-            in
-            ( m2, outs ++ o2 )
+        -- Replay stores verbatim (`historyMerging`), but a child may not
+        -- conjure a conversation the live path would refuse: an unjoined
+        -- room never appears and a new DM shell still passes the cap.
+        -- A batch this client asked for (a captured request, a TARGETS
+        -- discovery, or a time-travel jump) may open its own target.
+        solicited =
+            collector.requestDirection
+                /= Nothing
+                || collector.discovery
+                /= Nothing
+                || (case model.pendingTravel of
+                        Just pending ->
+                            ircCaseKey model pending.target == ircCaseKey model collector.target
 
-        ( merging, out ) =
-            List.foldl step ( unbatched, [] ) collector.raws
+                        Nothing ->
+                            False
+                   )
+
+        admitReplay m raw =
+            case raw.params of
+                childTarget :: _ ->
+                    let
+                        bucket =
+                            dmFileBucket m childTarget (Maybe.withDefault "" raw.nick)
+                    in
+                    if Dict.member (ircCaseKey m bucket) m.channels then
+                        Just m
+
+                    else if solicited && ircCaseKey m bucket == ircCaseKey m collector.target then
+                        Just m
+
+                    else if isChannelName m bucket then
+                        Nothing
+
+                    else
+                        case ensureDmShellCapacity m bucket of
+                            ( room, True ) ->
+                                Just room
+
+                            ( _, False ) ->
+                                Nothing
+
+                [] ->
+                    Just m
+
+        step raw ( m, outs ) =
+            case admitReplay m raw of
+                Nothing ->
+                    ( m, outs )
+
+                Just admitted ->
+                    let
+                        ( m2, o2 ) =
+                            foldParsed admitted (removeBatchTag raw)
+                    in
+                    ( m2, o2 :: outs )
+
+        ( merging, outChunks ) =
+            List.foldl step ( unbatched, [] ) (List.reverse collector.raws)
+
+        out =
+            List.concat (List.reverse outChunks)
 
         merged =
             { merging | historyMerging = False }
@@ -36233,7 +36407,7 @@ closePlainBatch model ref collector =
                     sorted
 
         key =
-            String.toLower collector.target
+            ircCaseKey model collector.target
 
         beforeIds =
             case Dict.get key unbatched.channels of
@@ -36298,7 +36472,7 @@ closePlainBatch model ref collector =
         traveling =
             case model.pendingTravel of
                 Just pending ->
-                    String.toLower pending.target == String.toLower collector.target
+                    ircCaseKey model pending.target == ircCaseKey model collector.target
 
                 Nothing ->
                     False
@@ -36372,7 +36546,7 @@ closePlainBatch model ref collector =
                     , title = "History response incomplete"
                     , description = Just "The server did not finish this history batch. Received messages were kept."
                     , duration = Nothing
-                    , groupKey = Just ("history-incomplete:" ++ String.toLower collector.target)
+                    , groupKey = Just ("history-incomplete:" ++ ircCaseKey model collector.target)
                     , undo = Nothing
                     }
                     settled.nowMs
@@ -36411,7 +36585,7 @@ closeSearchBatch model ref collector generation =
     in
     case unbatched.serverSearchPending of
         Just pending ->
-            if pending.generation == generation && pending.batchRef == Just ref && unbatched.serverSearchStatus == ServerSearchPending && String.toLower pending.target == String.toLower unbatched.serverSearchTarget && pending.query == unbatched.serverSearchQuery then
+            if pending.generation == generation && pending.batchRef == Just ref && unbatched.serverSearchStatus == ServerSearchPending && ircCaseKey model pending.target == ircCaseKey model unbatched.serverSearchTarget && pending.query == unbatched.serverSearchQuery then
                 ( { unbatched
                     | serverSearchPending = Nothing
                     , serverSearchStatus = ServerSearchDone
@@ -36590,13 +36764,13 @@ forgetQuarantinedBatch model ref collector =
             { model | historyBatches = Dict.remove ref model.historyBatches }
 
         targetKey =
-            String.toLower collector.target
+            ircCaseKey model collector.target
 
         siblingHolds =
             Dict.foldl
                 (\_ other found ->
                     found
-                        || (String.toLower other.target == targetKey && other.kind /= PlainHistory)
+                        || (ircCaseKey model other.target == targetKey && other.kind /= PlainHistory)
                 )
                 False
                 unbatched.historyBatches
@@ -36807,7 +36981,7 @@ validHistoryTargetName model target =
         && not (String.any (\c -> Char.toCode c <= 0x20 || Char.toCode c == 0x7F) target)
         && not (String.startsWith ":" target)
         && not (String.contains "," target)
-        && String.toLower target /= String.toLower model.ourNick
+        && ircCaseKey model target /= ircCaseKey model model.ourNick
 
 
 {-| File one validated TARGETS row (newest stamp wins; 64 fresh
@@ -36820,7 +36994,7 @@ insertHistoryTargetRow model openRef target latestAt =
                 TargetsHistory ->
                     let
                         key =
-                            String.toLower target
+                            ircCaseKey model target
 
                         rows =
                             collector.targetsRows
@@ -36869,7 +37043,7 @@ serverSearchOwnsTarget model target =
             False
 
         Just pending ->
-            String.length target == String.length pending.target && String.toLower target == String.toLower pending.target
+            String.length target == String.length pending.target && ircCaseKey model target == ircCaseKey model pending.target
 
 
 {-| Backfill one discovered target (mirroring the per-row half of
@@ -36885,7 +37059,7 @@ applyHistoryTarget : HistoryTarget -> ( Model, List Outbound ) -> ( Model, List 
 applyHistoryTarget row ( model, outs ) =
     let
         key =
-            String.toLower row.target
+            ircCaseKey model row.target
     in
     if Set.member key model.historyLoading || Set.member key model.historyExhausted || Dict.member key model.pendingDiscoveries || historyBatchOpenFor model key || serverSearchOwnsTarget model row.target then
         ( model, outs )
@@ -36898,7 +37072,7 @@ applyHistoryTarget row ( model, outs ) =
             Just channel ->
                 requestTargetBackfill model channel.name (latestChannelAt channel) row outs
 
-    else if key == String.toLower model.ourNick then
+    else if key == ircCaseKey model model.ourNick then
         ( model, outs )
 
     else
@@ -36981,7 +37155,7 @@ liveChannelCount model =
 break: only an unknown room past the bound refuses). -}
 channelJoinRefused : Model -> String -> Bool
 channelJoinRefused model target =
-    not (Dict.member (String.toLower target) model.channels)
+    not (Dict.member (ircCaseKey model target) model.channels)
         && liveChannelCount model >= maxLiveChannels
 
 
@@ -37029,7 +37203,7 @@ evictOldestReadInactiveDm : Model -> Maybe String
 evictOldestReadInactiveDm model =
     let
         activeKey =
-            Maybe.map String.toLower model.activeChannel
+            Maybe.map (ircCaseKey model) model.activeChannel
 
         consider key channel best =
             if Just key == activeKey || channel.unread > 0 then
@@ -37076,7 +37250,7 @@ admitLiveDelivery model target =
         Just model
 
     else if isChannelName model target then
-        if Dict.member (String.toLower target) model.channels then
+        if Dict.member (ircCaseKey model target) model.channels then
             Just model
 
         else
@@ -37100,7 +37274,7 @@ ensureDmShellCapacity : Model -> String -> ( Model, Bool )
 ensureDmShellCapacity model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     if Dict.member key model.channels || dmConversationCount model < maxLiveDmConversations then
         ( model, True )
@@ -37114,6 +37288,7 @@ ensureDmShellCapacity model target =
                 ( { model
                     | channels = Dict.remove evicted model.channels
                     , firstUnreadId = Dict.remove evicted model.firstUnreadId
+                    , seenMsgids = Dict.remove evicted model.seenMsgids
                   }
                 , True
                 )
@@ -37162,9 +37337,9 @@ requestTargetBackfill model target maybeLatest row outs =
             SendLine (Wire.formatIrcLine "CHATHISTORY" [ "LATEST", target, reference, String.fromInt historyPageSize ])
     in
     ( { model
-        | historyLoading = Set.insert (String.toLower target) model.historyLoading
-        , pendingHistoryRequests = Dict.insert (String.toLower target) { direction = HistoryLatestRequest, connectionGeneration = model.physicalConnectionGeneration } model.pendingHistoryRequests
-        , pendingDiscoveries = Dict.insert (String.toLower target) row model.pendingDiscoveries
+        | historyLoading = Set.insert (ircCaseKey model target) model.historyLoading
+        , pendingHistoryRequests = Dict.insert (ircCaseKey model target) { direction = HistoryLatestRequest, connectionGeneration = model.physicalConnectionGeneration } model.pendingHistoryRequests
+        , pendingDiscoveries = Dict.insert (ircCaseKey model target) row model.pendingDiscoveries
       }
     , outs ++ markRead ++ [ fetch ]
     )
@@ -37229,7 +37404,7 @@ closeHistoryTargetsBatch model ref collector =
                 |> List.sortBy .latestAt
                 |> List.reverse
                 |> List.take maxHistoryTargets
-                |> List.foldl (\row acc -> Dict.insert (String.toLower row.target) row acc) Dict.empty
+                |> List.foldl (\row acc -> Dict.insert (ircCaseKey model row.target) row acc) Dict.empty
     in
     ( { applied | historyTargets = trimmed }, requestOut )
 
@@ -37246,7 +37421,7 @@ foldChathistoryFail model reply =
         channel :: _ ->
             let
                 key =
-                    String.toLower channel
+                    ircCaseKey model channel
 
                 unloaded =
                     { model
@@ -37282,8 +37457,8 @@ foldChathistoryFail model reply =
             ( List.foldl
                 (\token released ->
                     { released
-                        | pendingDiscoveries = Dict.remove (String.toLower token) released.pendingDiscoveries
-                        , historyLoading = Set.remove (String.toLower token) released.historyLoading
+                        | pendingDiscoveries = Dict.remove (ircCaseKey model token) released.pendingDiscoveries
+                        , historyLoading = Set.remove (ircCaseKey model token) released.historyLoading
                     }
                 )
                 transportCleared
@@ -37299,7 +37474,7 @@ stays missing like the oracle's `if (c)` skip — the sort must never
 conjure a conversation. -}
 sortChannelByStamp : Model -> String -> Model
 sortChannelByStamp model target =
-    case Dict.get (String.toLower target) model.channels of
+    case Dict.get (ircCaseKey model target) model.channels of
         Nothing ->
             model
 
@@ -37373,11 +37548,25 @@ divertHistoryBatch model message =
                     else
                         case collector.kind of
                             PlainHistory ->
-                                if List.length collector.raws >= maxHistoryBatchRows then
+                                let
+                                    childBucket =
+                                        case message.params of
+                                            childTarget :: _ ->
+                                                ircCaseKey model (dmFileBucket model childTarget (Maybe.withDefault "" message.nick))
+
+                                            [] ->
+                                                ""
+                                in
+                                -- A child addressed to any other conversation
+                                -- than the batch target is dropped (closing the
+                                -- batch replays children with admission
+                                -- relaxed), and rows past the cap drop in O(1)
+                                -- (`receivedRows` counts the buffered raws).
+                                if collector.receivedRows >= maxHistoryBatchRows || childBucket /= ircCaseKey model collector.target then
                                     Just model
 
                                 else
-                                    Just { model | historyBatches = Dict.insert ref { collector | raws = collector.raws ++ [ message ] } model.historyBatches }
+                                    Just { model | historyBatches = Dict.insert ref { collector | raws = message :: collector.raws, receivedRows = collector.receivedRows + 1 } model.historyBatches }
 
                             SearchHistory _ ->
                                 Just { model | historyBatches = Dict.insert ref (collectServerRow model collector message) model.historyBatches }
@@ -37460,7 +37649,7 @@ collectServerHit model collector message =
                         || String.isEmpty sender
                         || String.length sender > maxServerSearchFromLength
                         || String.any (\c -> Char.toCode c <= 0x1F || Char.toCode c == 0x7F) sender
-                        || String.toLower childTarget /= String.toLower collector.target
+                        || ircCaseKey model childTarget /= ircCaseKey model collector.target
             in
             if invalid then
                 ServerRowInvalid
@@ -37507,7 +37696,7 @@ renderOptimisticSend : Model -> String -> List String -> List Outbound -> Maybe 
 renderOptimisticSend model target texts outgoing label audience =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         step text ( rendered, rows ) =
             let
@@ -37550,7 +37739,7 @@ renderOptimisticSend model target texts outgoing label audience =
             in
             ( updateChannel { rendered | messageSeq = messageId + 1, ownedRowIds = markOwnedRow messageId rendered.ownedRowIds } target
                 (\c ->
-                    { c | messages = List.take (messageRetentionFor rendered target) (chatMessage :: c.messages) }
+                    { c | messages = retainMessages (messageRetentionFor rendered target) (chatMessage :: c.messages) }
                 )
             , rows ++ [ vaultRow ]
             )
@@ -37562,7 +37751,7 @@ renderOptimisticSend model target texts outgoing label audience =
         -- oracle render-time fetch, which covers own rows as well as
         -- inbound ones — the same prefs/media gates apply).
         ( previewed, previewOuts ) =
-            requestPreviewsForTexts withRows texts
+            requestPreviewsForTexts withRows target texts
 
         -- A dispatched send stops our typing signal (mirroring
         -- the oracle `resetAfterSend`).
@@ -37811,7 +38000,7 @@ dmFileBucket model target sender =
     if isChannelName model bare then
         bare
 
-    else if String.toLower sender == String.toLower model.ourNick then
+    else if ircCaseKey model sender == ircCaseKey model model.ourNick then
         target
 
     else if String.isEmpty sender then
@@ -37834,7 +38023,7 @@ dmMutateBucket model target actor =
     if isChannelName model bare then
         bare
 
-    else if String.toLower target == String.toLower model.ourNick && not (String.isEmpty actor) then
+    else if ircCaseKey model target == ircCaseKey model model.ourNick && not (String.isEmpty actor) then
         actor
 
     else
@@ -37919,7 +38108,7 @@ pendingRedactionFor model message =
         ( Just msgid, target :: _ :: _ ) ->
             let
                 mark =
-                    ( String.toLower (dmFileBucket model (stripStatusmsgTarget model target) (Maybe.withDefault "" message.nick)), msgid )
+                    ( ircCaseKey model (dmFileBucket model (stripStatusmsgTarget model target) (Maybe.withDefault "" message.nick)), msgid )
             in
             if List.member mark model.pendingRedactions then
                 Just mark
@@ -38028,7 +38217,7 @@ foldChatRow model message isNotice =
                                         -- CTCP, ACTION included): answer the four
                                         -- known queries, swallow the row either
                                         -- way — mirroring the oracle `break`.
-                                        ( model, foldCtcpQuery model sender resolvedBody )
+                                        answerCtcpQuery model bareTarget sender resolvedBody
 
                                     else
                                         case
@@ -38087,7 +38276,7 @@ foldChatRow model message isNotice =
                                                                 (\c ->
                                                                     { c
                                                                         | messages =
-                                                                            List.take (messageRetentionFor admitted bucket)
+                                                                            retainMessages (messageRetentionFor admitted bucket)
                                                                                 ({ id = model.messageSeq
                                                                                  , from = sender
                                                                                  , body = effectiveBody
@@ -38123,10 +38312,10 @@ foldChatRow model message isNotice =
                                                         -- room with labeled rows forces the forum
                                                         -- open, on delivery as on navigation).
                                                         forumOpened =
-                                                            case Dict.get (String.toLower bucket) next.channels of
+                                                            case Dict.get (ircCaseKey next bucket) next.channels of
                                                                 Just ch ->
-                                                                    if isChannelName model bucket && forumPinnedFor next bucket && List.any (\row -> not (String.isEmpty row.topic)) ch.messages && Maybe.map String.toLower next.activeChannel == Just (String.toLower bucket) then
-                                                                        { next | forumView = Dict.insert (String.toLower bucket) True next.forumView }
+                                                                    if isChannelName model bucket && forumPinnedFor next bucket && List.any (\row -> not (String.isEmpty row.topic)) ch.messages && Maybe.map (ircCaseKey model) next.activeChannel == Just (ircCaseKey model bucket) then
+                                                                        { next | forumView = Dict.insert (ircCaseKey model bucket) True next.forumView }
 
                                                                     else
                                                                         next
@@ -38212,7 +38401,7 @@ foldChatRow model message isNotice =
                                                     in
                                                     let
                                                         ( previewed, previewOuts ) =
-                                                            requestPreviewForBody recorded effectiveBody
+                                                            requestPreviewFor recorded bucket effectiveBody
                                                     in
                                                     ( previewed
                                                     , openForEnvelope marked bucket effectiveBody model.messageSeq message ++ topicOuts ++ roomOuts ++ alertOuts ++ previewOuts
@@ -38244,11 +38433,11 @@ openForEnvelope model target body messageId message =
                 Maybe.withDefault "" message.nick
 
             peerKey =
-                if String.toLower target == String.toLower model.ourNick then
-                    String.toLower sender
+                if ircCaseKey model target == ircCaseKey model model.ourNick then
+                    ircCaseKey model sender
 
                 else
-                    String.toLower target
+                    ircCaseKey model target
         in
         if String.isEmpty sender then
             []
@@ -38278,7 +38467,7 @@ pendingOpensFor model nickKey =
             let
                 buckets =
                     List.filterMap (\key -> Dict.get key model.channels)
-                        [ String.toLower model.ourNick, nickKey ]
+                        [ ircCaseKey model model.ourNick, nickKey ]
             in
             List.concatMap
                 (\channel ->
@@ -38309,7 +38498,7 @@ foldLiveTopic model message =
                     Maybe.withDefault "" (List.head rest)
 
                 updated =
-                    case Dict.get (String.toLower chan) model.channels of
+                    case Dict.get (ircCaseKey model chan) model.channels of
                         Nothing ->
                             model
 
@@ -38544,7 +38733,7 @@ foldTopic : Model -> Wire.IrcMessage -> Model
 foldTopic model message =
     case message.params of
         _ :: chan :: topic :: _ ->
-            case Dict.get (String.toLower chan) model.channels of
+            case Dict.get (ircCaseKey model chan) model.channels of
                 Nothing ->
                     -- A 332 is a topic reply, not a JOIN: it seeds
                     -- history but never membership.
@@ -38559,7 +38748,7 @@ foldTopic model message =
         _ :: _ :: [] ->
             case message.params of
                 _ :: chan :: _ ->
-                    case Dict.get (String.toLower chan) model.channels of
+                    case Dict.get (ircCaseKey model chan) model.channels of
                         Nothing ->
                             model
 
@@ -38610,13 +38799,13 @@ openPinnedForum model channel =
         model
 
     else
-        case Dict.get (String.toLower channel) model.channels of
+        case Dict.get (ircCaseKey model channel) model.channels of
             Nothing ->
                 model
 
             Just ch ->
                 if List.any (\row -> not (String.isEmpty row.topic)) ch.messages then
-                    { model | forumView = Dict.insert (String.toLower channel) True model.forumView }
+                    { model | forumView = Dict.insert (ircCaseKey model channel) True model.forumView }
 
                 else
                     model
@@ -38652,7 +38841,7 @@ topicReadExcluded model target row =
     if row.msgType /= "msg" && row.msgType /= "notice" then
         True
 
-    else if String.toLower row.from == String.toLower model.ourNick then
+    else if ircCaseKey model row.from == ircCaseKey model model.ourNick then
         True
 
     else
@@ -38713,7 +38902,7 @@ topicReadBoundaryIndex : Model -> String -> Int
 topicReadBoundaryIndex model channel =
     let
         key =
-            String.toLower channel
+            ircCaseKey model channel
     in
     case Dict.get key model.channels of
         Nothing ->
@@ -38742,17 +38931,17 @@ channelUnread/channelMentions maps or mention totals, those derive at
 render). -}
 reconcileChannelTopicUnread : Model -> String -> Model
 reconcileChannelTopicUnread model channel =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (ircCaseKey model channel) model.channels of
         Nothing ->
             model
 
         Just ch ->
             let
                 key =
-                    String.toLower channel
+                    ircCaseKey model channel
 
                 wholeRoom =
-                    Maybe.map String.toLower model.activeChannel == Just key && Dict.get key model.activeChannelTopics == Nothing
+                    Maybe.map (ircCaseKey model) model.activeChannel == Just key && Dict.get key model.activeChannelTopics == Nothing
 
                 fallback =
                     if wholeRoom then
@@ -38817,7 +39006,7 @@ of the filtered rows is the latest; rows without a msgid can never
 anchor an exact boundary, so they never move the cursor). -}
 markLatestChannelTopicRead : Model -> String -> String -> ( Model, List Outbound )
 markLatestChannelTopicRead model channel topic =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (ircCaseKey model channel) model.channels of
         Nothing ->
             ( model, [] )
 
@@ -38829,7 +39018,7 @@ markLatestChannelTopicRead model channel topic =
                 latest =
                     List.filter
                         (\row ->
-                            not (topicReadExcluded model (String.toLower channel) row)
+                            not (topicReadExcluded model (ircCaseKey model channel) row)
                                 && String.toLower row.topic == wanted
                         )
                         ch.messages
@@ -38858,11 +39047,11 @@ with the ledger exclusion, so a later topic filter cannot resurrect
 rows already consumed in the All view). -}
 markAllChannelTopicsRead : Model -> String -> ( Model, List Outbound )
 markAllChannelTopicsRead model channel =
-    case ( Dict.get (String.toLower channel) model.channels, deviceMemoryOwner model ) of
+    case ( Dict.get (ircCaseKey model channel) model.channels, deviceMemoryOwner model ) of
         ( Just ch, Just owner ) ->
             let
                 rows =
-                    List.map (topicReadRow model (String.toLower channel)) (List.reverse ch.messages)
+                    List.map (topicReadRow model (ircCaseKey model channel)) (List.reverse ch.messages)
 
                 next =
                     TopicRead.markAllTopicsRead channel rows model.topicReadLedger
@@ -38891,12 +39080,12 @@ sibling and untagged rows keep their state; rows without a msgid
 re-project without moving the cursor). -}
 markDeliveredTopicRead : Model -> String -> String -> String -> Bool -> Maybe String -> Maybe String -> Int -> ( Model, List Outbound )
 markDeliveredTopicRead model bucket sender resolvedBody rowHighlight rowTopic msgid atMs =
-    case ( Dict.get (String.toLower bucket) model.activeChannelTopics, rowTopic ) of
+    case ( Dict.get (ircCaseKey model bucket) model.activeChannelTopics, rowTopic ) of
         ( Just selected, Just label ) ->
             if String.toLower (String.trim label) /= String.toLower (String.trim selected) then
                 ( model, [] )
 
-            else if String.toLower sender == String.toLower model.ourNick then
+            else if ircCaseKey model sender == ircCaseKey model model.ourNick then
                 ( model, [] )
 
             else
@@ -38938,10 +39127,10 @@ selectChannel : Model -> String -> ( Model, List Outbound )
 selectChannel model name =
     let
         fetch =
-            case Dict.get (String.toLower name) model.channels of
+            case Dict.get (ircCaseKey model name) model.channels of
                 Just channel ->
                     if List.isEmpty channel.messages then
-                        [ vaultFetchOutbound model (String.toLower name) keepMessages ]
+                        [ vaultFetchOutbound model (ircCaseKey model name) keepMessages ]
 
                     else
                         []
@@ -38957,7 +39146,7 @@ selectChannel model name =
             if not model.e2eeDms then
                 []
 
-            else if isChannelName model name || Dict.member (String.toLower name) model.dmDirectory.primary || not (hasMetadataCap model) then
+            else if isChannelName model name || Dict.member (ircCaseKey model name) model.dmDirectory.primary || not (hasMetadataCap model) then
                 []
 
             else
@@ -39141,7 +39330,7 @@ requestTravelTo model target at =
     else
         let
             vaultOut =
-                [ vaultFetchAroundOutbound model (String.toLower target) (round at) keepMessages ]
+                [ vaultFetchAroundOutbound model (ircCaseKey model target) (round at) keepMessages ]
 
             serverOut =
                 if hasChatHistoryCap model then
@@ -39158,7 +39347,7 @@ requestTravelTo model target at =
                 else
                     []
         in
-        ( { model | pendingTravel = Just { target = String.toLower target, at = at } }
+        ( { model | pendingTravel = Just { target = ircCaseKey model target, at = at } }
         , vaultOut ++ serverOut
         )
 
@@ -39354,15 +39543,41 @@ requestPreviewForBody model body =
                     )
 
 
+{-| Whether a conversation is end-to-end encrypted (an E2EE-designated
+DM, or a room whose policy requires sealing or that has a group
+projection). Its plaintext must never be sent to `/linkpreview`. -}
+conversationEncrypted : Model -> String -> Bool
+conversationEncrypted model target =
+    if isChannelName model target then
+        roomEncryptionPolicy model target == RequiredPolicy
+            -- group projections are keyed by the crypto room fold
+            || Dict.member (String.toLower (String.trim target)) model.groupRooms
+
+    else
+        dmDesignated model target
+
+
+{-| `requestPreviewForBody` behind the encrypted-conversation guard:
+every call site that knows its conversation goes through here so the
+server's `/linkpreview` never learns a link from an encrypted chat. -}
+requestPreviewFor : Model -> String -> String -> ( Model, List Outbound )
+requestPreviewFor model target body =
+    if conversationEncrypted model target then
+        ( model, [] )
+
+    else
+        requestPreviewForBody model body
+
+
 {-| Preview requests for a batch of sent texts (multiline sends fold
 left so one in-flight fetch per URL covers repeats). -}
-requestPreviewsForTexts : Model -> List String -> ( Model, List Outbound )
-requestPreviewsForTexts model texts =
+requestPreviewsForTexts : Model -> String -> List String -> ( Model, List Outbound )
+requestPreviewsForTexts model target texts =
     List.foldl
         (\text ( current, outs ) ->
             let
                 ( next, fx ) =
-                    requestPreviewForBody current text
+                    requestPreviewFor current target text
             in
             ( next, outs ++ fx )
         )
@@ -41480,7 +41695,7 @@ updateRaw msg initialModel =
 
                         else if result.status == RuntimeDomain.Accepted && result.completionScope == "local" then
                             let
-                                key = String.toLower pending.conversationId
+                                key = ircCaseKey model pending.conversationId
                                 restored =
                                     case result.anchorAcceptedTimestamp of
                                         Just timestamp -> applyReadMarker model pending.conversationId timestamp
@@ -42514,10 +42729,11 @@ updateRaw msg initialModel =
                         ( next, out ) =
                             foldParsed acc (Wire.parseIrcMessage line)
                     in
-                    ( next, outs ++ out )
+                    ( next, out :: outs )
                 )
                 ( { model | nowMs = max model.nowMs (toFloat batch.at) }, [] )
                 batch.lines
+                |> Tuple.mapSecond (List.reverse >> List.concat)
 
         WsOpened { url } ->
             case model.connection of
@@ -42548,7 +42764,11 @@ updateRaw msg initialModel =
                             -- ISUPPORT is negotiated per physical socket; a
                             -- reconnect can land on a node with a different
                             -- PREFIX/CASEMAPPING inventory.
-                            , isupport = Isupport.defaultSupport
+                            -- CASEMAPPING is kept until this socket's 005
+                            -- arrives: the surviving channel shells are keyed
+                            -- by it, and lines folded during registration must
+                            -- land under the same keys.
+                            , isupport = keepCasemapping model.isupport Isupport.defaultSupport
                             -- A fresh socket consumes any countdown (its
                             -- fire redialed us here); the attempt budget
                             -- resets at 001 on success, matching the
@@ -42770,7 +42990,7 @@ updateRaw msg initialModel =
             -- runs.
             let
                 claimed =
-                    if model.mediaIndexOpen && String.toLower target == model.mediaIndexTarget then
+                    if model.mediaIndexOpen && ircCaseKey model target == model.mediaIndexTarget then
                         if mediaOwnerKey model == model.mediaIndexOwner then
                             { model
                                 | mediaIndexVault = rows
@@ -42789,10 +43009,10 @@ updateRaw msg initialModel =
                         model
 
                 scoped =
-                    { claimed | retentionReadScopes = Dict.insert (String.toLower target) retentionScope claimed.retentionReadScopes }
+                    { claimed | retentionReadScopes = Dict.insert (ircCaseKey model target) retentionScope claimed.retentionReadScopes }
             in
             if status /= "ok" || retentionScope.kind == "unknown" then
-                case Dict.get (String.toLower target) scoped.channels of
+                case Dict.get (ircCaseKey scoped target) scoped.channels of
                     Just channel ->
                         if List.isEmpty channel.messages then
                             ( logService (rememberVaultIds scoped rows) (retentionUnavailableMessage retentionScope), [] )
@@ -42817,7 +43037,7 @@ updateRaw msg initialModel =
                 ( logService model (retentionUnavailableMessage retentionScope), [] )
 
             else
-                ( mergeVaultAround { model | retentionReadScopes = Dict.insert (String.toLower target) retentionScope model.retentionReadScopes } target at rows, [] )
+                ( mergeVaultAround { model | retentionReadScopes = Dict.insert (ircCaseKey model target) retentionScope model.retentionReadScopes } target at rows, [] )
 
         VaultSearched { rows, status, seq, mode } ->
             update (VaultSearchedScoped { rows = rows, status = status, seq = seq, mode = mode, ownerRef = Nothing, accountGeneration = Nothing, connectionGeneration = Nothing, retentionScopes = [] }) model
@@ -42832,10 +43052,10 @@ updateRaw msg initialModel =
                 ( model, [] )
 
             else if status == "ok" && not (List.any (\entry -> entry.scope.kind == "unknown") retentionScopes) then
-                ( { model | vaultRawHits = List.filterMap (vaultHitFromRow model model.vaultSearchQuery) rows, vaultStatus = VaultSearchDone, vaultSearchModeShown = parseVaultSearchMode mode, retentionReadScopes = List.foldl (\entry scopes -> Dict.insert (String.toLower entry.conversationId) entry.scope scopes) model.retentionReadScopes retentionScopes }, [] )
+                ( { model | vaultRawHits = List.filterMap (vaultHitFromRow model model.vaultSearchQuery) rows, vaultStatus = VaultSearchDone, vaultSearchModeShown = parseVaultSearchMode mode, retentionReadScopes = List.foldl (\entry scopes -> Dict.insert (ircCaseKey model entry.conversationId) entry.scope scopes) model.retentionReadScopes retentionScopes }, [] )
 
             else if status == "incomplete" || List.any (\entry -> entry.scope.kind == "unknown") retentionScopes then
-                ( { model | vaultRawHits = [], vaultStatus = VaultSearchIncomplete, vaultSearchModeShown = parseVaultSearchMode mode, retentionReadScopes = List.foldl (\entry scopes -> Dict.insert (String.toLower entry.conversationId) entry.scope scopes) model.retentionReadScopes retentionScopes }, [] )
+                ( { model | vaultRawHits = [], vaultStatus = VaultSearchIncomplete, vaultSearchModeShown = parseVaultSearchMode mode, retentionReadScopes = List.foldl (\entry scopes -> Dict.insert (ircCaseKey model entry.conversationId) entry.scope scopes) model.retentionReadScopes retentionScopes }, [] )
 
             else if status == "unavailable" then
                 ( { model | vaultRawHits = [], vaultStatus = VaultSearchDone, vaultSearchModeShown = parseVaultSearchMode mode }, [] )
@@ -42859,7 +43079,7 @@ updateRaw msg initialModel =
                 ( navigated, navOut ) =
                     update (ChannelSelect target) (invalidateVaultSearch { model | searchOpen = False })
             in
-            ( navigated, navOut ++ [ vaultFetchAroundOutbound navigated (String.toLower target) at keepMessages ] )
+            ( navigated, navOut ++ [ vaultFetchAroundOutbound navigated (ircCaseKey model target) at keepMessages ] )
 
         VaultExported { targets, messages } ->
             if model.runtimeOwnerStamp /= Nothing then
@@ -42958,7 +43178,7 @@ updateRaw msg initialModel =
                             (\c ->
                                 { c
                                     | messages =
-                                        List.take (messageRetentionFor model entry.target) (placeholder :: c.messages)
+                                        retainMessages (messageRetentionFor model entry.target) (placeholder :: c.messages)
                                 }
                             )
 
@@ -43794,7 +44014,7 @@ updateRaw msg initialModel =
             )
 
         RoomTopicEditStart ->
-            case model.activeChannel |> Maybe.andThen (\name -> Dict.get (String.toLower name) model.channels) of
+            case model.activeChannel |> Maybe.andThen (\name -> Dict.get (ircCaseKey model name) model.channels) of
                 Just channel ->
                     if isChannelName model channel.name && isChannelOp model channel.name then
                         ( { model | roomTopicDraft = Just channel.topic }, [ FocusElement "room-topic-input" ] )
@@ -44663,10 +44883,10 @@ updateRaw msg initialModel =
             ( settlePreviewArrived model arrived, [] )
 
         PreviewImageAllow key ->
-            ( { model | previewImagesAllowed = Set.insert key model.previewImagesAllowed }, [] )
+            ( { model | previewImagesAllowed = insertBoundedSet maxPreviewSetEntries key model.previewImagesAllowed }, [] )
 
         PreviewMediaFailed url ->
-            ( { model | previewMediaFailed = Set.insert url model.previewMediaFailed }, [] )
+            ( { model | previewMediaFailed = insertBoundedSet maxPreviewSetEntries url model.previewMediaFailed }, [] )
 
         MediaLightboxOpen url ->
             ( { model | mediaLightbox = Just url }, [] )
@@ -44682,7 +44902,7 @@ updateRaw msg initialModel =
                 Just target ->
                     let
                         key =
-                            String.toLower target
+                            ircCaseKey model target
                     in
                     ( { model
                         | mediaIndexOpen = True
@@ -44715,7 +44935,7 @@ updateRaw msg initialModel =
                 ( model, [] )
 
         MediaPictureAllow args ->
-            ( { model | mediaPictureAllowed = Set.insert args.href model.mediaPictureAllowed }, [] )
+            ( { model | mediaPictureAllowed = insertBoundedSet maxPreviewSetEntries args.href model.mediaPictureAllowed }, [] )
 
         MediaIndexJump args ->
             jumpToMedia model model.mediaIndexTarget args.messageId args.at
@@ -44758,7 +44978,7 @@ updateRaw msg initialModel =
                     , []
                     )
             in
-            if Maybe.map String.toLower model.activeChannel == Just (String.toLower target) then
+            if Maybe.map (ircCaseKey model) model.activeChannel == Just (ircCaseKey model target) then
                 toasted model
 
             else
@@ -44788,7 +45008,7 @@ updateRaw msg initialModel =
 
         EditArm { target, msgid } ->
             if canEditRow model target msgid then
-                case Dict.get (String.toLower target) model.channels of
+                case Dict.get (ircCaseKey model target) model.channels of
                     Nothing ->
                         ( model, [] )
 
@@ -44802,7 +45022,7 @@ updateRaw msg initialModel =
                                 -- cancel can restore it (mirroring the
                                 -- oracle per-target draft restore within
                                 -- the single-draft Elm composer).
-                                ( { model | editingMessage = Just { target = String.toLower target, msgid = msgid, draft = model.composer }, replyingTo = Nothing, composer = row.body, messageMenu = Nothing }, [] )
+                                ( { model | editingMessage = Just { target = ircCaseKey model target, msgid = msgid, draft = model.composer }, replyingTo = Nothing, composer = row.body, messageMenu = Nothing }, [] )
 
             else
                 ( model, [] )
@@ -44886,16 +45106,16 @@ updateRaw msg initialModel =
                     -- Other rows' entries are untouched.
                     case model.messageMenu of
                         Just open ->
-                            if String.toLower open.target == String.toLower target && open.msgid == msgid then
+                            if ircCaseKey model open.target == ircCaseKey model target && open.msgid == msgid then
                                 -- Toggling closed unmounts the menu and
                                 -- its translation with it.
                                 ( { model | messageMenu = Nothing, translations = Dict.remove msgid model.translations }, [] )
 
                             else
-                                ( { model | messageMenu = Just { target = String.toLower target, msgid = msgid, confirmDelete = False, more = False, x = x, y = y }, reactionPicker = Nothing, translations = Dict.remove msgid model.translations }, [ FocusElement "onyx-msg-menu" ] )
+                                ( { model | messageMenu = Just { target = ircCaseKey model target, msgid = msgid, confirmDelete = False, more = False, x = x, y = y }, reactionPicker = Nothing, translations = Dict.remove msgid model.translations }, [ FocusElement "onyx-msg-menu" ] )
 
                         Nothing ->
-                            ( { model | messageMenu = Just { target = String.toLower target, msgid = msgid, confirmDelete = False, more = False, x = x, y = y }, reactionPicker = Nothing, translations = Dict.remove msgid model.translations }, [ FocusElement "onyx-msg-menu" ] )
+                            ( { model | messageMenu = Just { target = ircCaseKey model target, msgid = msgid, confirmDelete = False, more = False, x = x, y = y }, reactionPicker = Nothing, translations = Dict.remove msgid model.translations }, [ FocusElement "onyx-msg-menu" ] )
 
         MessageMenuClose ->
             case model.messageMenu of
@@ -44918,14 +45138,14 @@ updateRaw msg initialModel =
                 Just _ ->
                     case model.reactionPicker of
                         Just open ->
-                            if String.toLower open.target == String.toLower target && open.msgid == msgid then
+                            if ircCaseKey model open.target == ircCaseKey model target && open.msgid == msgid then
                                 ( { model | reactionPicker = Nothing }, [] )
 
                             else
-                                ( { model | reactionPicker = Just { target = String.toLower target, msgid = msgid, query = "" }, messageMenu = Nothing }, [] )
+                                ( { model | reactionPicker = Just { target = ircCaseKey model target, msgid = msgid, query = "" }, messageMenu = Nothing }, [] )
 
                         Nothing ->
-                            ( { model | reactionPicker = Just { target = String.toLower target, msgid = msgid, query = "" }, messageMenu = Nothing }, [] )
+                            ( { model | reactionPicker = Just { target = ircCaseKey model target, msgid = msgid, query = "" }, messageMenu = Nothing }, [] )
 
         ReactionPickerClose ->
             case model.reactionPicker of
@@ -45106,7 +45326,7 @@ updateRaw msg initialModel =
             -- empty nick is a no-op).
             let
                 key =
-                    String.toLower (String.trim nick)
+                    ircCaseKey model (String.trim nick)
             in
             if String.isEmpty key then
                 ( model, [] )
@@ -45143,7 +45363,7 @@ updateRaw msg initialModel =
             -- Mirror the menu topic-start: a usable label focuses the
             -- conversation on it and arms the message as the reply;
             -- otherwise a warning toast and no state change.
-            case Dict.get (String.toLower target) model.channels of
+            case Dict.get (ircCaseKey model target) model.channels of
                 Nothing ->
                     ( model, [] )
 
@@ -45174,7 +45394,7 @@ updateRaw msg initialModel =
                                             armReply model target msgid
                                     in
                                     ( { armed
-                                        | activeChannelTopics = Dict.insert (String.toLower target) topic model.activeChannelTopics
+                                        | activeChannelTopics = Dict.insert (ircCaseKey model target) topic model.activeChannelTopics
                                         , messageMenu = Nothing
                                       }
                                     , []
@@ -45235,7 +45455,7 @@ updateRaw msg initialModel =
             if switched.mediaIndexOpen then
                 let
                     key =
-                        String.toLower name
+                        ircCaseKey model name
                 in
                 ( { switched
                     | mediaIndexTarget = key
@@ -45255,7 +45475,7 @@ updateRaw msg initialModel =
             -- stale/invalid topics fall back to the whole room).
             let
                 key =
-                    String.toLower channel
+                    ircCaseKey model channel
             in
             case topic of
                 Nothing ->
@@ -45317,7 +45537,7 @@ updateRaw msg initialModel =
                     ( model, [] )
 
                 Just name ->
-                    case Dict.get (String.toLower name) model.channels of
+                    case Dict.get (ircCaseKey model name) model.channels of
                         Nothing ->
                             ( model, [] )
 
@@ -45371,7 +45591,7 @@ updateRaw msg initialModel =
                     requestHistoryBetween model target
 
         ThreadFollowChanged state ->
-            if Maybe.map String.toLower model.activeChannel == Just (String.toLower state.target) then
+            if Maybe.map (ircCaseKey model) model.activeChannel == Just (ircCaseKey model state.target) then
                 ( { model | threadFollowing = state.following }, [] )
             else
                 ( model, [] )
@@ -45390,7 +45610,7 @@ updateRaw msg initialModel =
                     ( model, [] )
 
                 Just name ->
-                    case Dict.get (String.toLower name) model.channels of
+                    case Dict.get (ircCaseKey model name) model.channels of
                         Nothing ->
                             ( model, [] )
 
@@ -45400,7 +45620,7 @@ updateRaw msg initialModel =
                                     threadVisibleRows model channel
 
                                 unreadIndex =
-                                    Dict.get (String.toLower name) model.viewUnreadDividerId
+                                    Dict.get (ircCaseKey model name) model.viewUnreadDividerId
                                         |> Maybe.andThen (threadRowIndex (List.reverse chronological))
 
                                 planned =
@@ -47507,7 +47727,7 @@ updateRaw msg initialModel =
                 if String.isEmpty (String.trim channel) then
                     toasted model
 
-                else if Maybe.map String.toLower model.activeChannel == Just (String.toLower channel) then
+                else if Maybe.map (ircCaseKey model) model.activeChannel == Just (ircCaseKey model channel) then
                     toasted model
 
                 else
@@ -47847,7 +48067,7 @@ updateRaw msg initialModel =
                         else
                             let
                                 flags =
-                                    case Dict.get (String.toLower channel) model.channels of
+                                    case Dict.get (ircCaseKey model channel) model.channels of
                                         Nothing ->
                                             []
 
@@ -48015,7 +48235,7 @@ updateRaw msg initialModel =
                     { model | threadPanel = Nothing }
 
                 parentMsgid =
-                    case Dict.get (String.toLower channel) model.channels of
+                    case Dict.get (ircCaseKey model channel) model.channels of
                         Nothing ->
                             Nothing
 
@@ -48055,8 +48275,8 @@ updateRaw msg initialModel =
 
             else
                 ( { model
-                    | activeChannelTopics = Dict.insert (String.toLower channel) label model.activeChannelTopics
-                    , forumView = Dict.remove (String.toLower channel) model.forumView
+                    | activeChannelTopics = Dict.insert (ircCaseKey model channel) label model.activeChannelTopics
+                    , forumView = Dict.remove (ircCaseKey model channel) model.forumView
                     , topicDraft = ""
                   }
                 , []
@@ -48065,7 +48285,7 @@ updateRaw msg initialModel =
         ForumToggle channel ->
             let
                 key =
-                    String.toLower channel
+                    ircCaseKey model channel
 
                 open =
                     not (Maybe.withDefault False (Dict.get key model.forumView))
@@ -48092,7 +48312,7 @@ updateRaw msg initialModel =
                 Just valid ->
                     let
                         key =
-                            String.toLower channel
+                            ircCaseKey model channel
 
                         opened =
                             { model
@@ -48106,7 +48326,7 @@ updateRaw msg initialModel =
                     ( reconcileChannelTopicUnread marked key, markOuts ++ [ TopicChipFocus ] )
 
                 Nothing ->
-                    ( { model | forumView = Dict.remove (String.toLower channel) model.forumView }, [] )
+                    ( { model | forumView = Dict.remove (ircCaseKey model channel) model.forumView }, [] )
 
         ForumChannelToggle channel ->
             -- Pin or unpin the forum projection (mirroring
@@ -48126,7 +48346,7 @@ updateRaw msg initialModel =
                         queueNavigationForum key model
 
                     updated =
-                        { queued | forumView = Dict.insert key True queued.forumView }
+                        { queued | forumView = Dict.insert (ircCaseKey model (String.trim channel)) True queued.forumView }
                 in
                 ( updated, forumChannelsSaveOut updated ++ navigationLoadOut model )
 
@@ -48221,7 +48441,7 @@ updateRaw msg initialModel =
                     admitScheduledSeal model sid target envelope
 
                 Nothing ->
-                    case Dict.get (String.toLower target) model.pendingSeals of
+                    case Dict.get (ircCaseKey model target) model.pendingSeals of
                         Nothing ->
                             -- No matching in-flight seal (stale generation): drop
                             -- rather than send unattributed ciphertext.
@@ -48230,7 +48450,7 @@ updateRaw msg initialModel =
                         Just pending ->
                             let
                                 key =
-                                    String.toLower target
+                                    ircCaseKey model target
 
                                 -- The directory may have rotated while the seal
                                 -- was in flight: never admit ciphertext under a
@@ -48305,9 +48525,9 @@ updateRaw msg initialModel =
                                     -- oracle vault write — otherwise our sealed sends
                                     -- would vanish on reload without echo-message.
                                     vaultRow =
-                                        { id = String.toLower target ++ ":" ++ String.fromInt model.messageSeq
+                                        { id = ircCaseKey model target ++ ":" ++ String.fromInt model.messageSeq
                                         , wireMessageId = Nothing
-                                        , target = String.toLower target
+                                        , target = ircCaseKey model target
                                         , from = model.ourNick
                                         , body = envelope
                                         , at = floor model.nowMs
@@ -48323,7 +48543,7 @@ updateRaw msg initialModel =
                                             (\c ->
                                                 { c
                                                     | messages =
-                                                        List.take (messageRetentionFor registered target)
+                                                        retainMessages (messageRetentionFor registered target)
                                                             ({ id = model.messageSeq
                                                              , from = model.ourNick
                                                              , body = envelope
@@ -48349,12 +48569,11 @@ updateRaw msg initialModel =
                                             )
                                             |> (\m -> { m | messageSeq = m.messageSeq + 1, ownedRowIds = markOwnedRow model.messageSeq m.ownedRowIds })
                                 in
-                            let
-                                ( previewed, previewOuts ) =
-                                    requestPreviewForBody filed text
-                            in
-                            ( rememberVaultIds previewed [ vaultRow ]
-                            , [ SendLine line, vaultPersistOutbound model (String.toLower target) [ vaultRow ] ] ++ previewOuts
+                            -- No link preview: an end-to-end encrypted
+                            -- message's plaintext URL must never reach the
+                            -- server's /linkpreview endpoint.
+                            ( rememberVaultIds filed [ vaultRow ]
+                            , [ SendLine line, vaultPersistOutbound model (ircCaseKey model target) [ vaultRow ] ]
                             )
 
         DmSealFailed { target, keyChanged, schedId } ->
@@ -48372,8 +48591,8 @@ updateRaw msg initialModel =
                 Nothing ->
                         if keyChanged then
                             ( { model
-                                | pendingSeals = Dict.remove (String.toLower target) model.pendingSeals
-                                , peerKeyChanges = Set.insert (String.toLower target) model.peerKeyChanges
+                                | pendingSeals = Dict.remove (ircCaseKey model target) model.pendingSeals
+                                , peerKeyChanges = Set.insert (ircCaseKey model target) model.peerKeyChanges
                                 , serviceLog =
                                     List.take maxServiceLog
                                         (("Peer key changed for " ++ target ++ " — DM stays locked until re-verified.") :: model.serviceLog)
@@ -48419,7 +48638,7 @@ updateRaw msg initialModel =
         DmOpenFailed { peer, keyChanged } ->
             if keyChanged then
                 ( { model
-                    | peerKeyChanges = Set.insert (String.toLower peer) model.peerKeyChanges
+                    | peerKeyChanges = Set.insert (ircCaseKey model peer) model.peerKeyChanges
                     , serviceLog =
                         List.take maxServiceLog
                             (("Peer key changed for " ++ peer ++ " — DM stays locked until re-verified.") :: model.serviceLog)
@@ -48431,7 +48650,7 @@ updateRaw msg initialModel =
                 ( model, [] )
 
         RoomSealed { room, envelope } ->
-            case Dict.get (String.toLower room) model.roomSeals of
+            case Dict.get (ircCaseKey model room) model.roomSeals of
                 Nothing ->
                     ( model, [] )
 
@@ -48443,7 +48662,7 @@ updateRaw msg initialModel =
                             List.member "labeled-response" model.caps
 
                         cleared =
-                            { model | roomSeals = Dict.remove (String.toLower room) model.roomSeals, replyingTo = Nothing }
+                            { model | roomSeals = Dict.remove (ircCaseKey model room) model.roomSeals, replyingTo = Nothing }
 
                         ( registered, label ) =
                             if useLabel then
@@ -48471,9 +48690,9 @@ updateRaw msg initialModel =
                         -- Like the DM seal path: persist the envelope
                         -- only, never the transient plaintext.
                         vaultRow =
-                            { id = String.toLower room ++ ":" ++ String.fromInt model.messageSeq
+                            { id = ircCaseKey model room ++ ":" ++ String.fromInt model.messageSeq
                             , wireMessageId = Nothing
-                            , target = String.toLower room
+                            , target = ircCaseKey model room
                             , from = model.ourNick
                             , body = envelope
                             , at = floor model.nowMs
@@ -48489,7 +48708,7 @@ updateRaw msg initialModel =
                                 (\c ->
                                     { c
                                         | messages =
-                                            List.take (messageRetentionFor registered room)
+                                            retainMessages (messageRetentionFor registered room)
                                                 ({ id = model.messageSeq
                                                  , from = model.ourNick
                                                  , body = envelope
@@ -48515,13 +48734,10 @@ updateRaw msg initialModel =
                                 )
                                 |> (\m -> { m | messageSeq = m.messageSeq + 1, ownedRowIds = markOwnedRow model.messageSeq m.ownedRowIds })
                     in
-                    (let
-                        ( previewed, previewOuts ) =
-                            requestPreviewForBody filed text
-                     in
-                     ( rememberVaultIds previewed [ vaultRow ]
-                     , [ SendLine line, vaultPersistOutbound model (String.toLower room) [ vaultRow ] ] ++ previewOuts
-                     )
+                    -- No link preview: an encrypted room message's
+                    -- plaintext URL must never reach /linkpreview.
+                    ( rememberVaultIds filed [ vaultRow ]
+                    , [ SendLine line, vaultPersistOutbound model (ircCaseKey model room) [ vaultRow ] ]
                     )
 
         RoomSealFailed { room, recoveryRequired, notProvisioned } ->
@@ -48540,7 +48756,7 @@ updateRaw msg initialModel =
                     , undo = Nothing
                     }
                     model.nowMs
-                    { model | roomSeals = Dict.remove (String.toLower room) model.roomSeals }
+                    { model | roomSeals = Dict.remove (ircCaseKey model room) model.roomSeals }
                 , []
                 )
 
@@ -48555,7 +48771,7 @@ updateRaw msg initialModel =
 
                     logged =
                         { model
-                            | roomSeals = Dict.remove (String.toLower room) model.roomSeals
+                            | roomSeals = Dict.remove (ircCaseKey model room) model.roomSeals
                             , serviceLog =
                                 List.take maxServiceLog
                                     ((if recoveryRequired then
@@ -48807,11 +49023,14 @@ foldParsed model parsed =
 
                             else
                                 let
-                                    filed =
-                                        rememberDelivery model parsed
+                                    -- The msgid is filed only after the fold,
+                                    -- so a row admission refused is never
+                                    -- recorded as seen.
+                                    ( folded, outbound ) =
+                                        foldLine model parsed
 
-                                    ( next, outbound ) =
-                                        foldLine filed parsed
+                                    next =
+                                        rememberDelivery folded parsed
                                 in
                                 if parsed.command == "PRIVMSG" && isLiveSelfEcho model parsed then
                                     ( next, outbound )
@@ -48874,7 +49093,7 @@ settlePendingEditEcho model message =
                 originalId = Maybe.withDefault "" editTag
                 label = labelOf message
                 conversation = dmMutateBucket model target nick
-                targetKey = String.toLower conversation
+                targetKey = ircCaseKey model conversation
                 key = messageMutationKey target originalId
                 pending = Dict.get key model.pendingMessageEdits
             in
@@ -48907,7 +49126,7 @@ settlePendingEditEcho model message =
                                                     && item.owner == owner
                                                     && item.targetKey == targetKey
                                                     && item.msgid == originalId
-                                                    && String.toLower nick == String.toLower model.ourNick
+                                                    && ircCaseKey model nick == ircCaseKey model model.ourNick
 
                                             Nothing ->
                                                 False
@@ -48932,7 +49151,7 @@ settlePendingEditEcho model message =
 
                                                 Nothing ->
                                                     False
-                                        editorMatches = Maybe.map (\edit -> edit.msgid == originalId && String.toLower edit.target == targetKey) model.editingMessage == Just True
+                                        editorMatches = Maybe.map (\edit -> edit.msgid == originalId && ircCaseKey model edit.target == targetKey) model.editingMessage == Just True
 
                                         next =
                                             { model
@@ -48971,7 +49190,7 @@ foldAuthoritativeEditEcho model message =
                     dmMutateBucket model target nick
 
                 targetKey =
-                    String.toLower conversation
+                    ircCaseKey model conversation
 
                 targetChannel =
                     Dict.get targetKey model.channels
@@ -48994,7 +49213,7 @@ foldAuthoritativeEditEcho model message =
                                 |> List.head
                                 |> Maybe.andThen
                                     (\original ->
-                                        if String.toLower original.from /= String.toLower nick || messageLocked original || original.deleted || original.redacted then
+                                        if ircCaseKey model original.from /= ircCaseKey model nick || messageLocked original || original.deleted || original.redacted then
                                             Nothing
 
                                         else if original.body == body then
@@ -49044,7 +49263,7 @@ persistChatRow model parsed =
         target :: body :: _ ->
             let
                 key =
-                    String.toLower (dmFileBucket model target (Maybe.withDefault "" parsed.nick))
+                    ircCaseKey model (dmFileBucket model target (Maybe.withDefault "" parsed.nick))
 
                 row =
                     { id = key ++ ":" ++ String.fromInt (model.messageSeq - 1)
@@ -49087,7 +49306,7 @@ mergeVaultRows : Model -> String -> List VaultRow -> Model
 mergeVaultRows model target rows =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     case Dict.get key model.channels of
         Nothing ->
@@ -49096,8 +49315,11 @@ mergeVaultRows model target rows =
         Just channel ->
             if List.isEmpty channel.messages then
                 let
-                    toChat index row =
-                        { id = index
+                    ( ids, nextSeq ) =
+                        vaultRowIds key Set.empty model.messageSeq rows
+
+                    toChat id row =
+                        { id = id
                         , from = row.from
                         , body = row.body
                         , whisper = False
@@ -49117,23 +49339,48 @@ mergeVaultRows model target rows =
                         , msgType = row.rowType
                         }
 
-                    stored =
-                        List.map .id rows
-                            |> List.filterMap (rowSeq key)
-                            |> List.maximum
-                            |> Maybe.withDefault -1
-
                     chats =
-                        List.indexedMap toChat rows
+                        List.map2 toChat ids rows
                             |> List.reverse
-                            |> List.take (messageRetentionFor model key)
+                            |> retainMessages (messageRetentionFor model key)
                 in
                 updateChannel model key
                     (\c -> { c | messages = chats })
-                    |> (\m -> { m | messageSeq = max m.messageSeq (stored + 1) })
+                    |> (\m -> { m | messageSeq = max m.messageSeq nextSeq })
 
             else
                 model
+
+
+{-| Row ids for vault rows entering a buffer: the stored seq from the
+row's own vault id (`target:seq`), so the next flush writes the row
+back under the same vault id and session-global id sets
+(`ownedRowIds`, unread/thread anchors) keep pointing at the same rows.
+A row whose id is foreign, malformed, or already taken by a live row
+mints a fresh id from `messageSeq` instead. Returns the ids (in row
+order) and the `messageSeq` that clears every id used. -}
+vaultRowIds : String -> Set Int -> Int -> List VaultRow -> ( List Int, Int )
+vaultRowIds key taken seq rows =
+    let
+        step row ( acc, used, next ) =
+            case rowSeq key row.id of
+                Just stored ->
+                    if stored >= 0 && not (Set.member stored used) then
+                        ( stored :: acc, Set.insert stored used, max next (stored + 1) )
+
+                    else
+                        ( next :: acc, Set.insert next used, next + 1 )
+
+                Nothing ->
+                    ( next :: acc, Set.insert next used, next + 1 )
+
+        ( reversedIds, _, _ ) =
+            List.foldl step ( [], taken, seq ) rows
+
+        ids =
+            List.reverse reversedIds
+    in
+    ( ids, List.foldl (\id acc -> max acc (id + 1)) seq ids )
 
 
 rowSeq : String -> String -> Maybe Int
@@ -49261,7 +49508,7 @@ clearVaultDirtyTarget : Model -> String -> Model
 clearVaultDirtyTarget model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
     in
     { model
         | vaultDirtyTargets = Dict.remove key model.vaultDirtyTargets
@@ -49273,7 +49520,7 @@ markVaultDirty : Model -> String -> VaultDirtyOwner -> ( Model, List Outbound )
 markVaultDirty model target stamp =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         existing =
             Dict.get key model.vaultDirtyTargets
@@ -49528,7 +49775,7 @@ flushVaultForMessage model message =
         target :: _ ->
             let
                 key =
-                    String.toLower (dmFileBucket model target (Maybe.withDefault "" message.nick))
+                    ircCaseKey model (dmFileBucket model target (Maybe.withDefault "" message.nick))
             in
             if Dict.member key model.channels then
                 flushVaultBuffer model key
@@ -49549,7 +49796,7 @@ flushVaultBuffer : Model -> String -> ( Model, List Outbound )
 flushVaultBuffer model target =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         cleared =
             clearVaultDirtyTarget model key
@@ -49663,7 +49910,7 @@ mergeVaultAround : Model -> String -> Int -> List VaultRow -> Model
 mergeVaultAround model target anchor rows =
     let
         key =
-            String.toLower target
+            ircCaseKey model target
 
         seen =
             rememberVaultIds model rows
@@ -49681,8 +49928,11 @@ mergeVaultAround model target anchor rows =
                     fresh =
                         List.filter (\row -> not (VaultSeenIds.member row.id model.vaultSeenIds)) rows
 
-                    toChat index row =
-                        { id = index
+                    ( freshIds, nextSeq ) =
+                        vaultRowIds key (Set.fromList (List.map .id channel.messages)) seen.messageSeq fresh
+
+                    toChat id row =
+                        { id = id
                         , from = row.from
                         , body = row.body
                         , whisper = False
@@ -49692,7 +49942,7 @@ mergeVaultAround model target anchor rows =
                         , pending = False
                         , plaintext = Nothing
                         , at = row.at
-                        , msgid = Nothing
+                        , msgid = row.wireMessageId
                         , reactions = []
                         , edited = False
                         , deleted = row.deleted
@@ -49703,12 +49953,14 @@ mergeVaultAround model target anchor rows =
                         }
 
                     freshChats =
-                        List.indexedMap toChat fresh
+                        List.map2 toChat freshIds fresh
                             |> List.reverse
 
+                    -- Live rows keep their ids: owned/unread/thread sets
+                    -- and the vault flush are keyed by them.
                     merged =
-                        List.indexedMap (\index chat -> { chat | id = index }) (channel.messages ++ freshChats)
-                            |> List.take (messageRetentionFor seen key)
+                        (channel.messages ++ freshChats)
+                            |> retainMessages (messageRetentionFor seen key)
 
                     stored =
                         List.map .id rows
@@ -49720,7 +49972,7 @@ mergeVaultAround model target anchor rows =
                     (\c -> { c | messages = merged })
                     |> (\m ->
                             { m
-                                | messageSeq = max m.messageSeq (stored + 1)
+                                | messageSeq = max (max m.messageSeq nextSeq) (stored + 1)
                                 , historyLanding = nearestRowId anchor rows
                             }
                        )
@@ -49898,7 +50150,7 @@ finishConnectGate gate room model =
         ( joined, joinOut ) =
             case room of
                 Just channel ->
-                    if Dict.member (String.toLower channel) closed.channels then
+                    if Dict.member (ircCaseKey closed channel) closed.channels then
                         update (ChannelSelect channel) closed
 
                     else

@@ -298,7 +298,7 @@ vaultRow model hit =
             , onClick (VaultOpenHit { target = hit.target, at = hit.at })
             ]
             [ span [ class "onyx-message-search__vault-target" ] [ text hit.target ]
-            , case Dict.get (String.toLower hit.target) model.retentionReadScopes of
+            , case Dict.get (App.ircCaseKey model hit.target) model.retentionReadScopes of
                 Just scope ->
                     if scope.kind == "cached" then
                         case scope.lastSyncMs of
