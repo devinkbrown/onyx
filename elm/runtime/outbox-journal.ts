@@ -11,6 +11,7 @@ import {
 import type { LocalNamespaceTicket } from './local-workspace-owner';
 import type { ScheduledPolicySnapshot } from './scheduled-custody';
 import { OWNED_OUTBOX, openVaultV5, requestPromise, transactionPromise } from './migrations';
+import { MAX_LINE_BYTES } from './client-line-validator';
 
 export type QueueIntent = RequestContext & { readonly clientIntentId: RequestContext['requestId'] } & (
   | { readonly operation: 'privmsg'; readonly conversationId: string; readonly body: string; readonly replyTo?: string | null; readonly messageKind?: 'message' | 'action'; readonly audiencePrefix?: string | null }
@@ -98,7 +99,6 @@ const MAX_RECORD_BYTES = 262_144;
 const MAX_CIPHERTEXT_BYTES = 262_172;
 const MAX_GROUP_LINES = 1024;
 const MAX_GROUP_BYTES = 256 * 1024;
-const MAX_WIRE_LINE_BYTES = 64 * 1024;
 const clean = (value: string, max: number): boolean => value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
 const validRef = (value: string): boolean => /^[A-Za-z0-9_-]{22,128}$/u.test(value);
 const encoder = new TextEncoder();
@@ -503,7 +503,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
         const lines = Array.isArray(prepared.lines) ? [...prepared.lines] : [];
         const lineBytes = lines.map((line) => typeof line === 'string' && !/[\r\n\u0000]/u.test(line) ? encoder.encode(line).byteLength : Number.POSITIVE_INFINITY);
         const totalBytes = lineBytes.reduce((sum, bytes) => sum + bytes, 0);
-        if (lines.length === 0 || lines.length > MAX_GROUP_LINES || lineBytes.some((bytes) => bytes <= 0 || bytes > MAX_WIRE_LINE_BYTES) || totalBytes > MAX_GROUP_BYTES || !clean(prepared.validationReceipt, 256)) {
+        if (lines.length === 0 || lines.length > MAX_GROUP_LINES || lineBytes.some((bytes) => bytes <= 0 || bytes > MAX_LINE_BYTES) || totalBytes > MAX_GROUP_BYTES || !clean(prepared.validationReceipt, 256)) {
           await updateState(row, context, ticket, 'expired-review', null);
           return answer('blocked', processed);
         }

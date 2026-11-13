@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMediaCapture } from './media-capture';
 import { makeAccountGeneration, makeConnectionGeneration, makeLocalPhysicalEpoch, makeNetworkId, makeOwnerRef } from './contracts';
 import type { OwnerSnapshot } from './contracts';
@@ -78,5 +78,57 @@ describe('media capture activity ownership', () => {
     expect(broker.hasActiveWork(owner)).toBe(false);
     expect(captured.track.readyState).toBe('ended');
     broker.dispose();
+  });
+});
+
+describe('media capture expiry during the permission prompt', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const setup = () => {
+    vi.useFakeTimers();
+    const owner = makeOwner();
+    const captured = streamWithTrack();
+    let resolveCapture!: (stream: MediaStream) => void;
+    let clock = 0;
+    const broker = createMediaCapture({
+      ownerSnapshot: () => owner, isCurrent: candidate => candidate.ownerRef === owner.ownerRef,
+      mediaDevices: { getUserMedia: () => new Promise<MediaStream>(resolve => { resolveCapture = resolve; }) } as unknown as MediaDevices,
+      now: () => clock, lifetimeMs: 10_000,
+    });
+    const intent = { ref: 'capture-reference-slow-grant', owner, kind: 'voice' as const, room: '#room' };
+    const advance = async (ms: number) => { clock += ms; await vi.advanceTimersByTimeAsync(ms); };
+    return { owner, captured, broker, intent, advance, resolve: (stream: MediaStream) => resolveCapture(stream) };
+  };
+
+  it('still hands over the stream when the user grants permission after the claim lifetime', async () => {
+    const h = setup();
+    expect(h.broker.prepareFromGesture(h.intent).available).toBe(true);
+    await h.advance(10_001);
+    h.resolve(h.captured.stream);
+    await h.advance(0);
+    const lease = await h.broker.claim(h.intent.ref, h.owner, h.intent.room);
+    expect(lease?.stream).toBe(h.captured.stream);
+    expect(h.captured.track.readyState).toBe('live');
+    h.broker.dispose();
+  });
+
+  it('keeps a pending claim alive through a slow grant', async () => {
+    const h = setup();
+    h.broker.prepareFromGesture(h.intent);
+    const claiming = h.broker.claim(h.intent.ref, h.owner, h.intent.room);
+    await h.advance(30_000);
+    h.resolve(h.captured.stream);
+    await expect(claiming).resolves.toMatchObject({ stream: h.captured.stream });
+    h.broker.dispose();
+  });
+
+  it('expires an unclaimed resolved stream after the short lifetime', async () => {
+    const h = setup();
+    h.broker.prepareFromGesture(h.intent);
+    h.resolve(h.captured.stream);
+    await h.advance(0);
+    await h.advance(10_001);
+    expect(h.captured.track.readyState).toBe('ended');
+    expect(await h.broker.claim(h.intent.ref, h.owner, h.intent.room)).toBeNull();
+    h.broker.dispose();
   });
 });

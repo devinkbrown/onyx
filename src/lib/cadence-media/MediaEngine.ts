@@ -14,7 +14,6 @@ import {
   type DeviceKeys,
 } from '@/lib/e2ee/dmCipher';
 import { deviceSigningKeys, type DeviceSigningKeys } from '@/lib/e2ee/deviceSign';
-import { ChunkAssembler } from './ChunkAssembler';
 import { TeardownGuard } from './teardownGuard';
 import {
   MAX_PEER_VIDEO_FPS,
@@ -219,13 +218,10 @@ const SCREEN_HEIGHT  = 2160;
 const SPEAKING_RMS   = 0.012;
 const SPEAKING_POLL_MS = 120;
 
-// Outbound MCHUNK split constants (chunk size / small-payload threshold / frame
-// cap) used to live here, but the IRC media-frame send path (sendFrame) is now
-// handled by the browser media datagram path rather than as IRC commands. The
-// matching inbound bounds — 120-byte chunks, a 65535 chunk ceiling, and the
-// reassembled-frame size cap — are enforced directly in ChunkAssembler
-// (MAX_CHUNKS / MAX_CHUNK_BYTES / MAX_FRAME_BYTES), so the sender-side copies
-// were dead and have been removed.
+// Legacy IRC media frames (MCHUNK/* chunks and AUDIO_FRAME / VIDEO_FRAME /
+// VIDEO_KEYFRAME subtypes) carry no signed-v2 sender binding or room AAD, so
+// the fail-closed E2EE engine drops them all; media travels on the binary
+// datagram path. There is no chunk reassembler to bound.
 const WASM_URL   = '/opcodec_wasm.js';
 
 type VideoCaptureProfile = {
@@ -358,6 +354,15 @@ export interface CadenceMediaClientPort {
   send?(line: string): boolean;
 }
 
+/** MCHUNK/* chunks and `AUDIO_FRAME|VIDEO_FRAME|VIDEO_KEYFRAME/<nick>`. */
+export function isLegacyMediaFrameSubtype(subtype: string): boolean {
+  if (subtype.startsWith('MCHUNK/')) return true;
+  const slash = subtype.indexOf('/');
+  if (slash < 0) return false;
+  const legacyType = subtype.slice(0, slash);
+  return legacyType === 'AUDIO_FRAME' || legacyType === 'VIDEO_FRAME' || legacyType === 'VIDEO_KEYFRAME';
+}
+
 export class CadenceMediaEngine {
   private client: CadenceMediaClientPort | null = null;
   private readonly cb: CadenceMediaCallbacks;
@@ -438,8 +443,6 @@ export class CadenceMediaEngine {
     speakingRms:  SPEAKING_RMS,
   });
 
-  private readonly assembler = new ChunkAssembler();
-  private gcTimer: ReturnType<typeof setInterval> | null = null;
 
   private localFid = 0;
 
@@ -1813,7 +1816,6 @@ export class CadenceMediaEngine {
       await this.startAudioCapture(stream, preacquiredAudioContext, current);
       if (!current()) throw new Error('Media call operation retired');
       this.startSpeakingMeter(stream);
-      this.startGc();
     } catch (err) {
       // Release a half-started join so the store's null-stream rollback is honest
       // and a retry is not blocked by a stale localStream.
@@ -1857,7 +1859,6 @@ export class CadenceMediaEngine {
       await this.startVideoCapture(stream, profile, current);
       if (!current()) throw new Error('Media call operation retired');
       this.startSpeakingMeter(stream);
-      this.startGc();
     } catch (err) {
       if (current()) { try { this.releaseMedia(); } catch { /* best-effort */ } }
       if (stream && (!transferred || this.localStream !== stream)) stream.getTracks().forEach(track => track.stop());
@@ -2042,7 +2043,6 @@ export class CadenceMediaEngine {
       if (!current()) throw new Error('Media call operation retired');
       await this.startVideoCapture(stream, profile, current);
       if (!current()) throw new Error('Media call operation retired');
-      this.startGc();
     } catch (err) {
       if (current()) this.cb.onError(`Stream start failed: ${err}`);
       if (stream && (!transferred || (kind === 'screen' ? this.screenShareStream !== stream : this.localStream !== stream))) stream.getTracks().forEach(track => track.stop());
@@ -2151,27 +2151,10 @@ export class CadenceMediaEngine {
       || !validMediaToken(channel, MAX_MEDIA_CHANNEL_LENGTH)
       || !validMediaToken(subtype, MAX_MEDIA_SUBTYPE_LENGTH)
     ) return;
-    if (subtype.startsWith('MCHUNK/')) {
-      // Legacy IRC media chunks have no signed-v2 sender binding or room AAD.
+    if (isLegacyMediaFrameSubtype(subtype)) {
+      // Legacy IRC media frames have no signed-v2 sender binding or room AAD.
       // They are never accepted inside the fail-closed E2EE engine.
       return;
-    }
-
-    if (subtype.includes('/')) {
-      const [legacyType, senderNick] = subtype.split('/', 2);
-      if (
-        senderNick
-        && validMediaToken(senderNick, MAX_MEDIA_NICK_LENGTH)
-        && (legacyType === 'AUDIO_FRAME'
-          || legacyType === 'VIDEO_FRAME'
-          || legacyType === 'VIDEO_KEYFRAME')
-      ) {
-        const ftype = legacyType === 'AUDIO_FRAME'
-          ? 'AUDIO'
-          : legacyType === 'VIDEO_KEYFRAME' ? 'KEYFRAME' : 'FRAME';
-        void ftype;
-        return;
-      }
     }
 
     if (subtype === 'AUDIO' || subtype === 'KEYFRAME' || subtype === 'FRAME') {
@@ -3078,7 +3061,6 @@ export class CadenceMediaEngine {
     this.wsAudSeq = 0;
     this.wsVidSeq = 0;
     this.streamRouter.clear();
-    if (this.gcTimer) { clearInterval(this.gcTimer); this.gcTimer = null; }
     this.suggestedBps = 0; this.networkTier = 0; this.videoSkipCount = 0;
     this.audioQuality = AUDIO_QUALITY; this.nearCapacityFired = false;
     this.pttMode = false; this.pttActive = false;
@@ -3312,14 +3294,7 @@ export class CadenceMediaEngine {
     if (this.mooringSessions.size > 0) await this.maybeDistributeMooringGroup();
   }
 
-  private startGc() {
-    if (this.gcTimer) return;
-    this.gcTimer = setInterval(() => this.assembler.gc(), 5000);
-  }
-
   destroy() {
-    if (this.gcTimer) clearInterval(this.gcTimer);
-    this.gcTimer = null;
     this.setIdle();
   }
 }

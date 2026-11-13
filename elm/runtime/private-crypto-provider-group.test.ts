@@ -19,7 +19,7 @@ const current = (candidate: OwnerSnapshot) => candidate.ownerRef === owner.owner
 
 function baseDeps(overrides: Partial<PrivateCryptoDeps>): PrivateCryptoDeps {
   return {
-    transport: { ownerSnapshot: () => owner, isCurrent: current, sendLine: () => ({ kind: 'blocked', reason: 'offline' }), sendLineGroup: ({ lines }) => lines.map(() => ({ kind: 'blocked' as const, reason: 'offline' as const })), sendBinary: () => ({ kind: 'blocked', reason: 'offline' }), onAuthenticatedServerEvent: () => ({ dispose() {} }), onPrivateIngress: () => ({ dispose() {} }), onBinary: () => ({ dispose() {} }), dispose() {} },
+    transport: { ownerSnapshot: () => owner, isCurrent: current, sendLine: () => ({ kind: 'blocked', reason: 'offline' }), sendLineGroup: ({ lines }) => lines.map(() => ({ kind: 'blocked' as const, reason: 'offline' as const })), sendBinary: () => ({ kind: 'blocked', reason: 'offline' }), onPrivateIngress: () => ({ dispose() {} }), onBinary: () => ({ dispose() {} }), dispose() {} },
     conversationKeyScheme: () => ({ name: 'rfc1459', revision: mappingRevision }), ownerSnapshot: () => owner, isCurrent: current,
     indexedDB: new IDBFactory(), configuredNetwork: (networkId) => networkId === owner.networkId,
     canonicalConversationKey: (_owner, conversation) => conversation,

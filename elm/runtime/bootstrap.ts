@@ -953,8 +953,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     beforeIngressLine: beforePublicIngressLine,
     beforeSend: beforePublicIngressSend,
     consumePrivateLine: (line, prefix, owner) => credentials.consumePrivateLine(line, prefix, owner),
-    onPublicLine: (line, owner) => {
-      const parsed = parseIRCMessage(line);
+    onPublicLine: (line, owner, parsed) => {
       let publishLine = true;
       let capabilityResolution: { roundRef: string; names: string[]; result: 'ack' | 'nak' | 'del'; owner: OwnerSnapshot } | null = null;
       if (parsed.command === 'CAP' && owner.connectionGeneration === connectionGeneration && owner.physicalRef === physicalRef) {
@@ -1042,7 +1041,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           }
         }
       }
-      const welcome = /^:([^\s]+) 001(?:\s|$)/u.exec(line);
+      // Read the welcome structurally: a server may tag any line (@time,
+      // @label, @batch), and a raw '^:' match would then never register.
+      const welcome = parsed.command === '001' && parsed.prefix ? [line, parsed.prefix] as const : null;
       if (welcome?.[1] && !/[!@\u0000-\u001f\u007f]/u.test(welcome[1]) && owner.connectionGeneration === connectionGeneration && owner.physicalRef === physicalRef) {
         if (learnedPrefix === null) {
           if (tentativeServerPrefix !== null && tentativeServerPrefix !== welcome[1]) { pendingAccountProof = null; transport.close(); return; }
@@ -1097,7 +1098,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           pendingAccountProof={ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration),physicalRef:owner.physicalRef,serverPrefix,recipient:loggedInRecipient,account};
         }
       }
-      const loggedOut = /^:([^\s]+) 901(?:\s|$)/u.exec(line);
+      const loggedOut = parsed.command === '901' && parsed.prefix ? [line, parsed.prefix] as const : null;
       if (loggedOut?.[1] && learnedPrefix === loggedOut[1] && owner.connectionGeneration === connectionGeneration) {
         applyProvenAccount(null);
       }
@@ -1378,7 +1379,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const live=snapshot();
     if(!pushLifecycle||!platform||!isCurrent(live)||envelope.payload.owner.ownerRef!==live.ownerRef
       ||envelope.payload.owner.connectionGeneration!==live.connectionGeneration||envelope.payload.owner.accountGeneration!==live.accountGeneration)return false;
-    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(envelope.payload.line);}catch{return false;}
+    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=envelope.payload.parsed??parseIRCMessage(envelope.payload.line);}catch{return false;}
     const node=platform.getPushConfig().node;
     // Standard-replies emits PREFIXLESS `FAIL WEBPUSH <code> :reason`; legacy
     // replies can use `NOTICE <nick> :FAIL WEBPUSH <code>: reason`. These are
@@ -1409,7 +1410,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||sourceKind!=='server'||!learnedPrefix||sourceOwner.ownerRef!==owner.ownerRef
       ||sourceOwner.physicalRef!==owner.physicalRef||sourceOwner.connectionGeneration!==owner.connectionGeneration)return false;
-    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return false;}
+    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(parsed.command!=='NOTICE'||parsed.prefix!==learnedPrefix||parsed.params[0]!==currentNick)return false;
     const body=(parsed.params.at(-1)??'').replace(/^:/u,'');
     const match=/^You are now identified as ([A-Za-z0-9_.-]{1,64})$/u.exec(body);
@@ -1485,7 +1486,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const joinedTargetIngress=transport.onPrivateIngress(event=>{
     const {line,owner:sourceOwner,sourceKind}=event.payload;
     if(!isCurrent(sourceOwner)||sourceOwner.physicalRef!==physicalRef||sourceKind!=='user')return false;
-    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return false;}
+    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=event.payload.parsed??parseIRCMessage(line);}catch{return false;}
     const own=currentNick;if(!own||!parsed.nick||normalizeCase(parsed.nick,caseMapping??'ascii')!==normalizeCase(own,caseMapping??'ascii'))return false;
     const physicalKey=String(sourceOwner.physicalRef);let targets=joinedTargetsByPhysical.get(physicalKey);
     if(parsed.command==='JOIN'&&parsed.params[0]){targets??=new Set();targets.add(parsed.params[0]);joinedTargetsByPhysical.set(physicalKey,targets);}
@@ -1515,7 +1516,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const webhookIngress=transport.onPrivateIngress(envelope=>{
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef||sourceKind!=='server'||!learnedPrefix)return false;
-    let message:ReturnType<typeof parseIRCMessage>;try{message=parseIRCMessage(line);}catch{return false;}
+    let message:ReturnType<typeof parseIRCMessage>;try{message=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(message.command!=='NOTICE'||message.prefix!==learnedPrefix||message.params[0]!==currentNick)return false;
     const body=message.params.at(-1)??'';
     // Never project a bearer URL into Elm, logs, history or model folding. Even
@@ -1535,7 +1536,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const accountSecurityIngress=transport.onPrivateIngress(envelope=>{
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef)return false;
-    let message:ReturnType<typeof parseIRCMessage>;try{message=parseIRCMessage(line);}catch{return false;}
+    let message:ReturnType<typeof parseIRCMessage>;try{message=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(!learnedPrefix)return false;
     if(message.command==='FAIL'&&message.prefix===null&&sourceKind==='prefixless-protocol'){
       const family=message.params[0]?.toUpperCase();
@@ -1553,7 +1554,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef)return false;
     if(sourceKind==='user')return false;
-    let message:ReturnType<typeof parseIRCMessage>;try{message=parseIRCMessage(line);}catch{return false;}
+    let message:ReturnType<typeof parseIRCMessage>;try{message=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     const preregServerPrefix=message.prefix!==null&&tentativeServerPrefix!==null&&message.prefix===tentativeServerPrefix&&!/[!@\s\u0000-\u001f\u007f]/u.test(message.prefix);
     const authenticatedServer=sourceKind==='server'&&learnedPrefix!==null&&message.prefix===learnedPrefix;
     const activeForOwner=[...pendingContinuationSasl.entries()].filter(([,entry])=>entry.owner.ownerRef===owner.ownerRef&&entry.owner.physicalRef===owner.physicalRef
@@ -1594,7 +1595,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef||sourceOwner.connectionGeneration!==owner.connectionGeneration)return false;
     if(sourceKind==='user')return false;
     if(recoveryController?.consumePrivateIngress(envelope.payload))return true;
-    let ingressMessage:ReturnType<typeof parseIRCMessage>;try{ingressMessage=parseIRCMessage(line);}catch{return false;}
+    let ingressMessage:ReturnType<typeof parseIRCMessage>;try{ingressMessage=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     const webAuthnFamily=ingressMessage.command==='EVENT'&&ingressMessage.params[1]?.toUpperCase()==='WEBAUTHN'?ingressMessage.params[2]?.toUpperCase():null;
     const nativeOperation=[...pendingWebAuthn.values()].some(item=>item.owner.ownerRef===owner.ownerRef&&item.owner.physicalRef===owner.physicalRef);
     if(['CRED','LIST','RENAMED','REMOVED'].includes(webAuthnFamily??'')){
@@ -1678,6 +1679,48 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const revision=JSON.stringify(['onyx-send-policy-v2',owner.networkId,membership.canonicalTarget??conversationId,membership.scheme??'unknown',mode,fact.ephemeralSeconds]);
     return {revision,
       encryption:mode,eligible:fact.complete&&fact.ephemeralKnown&&(mode==='plain'||ready),room:isRoom?conversationId:null,epoch:groupHeadCurrent?groupHead.epoch:null};
+  };
+  /** Encryption the conversation is known to require, read without side
+   * effects (unlike cryptoPolicy, this never starts a DM lookup). Unknown
+   * policy returns null: first-contact DMs must still be sendable. */
+  const knownRequiredEncryption = (owner: OwnerSnapshot, target: string): 'dm-required' | 'room-required' | null => {
+    if(!isCurrent(owner)||!facts)return null;
+    if(!target.startsWith('#')&&!target.startsWith('&')){
+      const dm=facts.dmPolicySnapshot(owner,target);
+      return dm.complete&&dm.revision&&dm.encrypted?'dm-required':null;
+    }
+    return facts.policySnapshot(owner,target).encryption==='required'?'room-required':null;
+  };
+  /** Commands that carry a message body to a target in params[0], mapped to
+   * the index of that body. IRCX WHISPER/DATA/REQUEST/REPLY carry it after a
+   * nick list or data tag. */
+  const RAW_BODY_PARAM_INDEX = new Map<string, number>([['PRIVMSG',1],['NOTICE',1],['WHISPER',2],['DATA',2],['REQUEST',2],['REPLY',2]]);
+  const RAW_E2EE_TAGMSG_TAGS = new Set(['label','+typing','+draft/typing','+draft/react','+draft/unreact','+draft/reply','+onyx/e2ee']);
+  /** Defense in depth for raw sends: Elm seals messages for encrypted DMs and
+   * rooms, but a regression in any one send path must not put plaintext on
+   * the wire. A PRIVMSG/NOTICE (or IRCX WHISPER/DATA/REQUEST/REPLY) to a
+   * conversation that requires encryption must carry its envelope (single- or
+   * multi-device ONYXDM for DMs); a TAGMSG may carry only typing/reaction tags.
+   * The status-prefix class is a superset of the live STATUSMSG set, which is
+   * itself filtered to [!.@+], so stripping it never skips a checked target. */
+  const rawSendHonorsEncryption = (parsed: ReturnType<typeof parseIRCMessage>): boolean => {
+    const bodyIndex=RAW_BODY_PARAM_INDEX.get(parsed.command);
+    if(parsed.command!=='TAGMSG'&&bodyIndex===undefined)return true;
+    const owner=snapshot();
+    for(const rawTarget of (parsed.params[0]??'').split(',')){
+      const target=rawTarget.replace(/^[!.@+%~]+(?=[#&])/u,'');
+      if(!target)continue;
+      const required=knownRequiredEncryption(owner,target);
+      if(required===null)continue;
+      if(parsed.command==='TAGMSG'){
+        if(Object.keys(parsed.tags).some(key=>!RAW_E2EE_TAGMSG_TAGS.has(key)))return false;
+        continue;
+      }
+      const body=parsed.params[bodyIndex??1]??'';
+      if(required==='dm-required'&&!isEnvelope(body))return false;
+      if(required==='room-required'&&(!body.startsWith(GROUP_ENVELOPE_PREFIX)||new TextEncoder().encode(body).byteLength>MAX_GROUP_ENVELOPE_WIRE_BYTES))return false;
+    }
+    return true;
   };
   const scheduledPolicySnapshot = (context: RequestContext, ticket: LocalNamespaceTicket, conversationId: ConversationId, targetKey: string): ScheduledPolicySnapshot | null => {
     if (!isCurrent(context.owner) || !isNamespaceCurrent(ticket, context) || !targetKey) return null;
@@ -1953,7 +1996,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(!isCurrent(owner)||!sameOwnerSnapshot(sourceOwner,owner))return false;
     if(mediaEngine.consumePrivateIngress(envelope.payload))return true;
     if(sourceKind!=='server'||!learnedPrefix)return false;
-    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return false;}
+    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(parsed.prefix!==learnedPrefix||parsed.command!=='EVENT'||parsed.params[0]!==currentNick)return false;
     const body=parsed.params[1]?.toUpperCase()==='MEDIA'
       ?parsed.params.slice(1).join(' '):(parsed.params[1]??'');
@@ -2238,6 +2281,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         &&facts?.dmPolicySnapshot(ticketRequest.owner,conversationId).accountId===null)
         return {kind:'review-needed' as const,reason:'policy-changed' as const};
       if(row.policyRevision!=='local-sealed-intent-v1'&&row.policyRevision!==policy.revision)return {kind:'held' as const,reason:'policy-changed' as const};
+      // A row queued while the policy was still unknown records no policy the
+      // user saw. If the conversation now resolves to plaintext, the user must
+      // confirm; a late or hostile 'plain' answer must not send it in the clear.
+      if(!isMemo&&row.policyRevision==='local-sealed-intent-v1'&&policy.encryption==='plain')
+        return {kind:'review-needed' as const,reason:'policy-changed' as const};
       if(!conversationId)return {kind:'held' as const,reason:'policy-changed' as const};
       const opened=await privateCrypto.prepareDispatch({owner:ticketRequest.owner,conversationId,requestId:ticketRequest.requestId,clientIntentId:row.clientIntentId as RequestId,operation:row.operation,targetKey:row.targetKey,payload:row.payload.ciphertext,policyRevision:row.policyRevision});
       if(opened.kind!=='ready'||!opened.body||!isNamespaceCurrent(ticket,ticketRequest))return {kind:'held' as const,reason:'policy-changed' as const};
@@ -2500,7 +2548,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const markerIngress=transport.onPrivateIngress(envelope=>{
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef||sourceKind!=='prefixless-protocol')return false;
-    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return false;}
+    let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(parsed.prefix!==null||parsed.command!=='MARKREAD'||parsed.params.length<2)return false;
     const rawTarget=parsed.params[0],rawMarker=parsed.params[1];if(!rawTarget||!rawMarker)return false;
     const conversationId=makeConversationId(rawTarget);if(!conversationId)return false;
@@ -5045,12 +5093,16 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if (!validateClientLine(line).valid) return { kind: 'blocked', reason: 'invalid-intent' };
       // SESSION is a private serialized command family. UI/raw sends cannot
       // bypass the resume, list/drop, reconciliation, or token-issuance lease.
+      // Policy must read the same command the wire will carry, so a line whose
+      // command this parser cannot read fails closed instead of passing as ''.
       try {
         const parsed=parseIRCMessage(line);
+        if(parsed.command==='')return {kind:'blocked',reason:'policy'};
         if(parsed.command.toUpperCase()==='SESSION')return {kind:'blocked',reason:'policy'};
         if(parsed.command.toUpperCase()==='MEDIA'&&['ROSTER','CONSENT','RECORD'].includes((parsed.params[0]??'').toUpperCase()))
           return {kind:'blocked',reason:'policy'};
-      } catch { /* validator below remains authoritative */ }
+        if(!rawSendHonorsEncryption(parsed))return {kind:'blocked',reason:'policy'};
+      } catch { return {kind:'blocked',reason:'policy'}; }
       const requestId: RequestId | null = makeRequestId(randomRef());
       if (!requestId) return { kind: 'blocked', reason: 'invalid-intent' };
       const owner=snapshot();let webhookKey:string|null=null;let createOperationRef:string|null=null;let markerReservation:{key:string;request:PendingMarker}|null=null;

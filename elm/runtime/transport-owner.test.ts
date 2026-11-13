@@ -92,7 +92,6 @@ describe('transport ordered line groups', () => {
     let learnedPrefix: string | null = null;
     const privateOwners: OwnerSnapshot[] = [];
     const publicOwners: OwnerSnapshot[] = [];
-    const authenticatedEvents: Array<{ readonly line: string; readonly accountId: OwnerSnapshot['accountId']; readonly accountGeneration: OwnerSnapshot['accountGeneration'] }> = [];
     const f = fixture(-1, 'text.ircv3.net', {
       authenticatedPrefix: () => learnedPrefix,
       onWelcomeCandidate: () => { learnedPrefix = 'irc.transport.test'; },
@@ -105,9 +104,6 @@ describe('transport ordered line groups', () => {
       onPublicLine: (_line, owner) => { publicOwners.push(owner); },
     });
     f.transport.onPrivateIngress(event => { privateOwners.push(event.owner); return false; });
-    f.transport.onAuthenticatedServerEvent(event => {
-      authenticatedEvents.push({ line: event.line, accountId: event.accountId, accountGeneration: event.accountGeneration });
-    });
     const line = ':irc.transport.test 001 alice :welcome';
 
     f.server(line);
@@ -117,42 +113,37 @@ describe('transport ordered line groups', () => {
     expect(f.publicLines).toEqual([line]);
     expect(privateOwners).toEqual([f.owner]);
     expect(publicOwners).toEqual([f.owner]);
-    expect(authenticatedEvents).toEqual([{ line, accountId: 'alice', accountGeneration: makeAccountGeneration(1) }]);
     f.transport.dispose();
   });
 
-  it('stops authenticated server fanout when public projection rotates the same socket to another account', () => {
+  it('stops the frame when public projection rotates the same socket to another account', () => {
     const publicOwners: OwnerSnapshot[] = [];
-    const authenticatedLines: string[] = [];
     const f = fixture(-1, 'text.ircv3.net', {
       onPublicLine: (_line, owner) => { publicOwners.push(owner); },
-      rotateOwner: (phase, _line, owner) => phase === 'public' ? {
+      rotateOwner: (phase, line, owner) => phase === 'public' && line.includes('rotation') ? {
         ...owner,
         accountId: 'alice' as OwnerSnapshot['accountId'],
         accountGeneration: makeAccountGeneration(1)!,
         ownerRef: makeOwnerRef('bcdefghijklmnopqrstuvw')!,
       } : null,
     });
-    f.transport.onAuthenticatedServerEvent(event => { authenticatedLines.push(event.line); });
     const oldOwner = f.owner;
     const line = ':irc.transport.test NOTICE alice :same-socket owner rotation';
 
-    f.server(line);
+    f.server(`${line}\r\n:irc.transport.test NOTICE alice :after rotation in the same frame`);
 
     expect(publicOwners).toEqual([oldOwner]);
+    expect(f.publicLines).toEqual([line]);
     expect(f.owner.accountId).toBe('alice');
     expect(f.owner.connectionGeneration).toEqual(oldOwner.connectionGeneration);
     expect(f.owner.physicalRef).toEqual(oldOwner.physicalRef);
-    expect(authenticatedLines).toEqual([]);
     f.transport.dispose();
   });
 
   it('rejects a WSS handshake with no selected subprotocol before ingress or writes', () => {
     const f = fixture(-1, '');
     const privateLines: string[] = [];
-    const authenticatedLines: string[] = [];
     f.transport.onPrivateIngress(event => { privateLines.push(event.payload.line); return false; });
-    f.transport.onAuthenticatedServerEvent(event => { authenticatedLines.push(event.line); });
 
     f.server(':irc.transport.test 001 alice :welcome');
     const admission = f.transport.sendLine({
@@ -162,11 +153,10 @@ describe('transport ordered line groups', () => {
     });
 
     expect(f.requestedProtocols).toEqual([['text.ircv3.net']]);
-    expect(f.closeCalls).toEqual([{ code: 1002, reason: 'Unsupported WebSocket protocol' }]);
+    expect(f.closeCalls).toEqual([{ code: 4002, reason: 'Unsupported WebSocket protocol' }]);
     expect(f.stateChanges).not.toContain('live');
     expect(f.publicLines).toEqual([]);
     expect(privateLines).toEqual([]);
-    expect(authenticatedLines).toEqual([]);
     expect(admission).toEqual({ kind: 'blocked', reason: 'offline' });
     expect(f.sent).toEqual([]);
     f.transport.dispose();
@@ -548,7 +538,7 @@ describe('E12 WSS transport boundary', () => {
     const admission = f.transport.sendLine({ owner: f.owner, requestId: f.requestId, line: 'CAP LS 302' });
     const group = f.transport.sendLineGroup({ owner: f.owner, requestId: f.requestId, lines: ['NICK alice', 'USER a 0 * :a'] });
 
-    expect(socket.closeCalls).toEqual([{ code: 1002, reason: 'Unsupported WebSocket protocol' }]);
+    expect(socket.closeCalls).toEqual([{ code: 4002, reason: 'Unsupported WebSocket protocol' }]);
     expect(f.states).toEqual(['connecting']);
     expect(f.publicLines).toEqual([]);
     expect(f.privateLines).toEqual([]);
@@ -570,7 +560,7 @@ describe('E12 WSS transport boundary', () => {
     socket.fire('message', { data: new Uint8Array([1, 2, 3, 4]).buffer });
     const binary = f.transport.sendBinary({ owner: f.owner, requestId: f.requestId, bytes: new Uint8Array([9, 9]) });
 
-    expect(socket.closeCalls).toEqual([{ code: 1002, reason: 'Invalid binary frame' }]);
+    expect(socket.closeCalls).toEqual([{ code: 4002, reason: 'Invalid binary frame' }]);
     expect(f.binaryFrames).toEqual([]);
     expect(listenerFrames).toEqual([]);
     expect(f.publicLines).toEqual([]);
@@ -628,6 +618,204 @@ describe('E12 WSS transport boundary', () => {
     expect(a.sent).toEqual(lines.slice(0, 2));
     expect(f.states).toEqual(['connecting', 'live', 'offline', 'connecting', 'live']);
     expect(b.sent).toEqual([]);
+    f.transport.dispose();
+  });
+});
+
+describe('shared inbound line pipeline (WebSocket and alternative driver)', () => {
+  type Driver = 'socket' | 'alternative';
+  const baseOwner = (ownerRef = 'abcdefghijklmnopqrstuv', generation = 1): OwnerSnapshot => ({
+    networkId: makeNetworkId('custom:wss://transport.test/irc')!, accountId: 'alice' as OwnerSnapshot['accountId'],
+    accountGeneration: makeAccountGeneration(generation)!, connectionGeneration: makeConnectionGeneration(1)!,
+    physicalRef: makeLocalPhysicalEpoch('0123456789abcdef0123456789abcdef')!, ownerRef: makeOwnerRef(ownerRef)!,
+  });
+  const harness = (driver: Driver, hooks: HookDependencies = {}) => {
+    let liveOwner = baseOwner();
+    const publicLines: string[] = [];
+    const publicParsed: unknown[] = [];
+    const consumed: string[] = [];
+    const closeCalls: Array<{ readonly code: number | undefined; readonly reason: string | undefined }> = [];
+    const listeners = new Map<string, (event?: unknown) => void>();
+    const socket = {
+      readyState: 1, protocol: 'text.ircv3.net', bufferedAmount: 0, binaryType: 'arraybuffer',
+      addEventListener(name: string, listener: (event?: unknown) => void) { listeners.set(name, listener); },
+      close(code?: number, reason?: string) { closeCalls.push({ code, reason }); },
+      send() {},
+    } as unknown as WebSocket;
+    const transport = createTransportOwner({
+      currentOwner: () => liveOwner, isCurrentOwner: () => true,
+      authenticatedPrefix: hooks.authenticatedPrefix ?? (() => 'irc.transport.test'),
+      endpoint: () => 'endpoint' as never,
+      socketFactory: () => socket,
+      ...(hooks.onWelcomeCandidate ? { onWelcomeCandidate: hooks.onWelcomeCandidate } : {}),
+      consumePrivateLine: (line, prefix, owner) => { consumed.push(line); return hooks.consumePrivateLine?.(line, prefix, owner) ?? false; },
+      onPublicLine(line, owner, parsed) { publicLines.push(line); publicParsed.push(parsed); hooks.onPublicLine?.(line, owner); },
+      onBinary() {}, onState() {},
+    });
+    let sinkLine: ((value: string) => void) | null = null;
+    if (driver === 'socket') {
+      transport.connect('wss://transport.test/irc');
+      listeners.get('open')?.();
+    } else {
+      transport.connectAlternative({ owner: liveOwner, endpoint: 'endpoint' as never, requestId: makeRequestId('abcdefghijklmnopqrstuv')!, open: sink => {
+        sinkLine = sink.line; sink.opened();
+        return { sendLine: () => ({ kind: 'transport-admitted' as const }), isOpen: () => true, close() {} };
+      } });
+    }
+    const feed = (line: string) => { if (driver === 'socket') listeners.get('message')?.({ data: line }); else sinkLine?.(line); };
+    return { transport, feed, publicLines, publicParsed, consumed, closeCalls, get owner() { return liveOwner; }, set owner(value: OwnerSnapshot) { liveOwner = value; } };
+  };
+
+  describe.each<Driver>(['socket', 'alternative'])('%s driver', driver => {
+    it.each([
+      '@time=2026-11-13T00:00:00.000Z :irc.transport.test NOTICE alice :SESSION TOKEN 0123456789abcdef0123456789abcdef',
+      '@label=x :irc.transport.test NOTICE alice :SESSION MTOKEN 53524d01ab',
+      '@batch=b1;time=x :irc.transport.test NOTICE alice :SESSIONTOKEN alice sst_0123456789abcdef0123456789abcdef expires=1',
+    ])('hands secret classifiers the untagged view of %j and keeps the tagged line for projection', line => {
+      const f = harness(driver);
+      f.feed(line);
+      expect(f.consumed).toEqual([line.replace(/^@\S+ /u, '')]);
+      f.transport.dispose();
+    });
+
+    it('rechecks owner currency between private listeners', () => {
+      const f = harness(driver);
+      const calls: string[] = [];
+      f.transport.onPrivateIngress(() => { calls.push('first'); f.owner = baseOwner('bcdefghijklmnopqrstuvw', 2); return false; });
+      f.transport.onPrivateIngress(() => { calls.push('second'); return false; });
+      f.feed(':irc.transport.test PRIVMSG #room :hello');
+      expect(calls).toEqual(['first']);
+      expect(f.publicLines).toEqual([]);
+      f.transport.dispose();
+    });
+
+    it('hands a tagged welcome to the candidate untagged and rebases the line onto the rotated owner', () => {
+      let welcomeLine: string | null = null;
+      let rotate = () => {};
+      const f = harness(driver, {
+        authenticatedPrefix: () => null,
+        onWelcomeCandidate: line => { welcomeLine = line; rotate(); },
+      });
+      rotate = () => { f.owner = { ...f.owner, ownerRef: makeOwnerRef('bcdefghijklmnopqrstuvw')! }; };
+      const privateOwners: OwnerSnapshot[] = [];
+      f.transport.onPrivateIngress(event => { privateOwners.push(event.owner); return false; });
+      f.feed('@time=x :irc.transport.test 001 alice :welcome');
+      expect(welcomeLine).toBe(':irc.transport.test 001 alice :welcome');
+      expect(privateOwners).toEqual([f.owner]);
+      expect(f.publicLines).toEqual(['@time=x :irc.transport.test 001 alice :welcome']);
+      f.transport.dispose();
+    });
+
+    it('drops a line over the byte limit even when its UTF-16 length is under it', () => {
+      const f = harness(driver);
+      f.feed(`:irc.transport.test PRIVMSG #room :${'€'.repeat(180_000)}`);
+      expect(f.publicLines).toEqual([]);
+      f.transport.dispose();
+    });
+
+    it('gives private listeners and public projection one frozen parse', () => {
+      const f = harness(driver);
+      const seen: unknown[] = [];
+      f.transport.onPrivateIngress(event => { seen.push(event.payload.parsed); return false; });
+      f.feed('@time=x :irc.transport.test PRIVMSG #room :hello');
+      expect(seen).toHaveLength(1);
+      expect(f.publicParsed).toEqual(seen);
+      expect(f.publicParsed[0]).toBe(seen[0]);
+      const parsed = seen[0] as ReturnType<typeof parseIRCMessage>;
+      expect(parsed.command).toBe('PRIVMSG');
+      expect(Object.isFrozen(parsed) && Object.isFrozen(parsed.params) && Object.isFrozen(parsed.tags)).toBe(true);
+      f.transport.dispose();
+    });
+  });
+
+  it('closes a frame with more lines than the frame cap before any line runs', () => {
+    const f = harness('socket');
+    let privateCalls = 0;
+    f.transport.onPrivateIngress(() => { privateCalls += 1; return false; });
+    f.feed('A\n'.repeat(10_000));
+    expect(f.closeCalls).toEqual([{ code: 4008, reason: 'Too many lines in frame' }]);
+    expect(f.consumed).toEqual([]);
+    expect(privateCalls).toBe(0);
+    expect(f.publicLines).toEqual([]);
+    f.transport.dispose();
+  });
+
+  it('still processes a frame of exactly the line cap', () => {
+    const f = harness('socket');
+    f.feed('PING :x\r\n'.repeat(512));
+    expect(f.closeCalls).toEqual([]);
+    expect(f.publicLines).toHaveLength(512);
+    f.transport.dispose();
+  });
+
+  it('closes an oversized text frame without encoding it', () => {
+    const f = harness('socket');
+    const encode = TextEncoder.prototype.encode;
+    let encodedBytes = 0;
+    TextEncoder.prototype.encode = function (input?: string) { encodedBytes += input?.length ?? 0; return encode.call(this, input); };
+    try { f.feed('x'.repeat(600 * 1024)); }
+    finally { TextEncoder.prototype.encode = encode; }
+    expect(f.closeCalls).toEqual([{ code: 4009, reason: 'Invalid text frame' }]);
+    expect(encodedBytes).toBe(0);
+    expect(f.publicLines).toEqual([]);
+    f.transport.dispose();
+  });
+
+  it('closes with an application code the browser accepts, so the reason is kept', () => {
+    const calls: Array<number | undefined> = [];
+    const listeners = new Map<string, (event?: unknown) => void>();
+    const socket = {
+      readyState: 1, protocol: 'text.ircv3.net', bufferedAmount: 0, binaryType: 'arraybuffer',
+      addEventListener(name: string, listener: (event?: unknown) => void) { listeners.set(name, listener); },
+      close(code?: number) { calls.push(code); if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException('invalid code', 'InvalidAccessError'); },
+      send() {},
+    } as unknown as WebSocket;
+    const transport = createTransportOwner({
+      currentOwner: () => baseOwner(), isCurrentOwner: () => true, authenticatedPrefix: () => null,
+      endpoint: () => 'endpoint' as never, socketFactory: () => socket,
+      consumePrivateLine: () => false, onPublicLine() {}, onBinary() {}, onState() {},
+    });
+    transport.connect('wss://transport.test/irc');
+    listeners.get('open')?.();
+    listeners.get('message')?.({ data: 'A\n'.repeat(600) });
+    expect(calls).toEqual([4008]);
+    transport.dispose();
+  });
+
+  it('still falls back to a plain close when the browser refuses the coded close', () => {
+    const calls: Array<number | undefined> = [];
+    const listeners = new Map<string, (event?: unknown) => void>();
+    const socket = {
+      readyState: 1, protocol: 'text.ircv3.net', bufferedAmount: 0, binaryType: 'arraybuffer',
+      addEventListener(name: string, listener: (event?: unknown) => void) { listeners.set(name, listener); },
+      close(code?: number) { calls.push(code); if (code !== undefined) throw new DOMException('invalid code', 'InvalidAccessError'); },
+      send() {},
+    } as unknown as WebSocket;
+    const transport = createTransportOwner({
+      currentOwner: () => baseOwner(), isCurrentOwner: () => true, authenticatedPrefix: () => null,
+      endpoint: () => 'endpoint' as never, socketFactory: () => socket,
+      consumePrivateLine: () => false, onPublicLine() {}, onBinary() {}, onState() {},
+    });
+    transport.connect('wss://transport.test/irc');
+    listeners.get('open')?.();
+    listeners.get('message')?.({ data: 'A\n'.repeat(600) });
+    expect(calls).toEqual([4008, undefined]);
+    transport.dispose();
+  });
+
+  it('strips a trailing CR from the unterminated last line of a frame', () => {
+    const f = harness('socket');
+    f.feed('PING :a\r\nPING :b\r');
+    expect(f.closeCalls).toEqual([]);
+    expect(f.publicLines).toHaveLength(2);
+    f.feed('\r');
+    expect(f.publicLines).toHaveLength(2);
+    f.transport.dispose();
+  });
+
+  it('no longer exposes the unused authenticated-server fan-out', () => {
+    const f = harness('socket');
+    expect('onAuthenticatedServerEvent' in f.transport).toBe(false);
     f.transport.dispose();
   });
 });

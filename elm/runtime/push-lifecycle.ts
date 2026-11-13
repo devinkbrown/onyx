@@ -48,20 +48,33 @@ export interface PrivateNotificationAdapter {
   closeOwnedNotifications(ownerRef: OwnerRef): Promise<void>;
   show(input: { readonly title: string; readonly body: string; readonly tag: string; readonly route: unknown; readonly previewPolicy: PushPreviewPolicy }): Promise<void>;
 }
-export function createBrowserNotificationAdapter(serviceWorker: ServiceWorkerContainer | null, notificationApi: typeof Notification | null = typeof Notification === 'undefined' ? null : Notification): PrivateNotificationAdapter {
+/** Resolve `promise`, or reject once `ms` passes. `navigator.serviceWorker.ready`
+ * never settles when no worker ever activates (a failed install, some private
+ * windows and webviews), and an unbounded await would hold callers forever. */
+function withDeadline<T>(promise: Promise<T>, ms: number, schedule: (fn: () => void, ms: number) => () => void = defaultSchedule): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = schedule(() => reject(new Error('service worker deadline exceeded')), ms);
+    promise.then(value => { cancel(); resolve(value); }, (error: unknown) => { cancel(); reject(error); });
+  });
+}
+function defaultSchedule(fn: () => void, ms: number): () => void {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+}
+export function createBrowserNotificationAdapter(serviceWorker: ServiceWorkerContainer | null, notificationApi: typeof Notification | null = typeof Notification === 'undefined' ? null : Notification, readyTimeoutMs = 8000): PrivateNotificationAdapter {
   return {
     supported: () => !!serviceWorker && !!notificationApi && 'PushManager' in globalThis,
     permission: () => notificationApi?.permission ?? 'unsupported',
     requestPermission: async () => notificationApi ? notificationApi.requestPermission() : 'denied',
     async closeOwnedNotifications(ownerRef) {
       if (!serviceWorker) return;
-      const registration = await serviceWorker.ready;
+      const registration = await withDeadline(serviceWorker.ready, readyTimeoutMs);
       const notes = await registration.getNotifications();
       for (const note of notes) if (note.tag.startsWith(`onyx:${ownerRef}:`)) note.close();
     },
     async show(input) {
       if (!serviceWorker) throw new Error('Notifications unavailable');
-      const registration = await serviceWorker.ready;
+      const registration = await withDeadline(serviceWorker.ready, readyTimeoutMs);
       const title = input.title.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 120) || 'Onyx notification';
       const body = input.body.replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 180) || 'You have a new notification.';
       const route = input.route && typeof input.route === 'object' ? input.route : { schemaVersion: 1, kind: 'inbox' };
@@ -241,10 +254,15 @@ export function createPushLifecycle(context: PushLifecycleDependencies): {
     finally { mutationLocks.delete(k); }
   };
 
-  async function registration() { return deps.serviceWorker ? deps.serviceWorker.ready : null; }
+  // Every service-worker and PushManager await is bounded, so one that never
+  // settles cannot keep a mutation lock held for the rest of the session.
+  // requestPermission stays unbounded: the user may take a while to answer.
+  const bounded = <T>(promise: Promise<T>, ms = timeoutMs): Promise<T> => withDeadline(promise, ms, deps.schedule);
+  const subscribeTimeoutMs = Math.max(timeoutMs, 30000);
+  async function registration() { return deps.serviceWorker ? bounded(deps.serviceWorker.ready) : null; }
   async function localSubscription(): Promise<PushSubscription | null> {
     const reg = await registration();
-    return reg ? reg.pushManager.getSubscription() : null;
+    return reg ? bounded(reg.pushManager.getSubscription()) : null;
   }
   function awaitServer(owner: OwnerSnapshot, req: RequestContext, node: EndpointId, verb: 'SUBSCRIBE' | 'UNSUBSCRIBE'): Promise<'registered' | 'removed' | 'rejected' | 'unknown'> | null {
     const k = key(owner, node);
@@ -326,9 +344,9 @@ export function createPushLifecycle(context: PushLifecycleDependencies): {
       const permission = req.consent === 'explicit-user' ? await deps.notifications.requestPermission() : deps.notifications.permission();
       if (!current(owner)) return snapshot(owner, { requestId: req.requestId, permission, reason: 'stale-owner' });
       if (permission !== 'granted') return snapshot(owner, { requestId: req.requestId, permission, reason: 'permission-denied' });
-      const reg = await deps.serviceWorker.ready;
+      const reg = await bounded(deps.serviceWorker.ready);
       if (!current(owner)) return snapshot(owner, { requestId: req.requestId, permission, reason: 'stale-owner' });
-      let sub = await reg.pushManager.getSubscription();
+      let sub = await bounded(reg.pushManager.getSubscription());
       if (!current(owner)) return snapshot(owner, { requestId: req.requestId, permission, reason: 'stale-owner' });
       if (sub && (!existingBinding?.explicitIntent || existingBinding.vapidSha256 !== vapidHash
         || await sha256(ownedArrayBuffer(new TextEncoder().encode(sub.endpoint)), cryptoApi) !== existingBinding.endpointSha256)) {
@@ -349,7 +367,19 @@ export function createPushLifecycle(context: PushLifecycleDependencies): {
       }
       let created = false;
       if (!sub && req.consent === 'recover-existing' && permission !== 'granted') return snapshot(owner, { requestId: req.requestId, permission, browserSubscription: 'none', reason: 'subscription-failed' });
-      if (!sub) { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ownedArrayBuffer(config.vapidPublicKey) }); created = true; }
+      if (!sub) {
+        const subscribing = reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ownedArrayBuffer(config.vapidPublicKey) });
+        try { sub = await bounded(subscribing, subscribeTimeoutMs); }
+        catch (error) {
+          // A subscribe that settles after the deadline leaves a browser
+          // subscription with no binding; enable would then report
+          // binding-failed until a disable. Drop it once it arrives. No other
+          // path adopts an unbound subscription, so this cannot race one.
+          void subscribing.then(late => late.unsubscribe(), () => false).catch(() => false);
+          throw error;
+        }
+        created = true;
+      }
       if (!current(owner) || deps.endpoint() !== config.node) return snapshot(owner, { requestId: req.requestId, permission, browserSubscription: 'present', reason: 'stale-owner' });
       if (!sub.endpoint || !validEndpoint(sub.endpoint)) return snapshot(owner, { requestId: req.requestId, permission, browserSubscription: 'unknown', reason: 'subscription-failed' });
       const binding: PrivatePushBinding = {

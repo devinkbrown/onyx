@@ -81,7 +81,7 @@ Strict TypeScript (`elm/runtime/tsconfig.json`); `@/` resolves to `src/`.
 | Platform | `bootstrap.ts`, `browser-platform.ts`, `worker-lifecycle.ts` (service-worker registration and safe activation), `push-lifecycle.ts`, `notification-router.ts` |
 
 Shared modules it imports from `src/lib/`: `cadence-media/` (Cadence frames,
-MooringSession/MooringGroup, ChunkAssembler, PeerRegistry, media MAC, Opcodec
+MooringSession/MooringGroup, PeerRegistry, media MAC, Opcodec
 WASM, video encode worker), `e2ee/` (DM cipher, device signing, group
 envelope/keyring/commit/welcome/directory), `irc/` (parser, multiline,
 recovery codes), `net/boundedAbort.ts`.

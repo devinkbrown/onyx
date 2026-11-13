@@ -8,11 +8,11 @@ import {
   type ValidatedLineGroupIntent,
   type ValidatedLineIntent,
   type BinaryIntent,
-  type AuthenticatedServerEvent,
   type PrivateIngressEvent,
 } from './contracts';
-import { parseIRCMessage } from '../../src/lib/irc/parser';
-import { validateClientLine } from './client-line-validator';
+import { MAX_WIRE_FRAME_LINES, parseIRCMessage, splitWireFrame } from '../../src/lib/irc/parser';
+import type { IRCMessage } from '../../src/lib/irc/types';
+import { MAX_LINE_BYTES, validateClientLine } from './client-line-validator';
 
 export interface TransportOwnerDependencies {
   readonly socketFactory?: (url: string, protocols: readonly string[]) => WebSocket;
@@ -30,8 +30,12 @@ export interface TransportOwnerDependencies {
   readonly beforeSend?: (owner: OwnerSnapshot) => void;
   readonly endpoint: () => EndpointId;
   readonly mediaReady?: () => boolean;
+  /** Receives the line with any leading IRCv3 tag block removed, so
+   * secret classifiers see the same `:prefix COMMAND ...` shape whether or not
+   * the server added @time, @label or @batch. */
   readonly consumePrivateLine: (line: string, prefix: string | null, owner: OwnerSnapshot) => boolean;
-  readonly onPublicLine: (line: string, owner: OwnerSnapshot) => void;
+  /** `parsed` is the frozen parse of `line` that private listeners also saw. */
+  readonly onPublicLine: (line: string, owner: OwnerSnapshot, parsed: Readonly<IRCMessage>) => void;
   readonly onBinary: (bytes: Uint8Array, owner: OwnerSnapshot) => void;
   readonly onState: (state: 'connecting' | 'live' | 'offline', owner: OwnerSnapshot) => void;
   readonly maxBufferedAmount?: number;
@@ -52,16 +56,76 @@ export interface AlternativeConnectIntent {
 const TEXT_PROTOCOL = 'text.ircv3.net';
 const BINARY_PROTOCOL = 'onyx.irc-media.v1';
 const MAX_FRAME_BYTES = 512 * 1024;
-const MAX_GROUP_LINE_BYTES = 64 * 1024;
 const UNKNOWN_SENSITIVE_MARKER = /(?:AUTHENTICATE|E2EEGROUP|E2EE[._-](?:KEYPACKAGE|COMMIT|WELCOME)|E2EEKEY|SESSION\s+(?:TOKEN|MTOKEN)|SESSIONTOKEN|MEDIA\s+MACKEY)/iu;
 const SUPPORTED_SENSITIVE_ENVELOPES = new Set([
   'AUTHENTICATE', 'E2EEGROUP', 'E2EE.KEYPACKAGE', 'E2EE.COMMIT', 'E2EE.WELCOME', 'E2EEKEY',
   'EVENT', 'FAIL', 'NOTICE', 'PRIVMSG', 'WARN',
 ]);
+const PRIVATE_MEDIA_FAMILIES = new Set(['MACKEY', 'NATIVE-MACKEY', 'TRANSPORT', 'NATIVE']);
+const encoder = new TextEncoder();
+
+// Callers reject lines containing NUL before this check.
 function isUnknownSensitiveEnvelope(line: string, command: string): boolean {
-  if (!UNKNOWN_SENSITIVE_MARKER.test(line.replace(/\u0000/gu, ' '))) return false;
+  if (!UNKNOWN_SENSITIVE_MARKER.test(line)) return false;
   const normalizedCommand = command.toUpperCase();
   return !SUPPORTED_SENSITIVE_ENVELOPES.has(normalizedCommand) && !/^\d{3}$/u.test(normalizedCommand);
+}
+
+/** Lines the transport keeps out of public projection even when no private
+ * listener claims them. Caller-private Event Spine replies use structured
+ * parameters (`EVENT <nick> MEDIA <verb> <room> <detail>`), so keys and
+ * transport candidates stay private even when Cadence is unmounted. OUTHOOK
+ * LIST carries its full configured URL in a NOTICE, so every OUTHOOK reply is
+ * private, including late or unsolicited ones. */
+function isTransportPrivateLine(parsed: Readonly<IRCMessage>): boolean {
+  if (parsed.command === 'EVENT') {
+    const family = parsed.params[1]?.toUpperCase();
+    if (family === 'WEBAUTHN') return true;
+    if (family === 'MEDIA' && PRIVATE_MEDIA_FAMILIES.has(parsed.params[2]?.toUpperCase() ?? '')) return true;
+  }
+  return parsed.command === 'NOTICE' && /^OUTHOOK(?::|\s)/iu.test(parsed.params[1] ?? '');
+}
+
+/** The same line without its leading IRCv3 tag block. */
+function untaggedView(line: string): string {
+  return line.charCodeAt(0) === 0x40 ? line.replace(/^@\S+ +/u, '') : line;
+}
+
+function frozenMessage(message: IRCMessage): Readonly<IRCMessage> {
+  Object.freeze(message.tags);
+  Object.freeze(message.params);
+  return Object.freeze(message);
+}
+
+/** UTF-16 length never exceeds the UTF-8 byte count, so the cheap check runs first. */
+function withinByteLimit(value: string, limit: number): boolean {
+  if (value.length > limit) return false;
+  return value.length * 3 <= limit || encoder.encode(value).byteLength <= limit;
+}
+
+/** Counts the lines splitWireFrame would return, stopping once past the cap. */
+function exceedsFrameLineCap(frame: string): boolean {
+  let lines = 0;
+  let start = 0;
+  for (let index = 0; index <= frame.length; index += 1) {
+    if (index < frame.length && frame.charCodeAt(index) !== 0x0a) continue;
+    const end = index > start && frame.charCodeAt(index - 1) === 0x0d ? index - 1 : index;
+    if (end > start && ++lines > MAX_WIRE_FRAME_LINES) return true;
+    start = index + 1;
+  }
+  return false;
+}
+
+/** Browsers only accept close codes 1000 and 3000-4999 from script; the
+ * protocol codes 1002/1008/1009 throw and lose the reason. These are the
+ * private-use mirrors of those codes so the reason reaches diagnostics. */
+const CLOSE_PROTOCOL = 4002;
+const CLOSE_POLICY = 4008;
+const CLOSE_TOO_BIG = 4009;
+/** Fall back to a plain close if the browser still refuses, so the socket ends. */
+function closeSocket(socket: WebSocket, code: number, reason: string): void {
+  try { socket.close(code, reason); }
+  catch { try { socket.close(); } catch { /* already closed */ } }
 }
 
 /** Socket owner with generation fencing at every event and admission point.
@@ -79,7 +143,6 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
   let alternativeEpoch = 0;
   let alternative: AlternativeDriver | null = null;
   let binarySocketBinding: OwnerSnapshot | null = null;
-  const serverListeners = new Set<(event: AuthenticatedServerEvent) => void>();
   const privateIngressListeners = new Set<(event: { readonly schemaVersion: 1; readonly requestId: RequestId; readonly owner: OwnerSnapshot; readonly payload: PrivateIngressEvent }) => boolean | void>();
   const binaryListeners = new Set<(event: { readonly schemaVersion: 1; readonly requestId: RequestId; readonly owner: OwnerSnapshot; readonly payload: Uint8Array }) => void>();
   const current = (owner: OwnerSnapshot): boolean => !disposed && deps.isCurrentOwner(owner) && sameOwner(owner, deps.currentOwner());
@@ -108,38 +171,53 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
       && live.physicalRef === captured.physicalRef && deps.isCurrentOwner(live);
   };
   const retireAlternative = () => { alternativeEpoch++; const old = alternative; alternative = null; try { old?.close(); } catch { /* retired driver */ } };
-  const alternativeLine = (line: string, valid: () => boolean) => {
-    if (!valid() || line.length > MAX_FRAME_BYTES || /[\u0000\r\n]/u.test(line)) return;
-    const parsed = parseIRCMessage(line);
-    if (isUnknownSensitiveEnvelope(line, parsed.command)) return;
-    const owner = deps.currentOwner();
-    if (!current(owner) || !beforeIngress(line, owner) || !valid() || !current(owner)) return;
-    if (deps.consumePrivateLine(line, deps.authenticatedPrefix(), owner) || !valid()) return;
-    const mediaFamily = parsed.command === 'EVENT' && parsed.params[1]?.toUpperCase() === 'MEDIA' ? parsed.params[2]?.toUpperCase() : null;
-    let consumed = ['MACKEY', 'NATIVE-MACKEY', 'TRANSPORT', 'NATIVE'].includes(mediaFamily ?? '')
-      || parsed.command === 'EVENT' && parsed.params[1]?.toUpperCase() === 'WEBAUTHN'
-      || parsed.command === 'NOTICE' && /^OUTHOOK(?::|\s)/iu.test(parsed.params[1] ?? '');
+  /** One inbound line, shared by the WebSocket and the alternative driver.
+   * Returns 'stop' when the attempt or owner is no longer current, so the
+   * rest of the frame must be dropped; 'next' when the next line may run. */
+  const processIngressLine = (line: string, stillValid: () => boolean): 'next' | 'stop' => {
+    if (!stillValid()) return 'stop';
+    if (!withinByteLimit(line, MAX_FRAME_BYTES) || /[\u0000\r\n]/u.test(line)) return 'next';
+    const parsed = frozenMessage(parseIRCMessage(line));
+    if (isUnknownSensitiveEnvelope(line, parsed.command)) return 'next';
+    const ingressOwner = deps.currentOwner();
+    if (!current(ingressOwner)) return 'stop';
+    if (!beforeIngress(line, ingressOwner)) return 'next';
+    if (!stillValid() || !current(ingressOwner)) return 'stop';
+    // Secret classifiers match `:prefix COMMAND ...`; give them the untagged
+    // view so a server-added @time/@label/@batch cannot route a credential
+    // NOTICE past them into public projection.
+    const classified = untaggedView(line);
+    if (deps.consumePrivateLine(classified, deps.authenticatedPrefix(), ingressOwner)) return 'next';
+    if (!stillValid() || !current(ingressOwner)) return 'stop';
     let serverPrefix = deps.authenticatedPrefix();
+    let lineOwner = ingressOwner;
     const welcomePrefix = parsed.command === '001' ? parsed.prefix : null;
     if (serverPrefix === null && welcomePrefix && welcomePrefix.length <= 512 && !/[!@\s\u0000-\u001f\u007f]/u.test(welcomePrefix)) {
-      deps.onWelcomeCandidate?.(line, deps.currentOwner());
-      if (!valid()) return;
+      deps.onWelcomeCandidate?.(classified, lineOwner);
+      if (!stillValid()) return 'stop';
+      // A validated welcome may complete a staged account proof and rotate
+      // the owner on this still-current physical attempt. Rebase this line
+      // only at that explicit trusted handoff point.
+      lineOwner = deps.currentOwner();
+      if (!current(lineOwner)) return 'stop';
       serverPrefix = deps.authenticatedPrefix();
     }
-    const sourceKind: PrivateIngressEvent['sourceKind'] = !parsed.prefix ? 'prefixless-protocol'
-      : serverPrefix !== null && parsed.prefix === serverPrefix && !/[!@]/u.test(parsed.prefix) ? 'server' : 'user';
-    const fresh = deps.currentOwner();
-    const event = { schemaVersion: 1 as const, requestId: requestId(), owner: fresh, payload: { line, owner: fresh, sourceKind } };
-    privateIngressListeners.forEach(listener => { try { if (listener(event) === true) consumed = true; } catch { /* fail closed */ } });
-    if (!valid() || consumed) return;
-    deps.onPublicLine(line, deps.currentOwner());
-    if (!valid()) return;
-    const prefix = /^:([^!\s]+)(?:\s|$)/u.exec(line)?.[1];
-    const currentOwner = deps.currentOwner();
-    if (prefix && deps.authenticatedPrefix() === prefix) serverListeners.forEach(listener => listener({
-      line, networkId: currentOwner.networkId, accountId: currentOwner.accountId, authentication: 'server',
-      connectionGeneration: currentOwner.connectionGeneration, accountGeneration: currentOwner.accountGeneration, serverEndpointId: deps.endpoint(),
-    }));
+    const sourceKind: PrivateIngressEvent['sourceKind'] = !parsed.prefix
+      ? 'prefixless-protocol'
+      : serverPrefix !== null && parsed.prefix === serverPrefix && !/[!@]/u.test(parsed.prefix)
+        ? 'server'
+        : 'user';
+    const privateEnvelope = { schemaVersion: 1 as const, requestId: requestId(), owner: lineOwner, payload: { line, owner: lineOwner, sourceKind, parsed } };
+    let privatelyConsumed = isTransportPrivateLine(parsed);
+    for (const listener of privateIngressListeners) {
+      if (!stillValid() || !current(lineOwner)) return 'stop';
+      try { if (listener(privateEnvelope) === true) privatelyConsumed = true; }
+      catch { /* malformed/private handler failure must never authorize projection */ }
+      if (!stillValid() || !current(lineOwner)) return 'stop';
+    }
+    if (privatelyConsumed) return 'next';
+    deps.onPublicLine(line, lineOwner, parsed);
+    return stillValid() && current(lineOwner) ? 'next' : 'stop';
   };
   const connectAlternative = (intent: AlternativeConnectIntent): SendAdmission => {
     if (!current(intent.owner)) return { kind: 'blocked', reason: 'owner-changed' };
@@ -162,7 +240,7 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
     try {
       driver = intent.open({
         opened: () => deliver(() => publishState('live', deps.currentOwner())),
-        line: value => deliver(() => alternativeLine(value, valid)),
+        line: value => deliver(() => { processIngressLine(value, valid); }),
         closed: () => deliver(() => { if (alternativeEpoch !== epoch) return; alternative = null; alternativeEpoch++; publishState('offline', deps.currentOwner()); }),
       });
     } catch { return { kind: 'blocked', reason: 'offline' }; }
@@ -199,14 +277,14 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
     active.binaryType = 'arraybuffer';
     active.addEventListener('open', () => {
       if (!socketCurrent()) { try { active.close(); } catch { /* retired socket */ } return; }
-      if (active.protocol !== TEXT_PROTOCOL && active.protocol !== BINARY_PROTOCOL) { try { active.close(1002, 'Unsupported WebSocket protocol'); } catch { /* closed */ } return; }
+      if (active.protocol !== TEXT_PROTOCOL && active.protocol !== BINARY_PROTOCOL) { closeSocket(active, CLOSE_PROTOCOL, 'Unsupported WebSocket protocol'); return; }
       binarySocketBinding = active.protocol === BINARY_PROTOCOL ? owner : null;
       publishState('live', owner);
     });
     active.addEventListener('message', event => {
       if (!socketCurrent() || (active.protocol !== TEXT_PROTOCOL && active.protocol !== BINARY_PROTOCOL)) return;
       if (event.data instanceof ArrayBuffer) {
-        if (active.protocol !== BINARY_PROTOCOL || event.data.byteLength > MAX_FRAME_BYTES) { try { active.close(1002, 'Invalid binary frame'); } catch { /* closed */ } return; }
+        if (active.protocol !== BINARY_PROTOCOL || event.data.byteLength > MAX_FRAME_BYTES) { closeSocket(active, CLOSE_PROTOCOL, 'Invalid binary frame'); return; }
         const bytes = new Uint8Array(event.data.slice(0));
         const ingressOwner = deps.currentOwner();
         if (!socketCurrent() || !current(ingressOwner)) return;
@@ -220,72 +298,14 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
         }
         return;
       }
-      if (typeof event.data !== 'string' || new TextEncoder().encode(event.data).byteLength > MAX_FRAME_BYTES) { try { active.close(1002, 'Invalid text frame'); } catch { /* closed */ } return; }
-      const frameLines = event.data.split('\n').map(line => line.replace(/\r$/u, '')).filter(Boolean);
-      for (const line of frameLines) {
-        if (!socketCurrent()) return;
-        const safe = line.length <= MAX_FRAME_BYTES && !/[\u0000\r\n]/u.test(line) ? line : null;
-        if (safe === null) continue;
-        const parsed = parseIRCMessage(safe);
-        if (isUnknownSensitiveEnvelope(safe, parsed.command)) continue;
-        const ingressOwner = deps.currentOwner();
-        if (!socketCurrent() || !current(ingressOwner)) return;
-        if (!beforeIngress(safe, ingressOwner)) continue;
-        if (!socketCurrent() || !current(ingressOwner)) return;
-        const learnedPrefix = deps.authenticatedPrefix();
-        if (deps.consumePrivateLine(safe, learnedPrefix, ingressOwner)) continue;
-        if (!socketCurrent() || !current(ingressOwner)) return;
-        /* Caller-private Event Spine replies use structured parameters:
-           `EVENT <nick> MEDIA <verb> <room> <detail>`. Keep keys and transport
-           candidates out of public projection even when Cadence is unmounted;
-           private listeners get the source-shaped line first. */
-        const mediaFamily = parsed.command === 'EVENT' && parsed.params[1]?.toUpperCase() === 'MEDIA'
-          ? parsed.params[2]?.toUpperCase() : null;
-        const privateMediaReply = ['MACKEY', 'NATIVE-MACKEY', 'TRANSPORT', 'NATIVE'].includes(mediaFamily ?? '');
-        const privateWebAuthnEvent = parsed.command === 'EVENT' && parsed.params[1]?.toUpperCase() === 'WEBAUTHN';
-        // OUTHOOK LIST carries its full configured URL in a NOTICE. Keep all
-        // OUTHOOK replies private, including late or unsolicited replies.
-        const privateOutHookReply = parsed.command === 'NOTICE' && /^OUTHOOK(?::|\s)/iu.test(parsed.params[1] ?? '');
-        let serverPrefix = deps.authenticatedPrefix();
-        let lineOwner = ingressOwner;
-        const welcomePrefix = parsed.command === '001' ? parsed.prefix : null;
-        if (serverPrefix === null && welcomePrefix && welcomePrefix.length <= 512 && !/[!@\s\u0000-\u001f\u007f]/u.test(welcomePrefix)) {
-          deps.onWelcomeCandidate?.(safe, lineOwner);
-          if (!socketCurrent()) return;
-          // A validated welcome may complete a staged account proof and rotate
-          // the owner on this still-current physical socket. Rebase this line
-          // only at that explicit trusted handoff point.
-          lineOwner = deps.currentOwner();
-          if (!current(lineOwner)) return;
-          serverPrefix = deps.authenticatedPrefix();
-        }
-        const sourceKind: PrivateIngressEvent['sourceKind'] = !parsed.prefix
-          ? 'prefixless-protocol'
-          : serverPrefix !== null && parsed.prefix === serverPrefix && !/[!@]/u.test(parsed.prefix)
-            ? 'server'
-            : 'user';
-        const privateEnvelope = { schemaVersion: 1 as const, requestId: requestId(), owner: lineOwner, payload: { line: safe, owner: lineOwner, sourceKind } };
-        let privatelyConsumed = privateMediaReply || privateWebAuthnEvent || privateOutHookReply;
-        for (const listener of privateIngressListeners) {
-          if (!socketCurrent() || !current(lineOwner)) return;
-          try { if (listener(privateEnvelope) === true) privatelyConsumed = true; }
-          catch { /* malformed/private handler failure must never authorize projection */ }
-          if (!socketCurrent() || !current(lineOwner)) return;
-        }
-        if (privatelyConsumed) continue;
-        deps.onPublicLine(safe, lineOwner);
-        if (!socketCurrent() || !current(lineOwner)) return;
-        const prefixMatch = /^:([^!\s]+)(?:\s|$)/u.exec(safe);
-        const currentPrefix = deps.authenticatedPrefix();
-        if (prefixMatch?.[1] && currentPrefix !== null && prefixMatch[1] === currentPrefix) {
-          if (!socketCurrent() || !current(lineOwner)) return;
-          const authenticated: AuthenticatedServerEvent = { line: safe, networkId: lineOwner.networkId, accountId: lineOwner.accountId, authentication: 'server', connectionGeneration: lineOwner.connectionGeneration, accountGeneration: lineOwner.accountGeneration, serverEndpointId: deps.endpoint() };
-          for (const listener of serverListeners) {
-            if (!socketCurrent() || !current(lineOwner)) return;
-            listener(authenticated);
-            if (!socketCurrent() || !current(lineOwner)) return;
-          }
-        }
+      // Reject on UTF-16 length before encoding: it never exceeds the byte
+      // count, so an oversized frame is refused without a large allocation.
+      if (typeof event.data !== 'string' || !withinByteLimit(event.data, MAX_FRAME_BYTES)) { closeSocket(active, CLOSE_TOO_BIG, 'Invalid text frame'); return; }
+      // Onyx Server sends one line per frame. A frame packed with thousands of
+      // tiny lines would block the main thread, so close instead of truncating.
+      if (exceedsFrameLineCap(event.data)) { closeSocket(active, CLOSE_POLICY, 'Too many lines in frame'); return; }
+      for (const line of splitWireFrame(event.data)) {
+        if (processIngressLine(line, socketCurrent) === 'stop') return;
       }
     });
     active.addEventListener('close', () => { if (socketCurrent()) { binarySocketBinding = null; publishState('offline', deps.currentOwner()); } });
@@ -327,7 +347,7 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
     }
     const validated = intent.lines.map(line => typeof line === 'string' ? validateClientLine(line) : null);
     const total = validated.reduce((sum, item) => sum + (item?.valid ? item.byteLength : 0), 0);
-    if (validated.some(item => item === null || !item.valid || item.byteLength > MAX_GROUP_LINE_BYTES) || total > 256 * 1024) {
+    if (validated.some(item => item === null || !item.valid || item.byteLength > MAX_LINE_BYTES) || total > 256 * 1024) {
       return [{ kind: 'blocked', reason: 'invalid-intent' }];
     }
     // No await occurs in this loop. A browser task or another transport send
@@ -374,10 +394,9 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
     },
     isOpen() { return alternative?.isOpen() ?? (!!socket && socket.readyState === WebSocket.OPEN); },
     close() { socketEpoch += 1; binarySocketBinding = null; const old = socket; socket = null; try { old?.close(); } catch { /* already closed */ } retireAlternative(); },
-    onAuthenticatedServerEvent(listener) { serverListeners.add(listener); return { dispose: () => serverListeners.delete(listener) }; },
     onPrivateIngress(listener) { privateIngressListeners.add(listener); return { dispose: () => privateIngressListeners.delete(listener) }; },
     onBinary(listener) { binaryListeners.add(listener); return { dispose: () => binaryListeners.delete(listener) }; },
-    dispose() { this.close(); disposed = true; serverListeners.clear(); privateIngressListeners.clear(); binaryListeners.clear(); },
+    dispose() { this.close(); disposed = true; privateIngressListeners.clear(); binaryListeners.clear(); },
   };
 }
 

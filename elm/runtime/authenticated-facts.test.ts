@@ -16,7 +16,7 @@ function harness() {
     sendLineGroup: ({lines}: {lines:readonly string[]}) => { sent.push(...lines); return lines.map(() => ({kind:'transport-admitted'} as const)); },
     sendBinary: () => ({kind:'blocked',reason:'policy'} as const),
     onPrivateIngress: () => ({ dispose() {} }),
-    onAuthenticatedServerEvent: () => ({dispose(){}}), onBinary: () => ({dispose(){}}), dispose() {},
+    onBinary: () => ({dispose(){}}), dispose() {},
   } as unknown as Transport;
   const invalidations: Array<{ readonly target: string | null; readonly reason: string }> = [];
   const service=createAuthenticatedFacts({ownerSnapshot:()=>owner,isCurrent:()=>true,transport,currentServerPrefix:()=> 'irc.facts.test',currentNick:()=> 'Alice',

@@ -188,4 +188,34 @@ describe('private identity continuation custody', () => {
     expect(storage.getItem('onyx:elm:account-continuations:v1')).toBeNull();
     service.dispose();
   });
+
+  it('stages a tagged server record and admits it after proof', () => {
+    const { service } = fixture();
+    expect(service.observePrivateLine(`@time=2026-11-13T00:00:00.000Z;label=q :onyx.example NOTICE alice :SESSIONTOKEN alice ${token} expires=1800086400`, initialOwner)).toBe(true);
+    service.learnServerPrefix('onyx.example', initialOwner);
+    expect(service.proveAccount(initialOwner)).toBe(true);
+    expect(service.listAccountContinuations()).toHaveLength(1);
+    service.dispose();
+  });
+
+  it('never stages peer-sourced records, so peers cannot evict a staged server record', () => {
+    const { service } = fixture();
+    expect(service.observePrivateLine(`:onyx.example NOTICE alice :SESSIONTOKEN alice ${token} expires=1800086400`, initialOwner)).toBe(true);
+    for (let index = 0; index < 8; index += 1) {
+      expect(service.observePrivateLine(`:mallory!u@h NOTICE alice :MACKEY forged-${index}`, initialOwner)).toBe(false);
+    }
+    expect(service.observePrivateLine(':mallory!u@h NOTICE alice :TOTP: x', initialOwner)).toBe(false);
+    service.learnServerPrefix('onyx.example', initialOwner);
+    expect(service.proveAccount(initialOwner)).toBe(true);
+    expect(service.listAccountContinuations()).toHaveLength(1);
+    expect(service.state(initialOwner).continuationAvailable).toBe(true);
+    service.dispose();
+  });
+
+  it('does not stage a server-shaped record from a source other than the learned server', () => {
+    const { service } = fixture();
+    service.learnServerPrefix('onyx.example', initialOwner);
+    expect(service.observePrivateLine(`:other.example NOTICE alice :SESSIONTOKEN alice ${token} expires=1800086400`, initialOwner)).toBe(false);
+    service.dispose();
+  });
 });

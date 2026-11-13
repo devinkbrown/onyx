@@ -22,7 +22,7 @@ const identityPurposes: PrivateCryptoDeps['identityPurposes'] = {
   async proveAccount() { return null; }, async verifyServerProof() { return false; }, async verifyTrustedDevice() { return false; },
 };
 const deps = (): PrivateCryptoDeps => ({
-  transport: { ownerSnapshot: () => owner, isCurrent: (candidate) => candidate.ownerRef === owner.ownerRef, sendLine: () => ({ kind: 'blocked', reason: 'offline' }), sendLineGroup: ({ lines }) => lines.map(() => ({ kind: 'blocked' as const, reason: 'offline' as const })), sendBinary: () => ({ kind: 'blocked', reason: 'offline' }), onAuthenticatedServerEvent: () => ({ dispose() {} }), onPrivateIngress: () => ({ dispose() {} }), onBinary: () => ({ dispose() {} }), dispose() {} },
+  transport: { ownerSnapshot: () => owner, isCurrent: (candidate) => candidate.ownerRef === owner.ownerRef, sendLine: () => ({ kind: 'blocked', reason: 'offline' }), sendLineGroup: ({ lines }) => lines.map(() => ({ kind: 'blocked' as const, reason: 'offline' as const })), sendBinary: () => ({ kind: 'blocked', reason: 'offline' }), onPrivateIngress: () => ({ dispose() {} }), onBinary: () => ({ dispose() {} }), dispose() {} },
   conversationKeyScheme: () => null,
   ownerSnapshot: () => owner, isCurrent: (candidate) => candidate.ownerRef === owner.ownerRef,
   indexedDB: null, configuredNetwork: (networkId) => networkId === owner.networkId,
@@ -357,11 +357,23 @@ describe('private crypto provider', () => {
     const currentOwner = { ...owner, accountId: 'acct' as AccountId };
     activeOwner = currentOwner;
     currentPolicy = { revision: 'current', encryption: 'plain', eligible: true, room: null, epoch: null };
-    const dispatch = await provider.prepareDispatch({ owner: currentOwner, conversationId: 'room-1' as never,
+    // Intended behaviour change (crypto-storage-3): a row sealed while the policy
+    // was unknown must not open into a plaintext send once the policy is plain.
+    const unknownThenPlain = await provider.prepareDispatch({ owner: currentOwner, conversationId: 'room-1' as never,
       requestId: '22222222222222222222222222222222' as never, clientIntentId: intent, operation: 'privmsg', targetKey: 'room-1',
       payload: queued.bytes!, policyRevision: queued.policyRevision! });
+    expect(unknownThenPlain).toEqual({ kind: 'held', reason: 'policy' });
+    const plainIntent = '99999999999999999999999999999999' as never;
+    const queuedPlain = await provider.prepareQueuedPayload({ owner: currentOwner, conversationId: 'room-1' as never,
+      requestId: '88888888888888888888888888888888' as never, clientIntentId: plainIntent,
+      operation: 'privmsg', targetKey: 'room-1', body: new TextEncoder().encode('offline message') });
+    expect(queuedPlain.policyRevision).toBe('current');
+    const dispatch = await provider.prepareDispatch({ owner: currentOwner, conversationId: 'room-1' as never,
+      requestId: '22222222222222222222222222222223' as never, clientIntentId: plainIntent, operation: 'privmsg', targetKey: 'room-1',
+      payload: queuedPlain.bytes!, policyRevision: queuedPlain.policyRevision! });
     expect(dispatch.kind).toBe('ready');
     expect(new TextDecoder().decode(dispatch.body)).toBe('offline message');
+    queuedPlain.bytes?.fill(0);
     const previousCommitment = queued.payloadCommitment;
     queuedText.fill(0); queued.bytes?.fill(0); duplicate.bytes?.fill(0); changed.bytes?.fill(0); changedTarget.bytes?.fill(0);
     changedOperation.bytes?.fill(0); dispatch.body?.fill(0); provider.dispose();
