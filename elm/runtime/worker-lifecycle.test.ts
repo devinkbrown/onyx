@@ -94,11 +94,17 @@ describe('worker lifecycle activation lease', () => {
     expect(h.released).toBe(1);
   });
 
-  it('releases on controllerchange only once the lease worker is the activated controller', async () => {
+  // controllerchange fires while the new worker is still 'activating' (SW
+  // spec); the controller identity is what counts.
+  it('releases on controllerchange only once the lease worker is the controller', async () => {
     const h = harness();
     h.lifecycle.reportClientState(clientState);
     h.stateRequest(h.worker);
     await flush();
+    h.worker.state = 'installed';
+    h.emit('controllerchange', {});
+    expect(h.released).toBe(0);
+    h.container.controller = fakeWorker('activating');
     h.worker.state = 'activating';
     h.emit('controllerchange', {});
     expect(h.released).toBe(0);

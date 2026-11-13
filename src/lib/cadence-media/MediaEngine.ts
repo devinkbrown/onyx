@@ -1039,7 +1039,11 @@ export class CadenceMediaEngine {
       const frameSize = CADENCEVOX_FRAME_48K * AUDIO_CHANNELS;
       let useWorklet = false;
       try {
-        await context.audioWorklet.addModule('data:application/javascript,' + encodeURIComponent(AUDIO_WORKLET_CODE));
+        // A blob: URL, not data:, so the shell CSP can allow it (script-src
+        // blob:) without admitting data: scripts.
+        const workletUrl = URL.createObjectURL(new Blob([AUDIO_WORKLET_CODE], { type: 'text/javascript' }));
+        try { await context.audioWorklet.addModule(workletUrl); }
+        finally { URL.revokeObjectURL(workletUrl); }
         if (!isOperationCurrent()) throw new Error('Media call operation retired');
         useWorklet = true;
       } catch (error) { if (!isOperationCurrent()) throw error; /* ScriptProcessor fallback */ }
