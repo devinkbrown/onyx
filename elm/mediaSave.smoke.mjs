@@ -87,3 +87,21 @@ test("missing href clicks nothing; missing name defaults to image", () => {
     cleanup();
   }
 });
+
+test("script and data hrefs are dropped without a click", () => {
+  const h = harness();
+  try {
+    h.saveHandler({ href: "javascript:alert(1)", name: "x.png" });
+    h.saveHandler({ href: " JavaScript:alert(1)", name: "x.png" });
+    h.saveHandler({ href: "data:text/html,<script>alert(1)</script>", name: "x.html" });
+    h.saveHandler({ href: "vbscript:msgbox(1)", name: "x" });
+    h.saveHandler({ href: "not a url", name: "x" });
+    assert.equal(h.anchors.length, 0, "no anchor is created for a refused href");
+    h.saveHandler({ href: "blob:https://eshmaki.me/6f1c", name: "clip.webm" });
+    h.saveHandler({ href: "http://cdn.example.test/b.png", name: "b.png" });
+    assert.equal(h.anchors.length, 2);
+    assert.ok(h.anchors.every((a) => a.clicked));
+  } finally {
+    cleanup();
+  }
+});

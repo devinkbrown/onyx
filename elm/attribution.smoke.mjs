@@ -1,5 +1,5 @@
 /* Account-attribution identity smoke test — daemon transcripts byte-matched
-   to `src/lib/e2ee/deviceSign.ts`, the `sign-v1` read-or-create lifecycle,
+   to `src/lib/e2ee/deviceSign.ts`, the per-owner `sign-v1:<sha256(owner)>` read-or-create lifecycle,
    and the owner-scoped enrolled marker, all with in-memory stores and real
    WebCrypto. Run with:
      node --test elm/attribution.smoke.mjs
@@ -125,7 +125,7 @@ test("enroll round trip signs the transcript and confirms the marker", async () 
   assert.match(reply.sig, /^[0-9a-f]{128}$/);
 
   // The signature verifies over the exact transcript with the device key.
-  const stored = await deps.keyStore.get("sign-v1");
+  const stored = await deps.keyStore.get(await attr.signKeyId(SERVER, ACCOUNT));
   const pubKey = stored.publicKey;
   const transcript = expectedIdentityTranscript(ACCOUNT, reply.label, Buffer.from(reply.publicHex, "hex"));
   const ok = await globalThis.crypto.subtle.verify(
@@ -167,7 +167,7 @@ test("residence round trip signs the residence message", async () => {
   assert.equal(reply.gen, 3);
   assert.match(reply.sig, /^[0-9a-f]{128}$/);
 
-  const stored = await deps.keyStore.get("sign-v1");
+  const stored = await deps.keyStore.get(await attr.signKeyId(SERVER, ACCOUNT));
   const message = expectedResidenceMessage(ACCOUNT, NODE, epoch, expiryMs);
   const ok = await globalThis.crypto.subtle.verify(
     "Ed25519",
@@ -193,13 +193,14 @@ test("malformed requests and stores fail closed", async () => {
   assert.equal(attr.confirmEnrolled({ serverUrl: SERVER, account: ACCOUNT, publicHex: "short" }), false);
   assert.equal(attr.confirmEnrolled({ serverUrl: "", account: ACCOUNT, publicHex: "a".repeat(64) }), false);
 
-  // Corrupt sign-v1 row fails closed without rotating the identity.
+  // Corrupt per-owner sign-v1 row fails closed without rotating the identity.
   const e = await attr.enroll({ ...good });
   assert.ok(e, "baseline enroll must succeed");
-  await deps.keyStore.set("sign-v1", { garbage: "not-a-keypair" });
+  const keyId = await attr.signKeyId(SERVER, ACCOUNT);
+  await deps.keyStore.set(keyId, { garbage: "not-a-keypair" });
   assert.equal(await attr.enroll({ ...good }), null);
   assert.equal(await attr.residence({ ...good, epoch: 1, expiryMs: 2 }), null);
-  assert.deepEqual(await deps.keyStore.get("sign-v1"), { garbage: "not-a-keypair" });
+  assert.deepEqual(await deps.keyStore.get(keyId), { garbage: "not-a-keypair" });
 
   // Unreadable store and missing WebCrypto yield null.
   const unreadable = { get: () => Promise.resolve(undefined), set: () => Promise.resolve(false) };
@@ -208,4 +209,35 @@ test("malformed requests and stores fail closed", async () => {
   const noSubtle = OnyxPorts.createAttributionIdentity({ ...memDeps(), subtle: null });
   assert.equal(await noSubtle.enroll({ ...good }), null);
   assert.equal(await noSubtle.residence({ ...good, epoch: 1, expiryMs: 2 }), null);
+});
+
+test("each (server, account) owner gets its own signing key and label", async () => {
+  const deps = memDeps();
+  const attr = OnyxPorts.createAttributionIdentity(deps);
+  const a = await attr.enroll({ serverUrl: SERVER, account: "alice", nodeHex: NODE, gen: 0 });
+  const b = await attr.enroll({ serverUrl: "wss://other.example/irc", account: "bob", nodeHex: NODE, gen: 0 });
+  const c = await attr.enroll({ serverUrl: SERVER, account: "bob", nodeHex: NODE, gen: 0 });
+  const d = await attr.enroll({ serverUrl: "wss://other.example/irc", account: "alice", nodeHex: NODE, gen: 0 });
+  assert.ok(a && b && c && d, "all enrolls succeed");
+  const pubs = new Set([a.publicHex, b.publicHex, c.publicHex, d.publicHex]);
+  assert.equal(pubs.size, 4, "no two owners share a public key");
+  assert.equal(new Set([a.label, b.label, c.label, d.label]).size, 4, "no two owners share a label");
+
+  // The same owner (account is case-insensitive) keeps a stable key.
+  const again = await attr.enroll({ serverUrl: SERVER, account: "Alice", nodeHex: NODE, gen: 1 });
+  assert.equal(again.publicHex, a.publicHex);
+
+  // The legacy device-wide row is never used for any owner.
+  assert.equal(await deps.keyStore.get("sign-v1"), null);
+  const keyId = await attr.signKeyId(SERVER, "alice");
+  assert.match(keyId, /^sign-v1:[0-9a-f]{64}$/);
+  assert.ok(!keyId.includes("alice"), "row id does not carry the account in clear");
+
+  // Residence signs with the same owner's enrolled key.
+  const res = await attr.residence({ serverUrl: SERVER, account: "alice", nodeHex: NODE, epoch: 5, expiryMs: 9, gen: 0 });
+  const stored = await deps.keyStore.get(keyId);
+  assert.equal(
+    await globalThis.crypto.subtle.verify("Ed25519", stored.publicKey, Buffer.from(res.sig, "hex"), expectedResidenceMessage("alice", NODE, 5, 9)),
+    true,
+  );
 });

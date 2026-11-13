@@ -120,31 +120,47 @@ test("config round-trips verbatim, purges legacy, caps oversize", () => {
 });
 
 test("TIME reply sends a well-formed NOTICE over the live socket", () => {
-  class FakeSocket {
-    constructor() { this.readyState = FakeSocket.OPEN; this.protocol = "text.ircv3.net"; }
-    addEventListener() {}
-    send(line) { FakeSocket.sent.push(line); }
-    close() {}
-  }
-  FakeSocket.OPEN = 1;
-  FakeSocket.sent = [];
+  /* The private runtime owns the socket; the reply reaches its sendLine
+     as one unframed IRC line. */
+  const runtimeSent = [];
+  const runtime = {
+    connect() {},
+    sendLine(line) { runtimeSent.push(line); },
+    close() {},
+    isOpen() { return true; },
+    isPrivateRuntimeActive() { return true; },
+    ownerSnapshot() { return null; },
+  };
+  const sent = [];
+  const { app, handlers } = ctcpApp(sent);
+  wire(app, { runtime });
+  handlers.wsConnect({ url: "wss://irc.example" });
+  handlers.ctcpTimeReply({ to: "bob" });
+  assert.equal(runtimeSent.length, 1);
+  const line = runtimeSent[0];
+  assert.match(line, /^NOTICE bob :\x01TIME .+\x01$/);
+  assert.equal(line.endsWith("\r\n"), false, "one IRC line per transport send has no CRLF suffix");
+  handlers.ctcpTimeReply({ to: "bad nick" });
+  handlers.ctcpTimeReply({ to: ":server" });
+  handlers.ctcpTimeReply({ to: "a".repeat(257) });
+  assert.equal(runtimeSent.length, 1);
+  if (handlers.wsClose) handlers.wsClose({});
+});
+
+test("without the private runtime wsConnect opens nothing and reports closed", () => {
   const realWebSocket = globalThis.WebSocket;
-  globalThis.WebSocket = FakeSocket;
+  let constructed = 0;
+  globalThis.WebSocket = class { constructor() { constructed += 1; } };
   try {
     const sent = [];
     const { app, handlers } = ctcpApp(sent);
+    const closed = [];
+    app.ports.wsClosed = { send(v) { closed.push(v); } };
     wire(app);
     handlers.wsConnect({ url: "wss://irc.example" });
-    handlers.ctcpTimeReply({ to: "bob" });
-    assert.equal(FakeSocket.sent.length, 1);
-    const line = FakeSocket.sent[0];
-    assert.match(line, /^NOTICE bob :\x01TIME .+\x01$/);
-    assert.equal(line.endsWith("\r\n"), false, "one IRC line per WebSocket message has no CRLF suffix");
-    handlers.ctcpTimeReply({ to: "bad nick" });
-    handlers.ctcpTimeReply({ to: ":server" });
-    handlers.ctcpTimeReply({ to: "a".repeat(257) });
-    assert.equal(FakeSocket.sent.length, 1);
-    if (handlers.wsClose) handlers.wsClose({});
+    assert.equal(constructed, 0, "no direct WebSocket fallback");
+    assert.equal(closed.length, 1);
+    assert.equal(closed[0].clean, false);
   } finally {
     if (realWebSocket === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = realWebSocket;

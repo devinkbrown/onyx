@@ -155,7 +155,7 @@ test("a private editor result from a retired owner is ignored", async () => {
   }
 });
 
-test("runtime startup leaves v5 upgrade unblocked and standalone v3 closes on versionchange", async () => {
+test("startup never opens the retired v3 vault, with or without the runtime", async () => {
   const runtimeIdb = new IDBFactory();
   const runtimeOpens = observeOpen(runtimeIdb);
   const runtime = { ownerSnapshot: () => null, requestPrivateScheduledMessage: async () => null };
@@ -178,17 +178,7 @@ test("runtime startup leaves v5 upgrade unblocked and standalone v3 closes on ve
   const fallbackHarness = harness(null, fallbackIdb);
   try {
     await new Promise((resolve) => setImmediate(resolve));
-    const legacyOpen = fallbackOpens.find((entry) => entry.name === "onyx-vault" && entry.version === 3);
-    assert.ok(legacyOpen, "standalone compatibility still opens the v3 vault");
-    const legacyDb = await waitForRequest(legacyOpen.request);
-    assert.equal(legacyDb.version, 3);
-
-    const newerRequest = fallbackIdb.open("onyx-vault", 4);
-    newerRequest.onupgradeneeded = () => newerRequest.result.createObjectStore("next-version");
-    const newerDb = await waitForRequest(newerRequest);
-    assert.equal(newerDb.version, 4);
-    newerDb.close();
-
+    assert.equal(fallbackOpens.some((entry) => entry.name === "onyx-vault"), false, "no standalone vault exists any more");
     fallbackHarness.handlers.vaultPut({ target: "#room", rows: [] });
     assert.deepEqual(fallbackHarness.sent.vaultStored, [{ target: "#room", stored: 0 }]);
   } finally {

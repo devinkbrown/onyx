@@ -88,12 +88,15 @@ test("boot without storage falls back to the 400 default", () => {
   }
 });
 
-test("save writes, then reports saved without a vault", () => {
+test("save is acknowledged session-only and never rewrites storage or a vault", () => {
+  /* The private runtime's owner-scoped store applies its own policy; the
+     retired standalone path that wrote this key and pruned the v3 vault
+     is gone (production already answered this way). */
   const h = harness();
   try {
     h.saveHandler({ json: JSON.stringify({ keep: 1000 }) });
-    assert.deepEqual(JSON.parse(h.store._data["onyx:vault-retention-policy"]), { keep: 1000 });
-    assert.deepEqual(h.sent.applied, [{ saved: true, pruned: false }]);
+    assert.equal("onyx:vault-retention-policy" in h.store._data, false);
+    assert.deepEqual(h.sent.applied, [{ saved: false, pruned: false }]);
   } finally {
     cleanup();
   }

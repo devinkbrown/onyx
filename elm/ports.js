@@ -1,151 +1,30 @@
-/* Onyx Elm port implementations: WSS socket fan-out, the IndexedDB
-   history vault, and WebAuthn passkey ceremonies. The Elm side stays
-   pure and fail-closed; every effect the client needs (socket writes,
-   vault get/put, credential ceremonies) crosses one of these ports.
-   VAULT_KEEP mirrors the SolidJS vault: 400 rows per target, newest
-   wins, trim on write — unless a `onyx:vault-retention-policy`
-   value says otherwise (per-target keep + max-age, stricter-wins). */
+/* Onyx Elm port implementations. The Elm side stays pure and
+   fail-closed; every browser effect crosses one of these ports. The
+   private runtime (`elm/runtime`, `window.OnyxRuntime`) owns the IRC
+   socket, the owner-scoped history vault, credentials and every DM/room
+   key: `index.html` always wires with `requirePrivateRuntime: true`, and
+   the ports that touch those resources forward to the runtime or fail
+   closed. There is no standalone (runtime-less) vault, socket or crypto
+   path here any more. VAULT_KEEP is the default retention (400 rows per
+   conversation) reported to Elm unless `onyx:vault-retention-policy`
+   says otherwise. */
 
 (function (global) {
   "use strict";
 
   var VAULT_KEEP = 400;
-  var DB_NAME = "onyx-vault";
-  var DB_VERSION = 3;
-  var STORE = "messages";
-  var OUTBOX = "outbox";
-  var SCHEDULED = "scheduled";
-  var VAULT_META = "vault_meta";
-  var SCHEDULED_CLEAR_EPOCH_KEY = "clear-epoch";
-  var SCHEDULED_MAX_ROWS = 256;
-  var UNKNOWN_SENSITIVE_MARKER = /(?:AUTHENTICATE|E2EEGROUP|E2EE[._-](?:KEYPACKAGE|COMMIT|WELCOME)|E2EEKEY|SESSION\s+(?:TOKEN|MTOKEN)|SESSIONTOKEN|MEDIA\s+MACKEY)/i;
-  var SUPPORTED_SENSITIVE_ENVELOPES = { AUTHENTICATE: true, E2EEGROUP: true, "E2EE.KEYPACKAGE": true,
-    "E2EE.COMMIT": true, "E2EE.WELCOME": true, E2EEKEY: true, EVENT: true, FAIL: true, NOTICE: true, PRIVMSG: true, WARN: true };
   function normalizeRuntimeLine(line) {
     if (typeof line !== "string") return null;
     var normalized = line.endsWith("\r\n") ? line.slice(0, -2) : line;
     return normalized.length > 0 && !/[\r\n\u0000]/u.test(normalized) ? normalized : null;
   }
-  /* Mirrors historyVault OUTBOX_MAX_ENTRIES / OUTBOX_MAX_AGE_MS. */
-  var OUTBOX_MAX_ENTRIES = 100;
-  var OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-  /* Session admission guards (mirror the oracle `_outboxWireAdmitted`
-     memory set and the held-claim never-retry rule). `outboxWireAdmitted`
-     holds ids already written to the socket this session so a later walk
-     (or reload-safe durable `wire_admitted` mark) never re-admits them and
-     only retries the prune. `outboxUncertainHeld` holds ids whose admission
-     stayed unproven: like the oracle's never-released claim they are carried
-     as waiting on later walks — never re-sent, never re-toasted. Both are
-     per page load; the durable mark covers reloads for admitted rows. */
-  var outboxWireAdmitted = {};
-  var outboxUncertainHeld = {};
-  /* Ports-minted flush labels (`q…`, never the Elm `o…` series so the
-     two mint streams cannot collide in one session). Opaque, pure ASCII,
-     far under the 64-byte labeled-response bound. */
-  var outboxLabelCounter = 0;
-
-  function mintFlushLabel() {
-    outboxLabelCounter = (outboxLabelCounter + 1) % 0xffffff;
-    return "q" + Date.now().toString(36) + outboxLabelCounter.toString(36);
-  }
-
-  function openVault(onReady, onVersionChange) {
-    if (!("indexedDB" in global)) {
-      onReady(null);
-      return;
-    }
-    var req = global.indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = function () {
-      var db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        var store = db.createObjectStore(STORE, { keyPath: "id" });
-        store.createIndex("by-target", "target", { unique: false });
-      }
-      /* v2 additive layer: the durable offline outbox. Creating only
-         the missing store keeps existing v1 message rows untouched. */
-      if (!db.objectStoreNames.contains(OUTBOX)) {
-        db.createObjectStore(OUTBOX, { keyPath: "id" });
-      }
-      /* v3 additive layer: the durable scheduled-message queue plus the
-         vault metadata journal (erase epoch + per-owner generations).
-         Additive like v2: existing rows are never migrated or touched. */
-      if (!db.objectStoreNames.contains(SCHEDULED)) {
-        db.createObjectStore(SCHEDULED, { keyPath: "id" });
-      }
-      if (!db.objectStoreNames.contains(VAULT_META)) {
-        db.createObjectStore(VAULT_META, { keyPath: "id" });
-      }
-    };
-    req.onsuccess = function () {
-      var db = req.result;
-      db.onversionchange = function () {
-        try { db.close(); } catch (err) { /* connection already closed */ }
-        if (typeof onVersionChange === "function") onVersionChange(db);
-      };
-      onReady(db);
-    };
-    req.onerror = function () { onReady(null); };
-  }
-
-  var VAULT_EXPORT_MAX_TOTAL = 16 * 1024;
-  var VAULT_EXPORT_MAX_PER_TARGET = 4 * 400;
-  var VAULT_EXPORT_MAX_TARGETS = 4096;
-
-  function vaultRowAt(value) {
-    return (typeof value === "number" && isFinite(value)) ? Math.max(0, Math.floor(value)) : 0;
-  }
-
-  /* Coerce one stored row to the wire shape. Legacy rows without a
-     stamp read back as `at: 0` (unknown time, ordered by clock
-     distance like everything else — the oracle has no special case);
-     legacy rows without a type read back as `msg` so the Elm record
-     decoder stays total over pre-type stores. */
-  var VAULT_ROW_TYPES = {
-    msg: 1, action: 1, notice: 1, join: 1, part: 1, quit: 1, kick: 1,
-    mode: 1, topic: 1, nick: 1, system: 1, error: 1, whisper: 1
-  };
-  function vaultPlainRow(value) {
-    var row = value || {};
-    var rowType = typeof row.rowType === "string" ? row.rowType : "";
-    var reply = row.replyTo && typeof row.replyTo === "object" ? row.replyTo : null;
-    return {
-      id: String(row.id || ""),
-      wireMessageId: typeof row.wireMessageId === "string" ? row.wireMessageId : null,
-      target: String(row.target || ""),
-      from: String(row.from || ""),
-      body: String(row.body || ""),
-      at: vaultRowAt(row.at),
-      rowType: VAULT_ROW_TYPES[rowType] ? rowType : "msg",
-      // Tombstone flags ride with the row (mirroring StoredMessage);
-      // legacy rows predate them and read back clear.
-      deleted: !!row.deleted,
-      redacted: !!row.redacted,
-      // Reply context rides with the row (mirroring StoredMessage.replyTo);
-      // hostile or legacy shapes read back empty (Elm re-sanitizes on merge).
-      replyTo:
-        reply && typeof reply.id === "string" && typeof reply.from === "string" && typeof reply.text === "string"
-          ? { id: reply.id, from: reply.from, text: reply.text }
-          : null
-    };
-  }
-
-  /* Deleted/redacted tombstones never surface in recall or time-travel,
-     mirroring the `!r.deleted && !r.redacted` read filters. */
-  function vaultTombstoned(row) {
-    return !!(row && (row.deleted || row.redacted));
-  }
-
-  /* Vault retention policy — structurally-identical mirror of the pure
-     oracle `src/lib/vault/retentionPolicy.ts`. The Elm `Retention`
-     module is the shared truth for validation and selection; this
-     mirror enforces the live policy in the save/prune path and
-     `vaultHistory.smoke.mjs` pins both shapes. The policy is re-read
-     from browser-local storage on every trim, so a future preferences
-     UI (or a manually-stored value) takes effect without a reload. */
+  /* Vault retention policy — the sanitizer mirrors the pure oracle
+     `src/lib/vault/retentionPolicy.ts` (Elm `Retention` is the shared
+     truth). It only replays the stored `onyx:vault-retention-policy`
+     value to Elm; the runtime's owner-scoped store does the pruning. */
   var RETENTION_MAX_KEEP = 5000;
   var RETENTION_MAX_AGE_DAYS = 3650;
   var RETENTION_POLICY_KEY = "onyx:vault-retention-policy";
-  var RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
 
   function sanitizeRetentionKeep(value, fallback) {
     if (typeof value !== "number" || !isFinite(value) || value < 0) return fallback;
@@ -185,923 +64,14 @@
     }
   }
 
-  function retentionEffectiveKeep(policy, channel) {
-    var safe = sanitizeRetentionPolicy(policy);
-    var override = safe.perChannel ? safe.perChannel[String(channel).toLowerCase()] : undefined;
-    return (typeof override === "number") ? override : safe.keep;
-  }
-
-  function retentionEpochMs(time) {
-    return (typeof time === "number" && isFinite(time)) ? time : 0;
-  }
-
-  /* Deterministically select the ids to prune for one target (count cap
-     plus age cutoff, stricter-wins; oldest-first out, ties by id).
-     `messages` are `{id, at}` vault shapes. */
-  function selectPruneIds(messages, policy, nowMs) {
-    var list = messages || [];
-    if (list.length === 0) return [];
-    var safe = sanitizeRetentionPolicy(policy);
-    var ordered = list.map(function (m) {
-      return { id: String((m && m.id) || ""), ms: retentionEpochMs(m && m.at) };
-    }).sort(function (a, b) {
-      return (a.ms - b.ms) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    });
-    var drop = {};
-    var dropByCount = Math.max(0, ordered.length - safe.keep);
-    for (var i = 0; i < dropByCount; i++) drop[ordered[i].id] = true;
-    if (typeof safe.maxAgeDays === "number" && isFinite(nowMs)) {
-      var cutoff = nowMs - safe.maxAgeDays * RETENTION_DAY_MS;
-      ordered.forEach(function (entry) { if (entry.ms < cutoff) drop[entry.id] = true; });
-    }
-    return ordered.filter(function (entry) { return drop[entry.id]; }).map(function (entry) { return entry.id; });
-  }
-
-  function vaultPut(db, rows, onDone) {
-    if (db === null) {
-      onDone(0);
-      return;
-    }
-    var now = (typeof Date !== "undefined" && Date.now) ? Date.now() : 0;
-    var tx = db.transaction(STORE, "readwrite");
-    var store = tx.objectStore(STORE);
-    rows.forEach(function (row) {
-      // Elm has no clock: stamp write time ports-side so loadAround has
-      // an anchor. An explicit stamp is never clobbered.
-      if (!row.at) row.at = now;
-      row.deleted = !!row.deleted;
-      row.redacted = !!row.redacted;
-      store.put(row);
-      // Any write voids the target's proof (mirroring
-      // `invalidateVaultDmSearchPrivacy`): the proof is re-earned by a
-      // fresh scan, never carried across a mutation.
-      vaultDmPrivacyInvalidate(row && row.target);
-    });
-    tx.oncomplete = function () { trimTarget(db, rows, onDone); };
-    tx.onerror = function () { onDone(0); };
-  }
-
-  function trimTarget(db, rows, onDone) {
-    var targets = {};
-    rows.forEach(function (row) { targets[row.target] = true; });
-    var names = Object.keys(targets);
-    if (names.length === 0) {
-      onDone(rows.length);
-      return;
-    }
-    // The live retention policy applies per target: its override (else
-    // the default keep) caps the count newest-first by (at, id), and the
-    // age cutoff drops strictly-older rows. Read fresh on every trim.
-    var policy = readRetentionPolicy();
-    var now = (typeof Date !== "undefined" && Date.now) ? Date.now() : NaN;
-    var tx = db.transaction(STORE, "readwrite");
-    var store = tx.objectStore(STORE);
-    var index = store.index("by-target");
-    names.forEach(function (target) {
-      var seen = [];
-      var cursor = index.openCursor(IDBKeyRange.only(target));
-      cursor.onsuccess = function () {
-        var c = cursor.result;
-        if (c) {
-          var plain = vaultPlainRow(c.value);
-          seen.push({ key: c.primaryKey, id: plain.id, at: plain.at });
-          c.continue();
-        } else {
-          var channelPolicy = { keep: retentionEffectiveKeep(policy, target) };
-          if (typeof policy.maxAgeDays === "number") channelPolicy.maxAgeDays = policy.maxAgeDays;
-          var prune = selectPruneIds(seen, channelPolicy, now);
-          var keyById = {};
-          seen.forEach(function (entry) { keyById[entry.id] = entry.key; });
-          prune.forEach(function (id) {
-            if (keyById[id] !== undefined) { try { store.delete(keyById[id]); } catch (err) {} }
-          });
-        }
-      };
-    });
-    tx.oncomplete = function () { onDone(rows.length); };
-    tx.onerror = function () { onDone(rows.length); };
-  }
-
-  /* DM search-scope proofs (mirroring `dmSearchPrivacy.ts` +
-     `classifyVaultDmSearchPrivacy`): per-target `plain`/`encrypted`
-     cache, voided by any vault write to the target, proven by scanning
-     every retained row. One encrypted row — an explicit flag or
-     envelope wire text — keeps the server query off the wire.
-     Cursor/transaction failures report `unknown`, never `plain`. */
-  var vaultDmPrivacyCache = {};
-
-  function vaultDmPrivacyCacheKey(target) {
-    return String(target || "").toLowerCase();
-  }
-
-  function vaultDmPrivacyInvalidate(target) {
-    delete vaultDmPrivacyCache[vaultDmPrivacyCacheKey(target)];
-  }
-
-  function vaultDmPrivacyTextEncrypted(text) {
-    if (typeof text !== "string") return false;
-    return text.indexOf(E2EE_ENVELOPE_PREFIX) === 0
-      || text.indexOf(E2EE_MULTI_PREFIX) === 0
-      || text.indexOf(GROUP_ENVELOPE_PREFIX) === 0;
-  }
-
-  function vaultDmPrivacyRowEncrypted(row) {
-    if (row && row.encrypted === true) return true;
-    // Either wire-text field proves encryption (fail closed on
-    // disagreement: the oracle reads `row.text`, ports rows carry
-    // `body`, and a row showing an envelope in either field keeps the
-    // query off the server).
-    return vaultDmPrivacyTextEncrypted(row && row.body)
-      || vaultDmPrivacyTextEncrypted(row && row.text);
-  }
-
-  /* Pure over plain rows so node can smoke-test the verdict without
-     IndexedDB: `encrypted` when any retained row is encrypted. */
-  function classifyVaultDmRows(rows) {
-    var list = rows || [];
-    for (var i = 0; i < list.length; i++) {
-      if (vaultDmPrivacyRowEncrypted(list[i])) return "encrypted";
-    }
-    return "plain";
-  }
-
-  function classifyVaultDm(db, target, onDone) {
-    var key = vaultDmPrivacyCacheKey(target);
-    if (vaultDmPrivacyCache[key]) {
-      onDone(vaultDmPrivacyCache[key]);
-      return;
-    }
-    if (db === null) {
-      // No IndexedDB on this host: nothing retained, so nothing to
-      // protect — mirroring the no-IDB `plain` commit.
-      vaultDmPrivacyCache[key] = "plain";
-      onDone("plain");
-      return;
-    }
-    var collected = [];
-    var failed = false;
-    var tx;
-    try {
-      tx = db.transaction(STORE, "readonly");
-    } catch (err) {
-      onDone("unknown");
-      return;
-    }
-    try {
-      var cursor = tx.objectStore(STORE).index("by-target").openCursor(IDBKeyRange.only(target));
-      cursor.onsuccess = function () {
-        var c = cursor.result;
-        if (!c) return;
-        if (vaultDmPrivacyRowEncrypted(c.value)) {
-          collected = [{ encrypted: true }];
-          return;
-        }
-        collected.push(c.value);
-        c.continue();
-      };
-      cursor.onerror = function () { failed = true; };
-    } catch (err) {
-      failed = true;
-    }
-    tx.oncomplete = function () {
-      if (failed) {
-        onDone("unknown");
-        return;
-      }
-      var verdict = classifyVaultDmRows(collected);
-      vaultDmPrivacyCache[key] = verdict;
-      onDone(verdict);
-    };
-    tx.onerror = function () { onDone("unknown"); };
-    tx.onabort = function () { onDone("unknown"); };
-  }
-
-  function vaultGet(db, target, limit, onRows) {
-    if (db === null) {
-      onRows([], "unavailable");
-      return;
-    }
-    var tx = db.transaction(STORE, "readonly");
-    var index = tx.objectStore(STORE).index("by-target");
-    var rows = [];
-    var cursor = index.openCursor(IDBKeyRange.only(target), "prev");
-    cursor.onsuccess = function () {
-      var c = cursor.result;
-      if (c && rows.length < limit) {
-        rows.push(vaultPlainRow(c.value));
-        c.continue();
-      } else {
-        onRows(rows.reverse(), "ok");
-      }
-    };
-    cursor.onerror = function () { onRows([], "unavailable"); };
-  }
-
-  /* Device-wide exact-substring vault search, mirroring the plain
-     `searchVault` (the hybrid/semantic modes need embeddings and stay on
-     the TS bridge): case-insensitive match on body and sender over the
-     newest `VAULT_SEARCH_SCAN_MAX` rows, newest-first, sliced to limit.
-     Pure over plain rows so node can smoke-test it without IndexedDB.
-     Encrypted-row exclusion stays Elm-side (envelope shape + target kind),
-     mirroring the oracle's post-filter after the limit. */
-  var VAULT_SEARCH_SCAN_MAX = 4096;
-  var VAULT_SEARCH_LIMIT = 80;
-  var SEARCH_QUERY_TEXT_MAX = 512;
-  var SEARCH_CORPUS_TEXT_MAX = 32 * 1024;
-
-  function vaultSearchRows(rows, query, limit) {
-    var q = String(query || "").slice(0, SEARCH_QUERY_TEXT_MAX).trim().toLowerCase();
-    var capped = Math.max(0, limit | 0 || VAULT_SEARCH_LIMIT);
-    if (!q) return [];
-    var newest = rows.slice().sort(function (a, b) {
-      return vaultRowAt(b.at) - vaultRowAt(a.at);
-    }).slice(0, VAULT_SEARCH_SCAN_MAX);
-    var matches = [];
-    for (var i = 0; i < newest.length && matches.length < capped; i++) {
-      var row = vaultPlainRow(newest[i]);
-      if (!row.id || !row.target) continue;
-      if (vaultTombstoned(row)) continue;
-      var body = String(row.body).slice(0, SEARCH_CORPUS_TEXT_MAX).toLowerCase();
-      var from = String(row.from).slice(0, SEARCH_CORPUS_TEXT_MAX).toLowerCase();
-      if (body.indexOf(q) !== -1 || from.indexOf(q) !== -1) matches.push(row);
-    }
-    return matches;
-  }
-
-  /* Vault-RAG semantic + hybrid engine — verbatim-pure mirrors of
-     `src/lib/vault/embeddingIndex.ts` (hashing vectorizer: FNV-1a,
-     signed buckets, sublinear tf, L2 norm; cosine; stable rank),
-     `searchVaultHybrid.ts` (RRF k=60, newest-first ties, post-RRF
-     boosts), `lib/search/rankingBoost.ts`, and the needed
-     `searchBounds.ts` slicers. Float32Array math stays in JS so
-     bit-exact parity holds (Elm is float64, and has no Unicode
-     regex); Elm owns only the mode fold + request. Pure over plain
-     rows so node can smoke-test without IndexedDB. */
-  var EMBEDDING_DIM = 256;
-  var RRF_K = 60;
-  var VAULT_BOOSTS = { exact: 0.35, sameRoom: 0.15, recencyHalfLifeMs: 14 * 24 * 60 * 60 * 1000, selfPenalty: 0.05 };
-
-  function vaultSafeSlice(value, maxLength) {
-    var s = String(value || "");
-    if (s.length <= maxLength) return s;
-    var sliced = s.slice(0, maxLength);
-    var last = sliced.charCodeAt(sliced.length - 1);
-    return (last >= 0xd800 && last <= 0xdbff) ? sliced.slice(0, -1) : sliced;
-  }
-
-  function vaultBoundedQuery(value) {
-    return vaultSafeSlice(value, SEARCH_QUERY_TEXT_MAX).trim();
-  }
-
-  function vaultCandidateText(from, body) {
-    var out = "";
-    var fields = [from, body];
-    for (var i = 0; i < fields.length; i++) {
-      var sep = out.length > 0 ? " " : "";
-      var remaining = SEARCH_CORPUS_TEXT_MAX - out.length - sep.length;
-      if (remaining <= 0) break;
-      out += sep + vaultSafeSlice(fields[i], remaining);
-    }
-    return out;
-  }
-
-  function vaultTokenize(text) {
-    if (!text) return [];
-    var out = [];
-    var matches = String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu);
-    if (!matches) return out;
-    for (var i = 0; i < matches.length; i++) {
-      if (matches[i].length >= 2) out.push(matches[i]);
-    }
-    return out;
-  }
-
-  function vaultFnv1a(input, seed) {
-    var hash = (seed === undefined ? 0x811c9dc5 : seed) >>> 0;
-    for (var i = 0; i < input.length; i++) {
-      hash ^= input.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    return hash >>> 0;
-  }
-
-  function vaultEmbed(text, dim) {
-    var d = dim || EMBEDDING_DIM;
-    var vec = new Float32Array(d);
-    var tokens = vaultTokenize(text);
-    if (tokens.length === 0) return vec;
-    var tf = new Map();
-    for (var i = 0; i < tokens.length; i++) tf.set(tokens[i], (tf.get(tokens[i]) || 0) + 1);
-    tf.forEach(function (count, token) {
-      var weight = 1 + Math.log(count);
-      var bucket = vaultFnv1a(token) % d;
-      var sign = (((vaultFnv1a(token, 0x9e3779b1) >>> 16) & 1) === 0) ? 1 : -1;
-      vec[bucket] += sign * weight;
-    });
-    var norm = 0;
-    for (var j = 0; j < d; j++) norm += vec[j] * vec[j];
-    norm = Math.sqrt(norm);
-    if (norm > 0) {
-      for (var k = 0; k < d; k++) vec[k] /= norm;
-    }
-    return vec;
-  }
-
-  function vaultCosine(a, b) {
-    if (!a || !b || a.length === 0 || a.length !== b.length) return 0;
-    var dot = 0, na = 0, nb = 0;
-    for (var i = 0; i < a.length; i++) {
-      dot += a[i] * b[i];
-      na += a[i] * a[i];
-      nb += b[i] * b[i];
-    }
-    if (na === 0 || nb === 0) return 0;
-    return dot / (Math.sqrt(na) * Math.sqrt(nb));
-  }
-
-  function vaultRankBySimilarity(qVec, candidates) {
-    return candidates
-      .map(function (c, index) { return { candidate: c, index: index, score: vaultCosine(qVec, c.vector) }; })
-      .sort(function (a, b) { return b.score - a.score || a.index - b.index; })
-      .map(function (entry) {
-        var out = {};
-        for (var key in entry.candidate) out[key] = entry.candidate[key];
-        out.score = entry.score;
-        return out;
-      });
-  }
-
-  function vaultHitKey(row) {
-    return String(row.target) + " " + String(row.id);
-  }
-
-  function vaultNewestFirst(a, b) {
-    var byTime = vaultRowAt(b.at) - vaultRowAt(a.at);
-    if (byTime !== 0) return byTime;
-    var ka = vaultHitKey(a), kb = vaultHitKey(b);
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
-  }
-
-  function vaultReciprocalRankFusion(rankings, keyOf, opts) {
-    var k = (opts && opts.k !== undefined) ? opts.k : RRF_K;
-    var tieBreak = opts && opts.tieBreak;
-    var acc = new Map();
-    for (var r = 0; r < rankings.length; r++) {
-      var ranking = rankings[r];
-      for (var i = 0; i < ranking.length; i++) {
-        var item = ranking[i];
-        var contribution = 1 / (k + i + 1);
-        var key = keyOf(item);
-        var prev = acc.get(key);
-        if (prev) prev.score += contribution;
-        else acc.set(key, { item: item, score: contribution });
-      }
-    }
-    var results = Array.from(acc.values());
-    results.sort(function (a, b) {
-      var byScore = b.score - a.score;
-      if (byScore !== 0) return byScore;
-      return tieBreak ? tieBreak(a.item, b.item) : 0;
-    });
-    return results;
-  }
-
-  function vaultBoostedScore(hit, weights) {
-    var w = weights || VAULT_BOOSTS;
-    var score = hit.score;
-    if (hit.exact) score += w.exact;
-    if (hit.sameRoom) score += w.sameRoom;
-    if (hit.fromSelf) score -= w.selfPenalty;
-    if (typeof hit.ageMs === "number" && hit.ageMs >= 0 && w.recencyHalfLifeMs > 0) {
-      score += 0.25 * Math.exp(-hit.ageMs / w.recencyHalfLifeMs);
-    }
-    return score;
-  }
-
-  function vaultHitAgeMs(row, nowMs) {
-    var t = row.at;
-    var ms = (typeof t === "number" && isFinite(t)) ? t : NaN;
-    if (!isFinite(ms)) return undefined;
-    return Math.max(0, nowMs - ms);
-  }
-
-  function vaultNewestSlice(rows) {
-    return rows.slice().filter(function (row) { return !vaultTombstoned(vaultPlainRow(row)); })
-      .sort(vaultNewestFirst).slice(0, VAULT_SEARCH_SCAN_MAX);
-  }
-
-  function vaultSearchRowsSemantic(rows, query, limit, minScore) {
-    var q = vaultBoundedQuery(query);
-    var capped = Math.max(0, limit | 0 || VAULT_SEARCH_LIMIT);
-    if (!q) return [];
-    var newest = vaultNewestSlice(rows);
-    var qVec = vaultEmbed(q);
-    var scored = vaultRankBySimilarity(qVec, newest.map(function (row) {
-      return { row: vaultPlainRow(row), vector: vaultEmbed(vaultCandidateText(row.from, row.body)) };
-    }));
-    var floor = (minScore === undefined) ? 0 : minScore;
-    var hits = [];
-    for (var i = 0; i < scored.length && hits.length < capped; i++) {
-      if (!(scored[i].score > floor)) continue;
-      var plain = vaultPlainRow(scored[i].row);
-      if (!plain.id || !plain.target) continue;
-      hits.push(plain);
-    }
-    return hits;
-  }
-
-  function vaultSearchRowsHybrid(rows, query, opts) {
-    var o = opts || {};
-    var q = vaultBoundedQuery(query);
-    var capped = Math.max(0, o.limit | 0 || VAULT_SEARCH_LIMIT);
-    if (!q) return [];
-    var newest = vaultNewestSlice(rows);
-    var needle = q.toLocaleLowerCase();
-    var lexical = newest.filter(function (row) {
-      return vaultCandidateText(row.from, row.body).toLocaleLowerCase().indexOf(needle) !== -1;
-    }).slice().sort(vaultNewestFirst);
-    var floor = (o.minScore === undefined) ? 0 : o.minScore;
-    var qVec = vaultEmbed(q);
-    var semantic = vaultRankBySimilarity(qVec, newest.map(function (row) {
-      return { row: vaultPlainRow(row), vector: vaultEmbed(vaultCandidateText(row.from, row.body)) };
-    })).filter(function (entry) { return entry.score > floor; })
-      .map(function (entry) { return entry.row; });
-    var fused = vaultReciprocalRankFusion([lexical, semantic], vaultHitKey, { tieBreak: vaultNewestFirst });
-    var lexicalKeys = {};
-    lexical.forEach(function (row) { lexicalKeys[vaultHitKey(row)] = true; });
-    var now = (o.nowMs !== undefined) ? o.nowMs : Date.now();
-    var activeKey = (o.activeTarget && String(o.activeTarget).trim().toLocaleLowerCase()) || null;
-    var selfKey = (o.selfNick && String(o.selfNick).trim().toLocaleLowerCase()) || null;
-    var boosted = fused.map(function (entry) {
-      var row = vaultPlainRow(entry.item);
-      var key = vaultHitKey(row);
-      var from = (typeof row.from === "string") ? String(row.from).toLocaleLowerCase() : "";
-      var score = vaultBoostedScore({
-        id: key,
-        score: entry.score,
-        exact: !!lexicalKeys[key],
-        sameRoom: activeKey !== null && String(row.target).toLocaleLowerCase() === activeKey,
-        fromSelf: selfKey !== null && from.length > 0 && from === selfKey,
-        ageMs: vaultHitAgeMs(row, now),
-      });
-      return { row: row, score: score };
-    });
-    boosted.sort(function (a, b) {
-      if (b.score !== a.score) return b.score - a.score;
-      return vaultNewestFirst(a.row, b.row);
-    });
-    var hits = [];
-    for (var i = 0; i < boosted.length && hits.length < capped; i++) {
-      if (!boosted[i].row.id || !boosted[i].row.target) continue;
-      hits.push(boosted[i].row);
-    }
-    return hits;
-  }
-
-  function vaultSearch(db, query, limit, onRows) {
-    vaultSearchMode(db, query, "exact", { limit: limit }, onRows);
-  }
-
-  function vaultSearchMode(db, query, mode, opts, onRows) {
-    if (db === null) {
-      onRows([], "unavailable");
-      return;
-    }
-    var tx;
-    try {
-      tx = db.transaction(STORE, "readonly");
-    } catch (err) {
-      onRows([], "unavailable");
-      return;
-    }
-    var req = tx.objectStore(STORE).getAll();
-    req.onsuccess = function () {
-      try {
-        var rows = req.result || [];
-        var o = opts || {};
-        if (mode === "semantic") onRows(vaultSearchRowsSemantic(rows, query, o.limit, o.minScore), "ok");
-        else if (mode === "hybrid") onRows(vaultSearchRowsHybrid(rows, query, o), "ok");
-        else onRows(vaultSearchRows(rows, query, o.limit), "ok");
-      } catch (err) {
-        onRows([], "unavailable");
-      }
-    };
-    req.onerror = function () { onRows([], "unavailable"); };
-  }
-
-  /* Nearest-first window around an epoch-ms anchor, mirroring
-     `loadAround`: smallest clock distance first (ties older-first),
-     sliced to limit, returned chronological. Pure over plain rows so
-     node can smoke-test the selection without IndexedDB. */
-  function vaultAroundWindow(rows, anchorAt, limit) {
-    var capped = Math.max(0, limit | 0);
-    var live = rows.slice().filter(function (row) { return !vaultTombstoned(vaultPlainRow(row)); });
-    var ranked = live.sort(function (a, b) {
-      var da = Math.abs(vaultRowAt(a.at) - anchorAt);
-      var db = Math.abs(vaultRowAt(b.at) - anchorAt);
-      if (da !== db) return da - db;
-      return vaultRowAt(a.at) - vaultRowAt(b.at);
-    }).slice(0, capped);
-    ranked.sort(function (a, b) {
-      if (vaultRowAt(a.at) !== vaultRowAt(b.at)) return vaultRowAt(a.at) - vaultRowAt(b.at);
-      if (a.id < b.id) return -1;
-      if (a.id > b.id) return 1;
-      return 0;
-    });
-    return ranked;
-  }
-
-  function vaultGetAround(db, target, atMs, limit, onRows) {
-    if (db === null) {
-      onRows([], "unavailable");
-      return;
-    }
-    try {
-      var tx = db.transaction(STORE, "readonly");
-      var index = tx.objectStore(STORE).index("by-target");
-      var collected = [];
-      var cursor = index.openCursor(IDBKeyRange.only(target));
-      cursor.onsuccess = function () {
-        var c = cursor.result;
-        if (c && collected.length < VAULT_EXPORT_MAX_TOTAL) {
-          collected.push(vaultPlainRow(c.value));
-          c.continue();
-        } else {
-          onRows(vaultAroundWindow(collected, atMs, limit), "ok");
-        }
-      };
-      cursor.onerror = function () { onRows([], "unavailable"); };
-    } catch (err) {
-      onRows([], "unavailable");
-    }
-  }
-
-  /* Whole-vault portable snapshot, mirroring `exportVault`'s shape
-     (`kind`/`version`/`exportedAt`/`targets`) and bounds (4096 targets,
-     1600 rows per target, 16k rows total). Pure over plain rows. */
-  function vaultExportSnapshot(rows, exportedAt) {
-    var byTarget = {};
-    var order = [];
-    var total = 0;
-    for (var i = 0; i < rows.length && total < VAULT_EXPORT_MAX_TOTAL; i++) {
-      var row = vaultPlainRow(rows[i]);
-      if (!row.id || !row.target) continue;
-      if (!byTarget[row.target]) {
-        if (order.length >= VAULT_EXPORT_MAX_TARGETS) continue;
-        byTarget[row.target] = [];
-        order.push(row.target);
-      }
-      if (byTarget[row.target].length >= VAULT_EXPORT_MAX_PER_TARGET) continue;
-      byTarget[row.target].push({ id: row.id, from: row.from, text: row.body, type: row.rowType, time: row.at, target: row.target });
-      total += 1;
-    }
-    var targets = order.map(function (target) {
-      var messages = byTarget[target].sort(function (a, b) {
-        if (a.time !== b.time) return a.time - b.time;
-        if (a.id < b.id) return -1;
-        if (a.id > b.id) return 1;
-        return 0;
-      });
-      return { target: target, messages: messages };
-    });
-    return { kind: "onyx-vault", version: 1, exportedAt: exportedAt, targets: targets };
-  }
-
-  function vaultExportAll(db, onSnapshot) {
-    var stamped = (typeof Date !== "undefined" && Date.prototype.toISOString)
-      ? new Date().toISOString()
-      : "";
-    if (db === null) {
-      onSnapshot(vaultExportSnapshot([], stamped));
-      return;
-    }
-    try {
-      var tx = db.transaction(STORE, "readonly");
-      var store = tx.objectStore(STORE);
-      var collected = [];
-      var cursor = store.openCursor();
-      cursor.onsuccess = function () {
-        var c = cursor.result;
-        if (c && collected.length < VAULT_EXPORT_MAX_TOTAL) {
-          collected.push(c.value);
-          c.continue();
-        } else {
-          onSnapshot(vaultExportSnapshot(collected, stamped));
-        }
-      };
-      cursor.onerror = function () { onSnapshot(vaultExportSnapshot([], stamped)); };
-    } catch (err) {
-      onSnapshot(vaultExportSnapshot([], stamped));
-    }
-  }
-
-  /* Mirror of historyVault.isSafeOutboxTarget: non-empty, trimmed,
-     no ASCII whitespace or control characters. */
-  function isOutboxTarget(target) {
-    return typeof target === "string"
-      && target.length > 0
-      && target === target.trim()
-      && !/[\u0000\r\n\t ]/.test(target);
-  }
-
-  /* Coerce one stored outbox row. Stored shape mirrors
-     historyVault.queueOutbox: {id, target_key, target, text,
-     queued_at}. Rows missing an id are unaddressable repair
-     candidates — the flush plan drops them from the mirror. */
-  function outboxPlainEntry(value) {
-    var row = value || {};
-    return {
-      id: String(row.id || ""),
-      target: String(row.target || ""),
-      text: String(row.text || ""),
-      queuedAt: (typeof row.queued_at === "number" && isFinite(row.queued_at))
-        ? row.queued_at
-        : (typeof row.queuedAt === "number" && isFinite(row.queuedAt) ? row.queuedAt : 0),
-      wireAdmitted: row.wire_admitted === true
-    };
-  }
-
-  function outboxElmRow(row) {
-    return { id: row.id, target: row.target, text: row.text, queuedAt: row.queuedAt };
-  }
-
-  /* Pure flush classification (node-testable) for fresh rows: expired or
-     corrupt rows drop, live rows send when the socket is open and hold
-     as silent waiting otherwise. Corrupt rows (no id/empty body) read back
-     with queuedAt 0, so they always fall past the TTL cutoff. The walk
-     pre-partitions already-admitted and uncertain-held rows before
-     planning, so the plan never sees them. */
-  function outboxFlushPlan(rows, nowMs, socketOpen) {
-    var cutoff = nowMs - OUTBOX_MAX_AGE_MS;
-    var plan = { send: [], drop: [], hold: [] };
-    (rows || []).forEach(function (raw) {
-      var row = outboxPlainEntry(raw);
-      if (!row.id || !isOutboxTarget(row.target) || !row.text || row.queuedAt < cutoff) {
-        plan.drop.push(row);
-      } else if (socketOpen) {
-        plan.send.push(row);
-      } else {
-        plan.hold.push(row);
-      }
-    });
-    return plan;
-  }
-
-  function outboxQueue(db, req, onQueued, onFailed) {
-    var target = req && req.target;
-    var text = req && req.text;
-    function fail() { try { onFailed(String(target || "")); } catch (err) {} }
-    if (db === null || !isOutboxTarget(target) || typeof text !== "string" || text.length === 0) {
-      fail();
-      return;
-    }
-    var now = Date.now();
-    var entry = {
-      id: "ob-" + now.toString(36) + "-" + Math.random().toString(36).slice(2, 8),
-      target_key: target.toLowerCase(),
-      target: target,
-      text: text,
-      queued_at: now
-    };
-    var tx;
-    try {
-      tx = db.transaction(OUTBOX, "readwrite");
-    } catch (err) {
-      fail();
-      return;
-    }
-    var store = tx.objectStore(OUTBOX);
-    var added = false;
-    try {
-      var countReq = store.count();
-      countReq.onsuccess = function () {
-        // Count every physical row: corruption must not become an
-        // escape hatch around the hard bound (mirrors queueOutbox).
-        if (countReq.result >= OUTBOX_MAX_ENTRIES) return;
-        try {
-          // `add`, not `put`: an id collision can never overwrite an
-          // existing queued message.
-          var addReq = store.add(entry);
-          addReq.onsuccess = function () { added = true; };
-        } catch (err) {}
-      };
-    } catch (err) {
-      fail();
-      return;
-    }
-    tx.oncomplete = function () {
-      if (added) {
-        try { onQueued(outboxElmRow(outboxPlainEntry(entry))); } catch (err) { fail(); }
-      } else {
-        fail();
-      }
-    };
-    tx.onerror = function () { fail(); };
-    tx.onabort = function () { fail(); };
-  }
-
-  /* Ports-side flush walk: prune expired/corrupt rows, send live rows
-     on the open socket, mark what was written wire-admitted, then prune
-     the marks. Rows already admitted in a prior walk (durable
-     `wire_admitted` mark or the session `outboxWireAdmitted` set) are never
-     re-admitted — only their prune is retried, mirroring the oracle's
-     `_outboxWireAdmitted` + `markOutboxWireAdmitted` double-send guard.
-     Rows whose admission stayed unproven are held like the oracle's
-     never-released claim: carried as waiting, never re-sent, never
-     re-toasted. A closed socket holds live rows as silent waiting (the
-     oracle's pre-delivery `waiting += 1; continue`); only rows actually
-     written while the socket was open report `uncertain`. When `labeled`
-     is set (Elm negotiated `labeled-response`), every sent row carries
-     a minted `@label=` and the report maps row ids to labels under
-     `sentLabels` so Elm can correlate the server's echo/ACK/FAIL —
-     mirroring the oracle's outbox flush stamping. */
-  function outboxFlush(db, sock, onReport, labeled) {
-    /* Rows still durable when the walk ends (`waiting`) and rows the walk
-       could not prune after admission/expiry (`pruneFailed`) — the pure
-       terminal decision (`decideOutboxFlushTerminal` oracle) consumes both.
-       Delete failures are counted, never thrown: the queue stays durable. */
-    var pruneFailed = 0;
-    var expiredPruneFailed = 0;
-    var admittedPruneFailed = 0;
-    var live = [];
-    var held = [];
-    var dropped = [];
-    var sentLabels = [];
-    /* Expired/invalid rows whose physical delete threw stay durable and
-       must count as waiting (the oracle's "prune stuck" class), even
-       though the report lists them under `dropped`. */
-    var unprunedDropped = 0;
-    function finish(report) {
-      try {
-        var remaining = (report && report.rows) || [];
-        report.waiting = remaining.length + unprunedDropped;
-        report.pruneFailed = pruneFailed;
-        report.expiredPruneFailed = expiredPruneFailed;
-        report.admittedPruneFailed = admittedPruneFailed;
-        if (report.walkOk === undefined) report.walkOk = true;
-        report.sentLabels = sentLabels;
-      } catch (err) {}
-      try { onReport(report); } catch (err) {}
-    }
-    function empty() { finish({ sent: [], uncertain: [], dropped: [], rows: [] }); }
-    /* The walk itself broke (transaction/cursor/IDB error): the queue was
-       never read, so the report must not masquerade as a clean empty —
-       the oracle's flush catch marks delivery failed instead. */
-    function failed() { finish({ sent: [], uncertain: [], dropped: [], rows: [], walkOk: false }); }
-    function ids(rows) { return rows.map(function (r) { return r.id; }); }
-    if (db === null) {
-      empty();
-      return;
-    }
-    var tx1;
-    try {
-      tx1 = db.transaction(OUTBOX, "readwrite");
-    } catch (err) {
-      failed();
-      return;
-    }
-    var now = Date.now();
-    var cutoff = now - OUTBOX_MAX_AGE_MS;
-    var walk;
-    try {
-      walk = tx1.objectStore(OUTBOX).openCursor();
-    } catch (err) {
-      failed();
-      return;
-    }
-    walk.onsuccess = function (event) {
-      var cursor = event.target.result;
-      if (!cursor) return;
-      var row = outboxPlainEntry(cursor.value);
-      if (!row.id || !isOutboxTarget(row.target) || !row.text || row.queuedAt < cutoff) {
-        if (row.id) dropped.push(row.id);
-        try { cursor.delete(); } catch (err) { expiredPruneFailed += 1; pruneFailed += 1; unprunedDropped += 1; }
-      } else if (row.wireAdmitted || outboxWireAdmitted[row.id]) {
-        /* Already on the wire in a prior walk: never re-admit, only retry
-           the prune (silently — the placeholder already settled when the
-           row first reported sent). */
-        outboxWireAdmitted[row.id] = true;
-        try {
-          cursor.delete();
-          delete outboxWireAdmitted[row.id];
-        } catch (err) {
-          admittedPruneFailed += 1;
-          pruneFailed += 1;
-          unprunedDropped += 1;
-        }
-      } else if (outboxUncertainHeld[row.id]) {
-        /* Admission unproven in a prior walk: carry as waiting without
-           re-sending or re-toasting (the oracle's never-released claim). */
-        held.push(row);
-      } else {
-        live.push(row);
-      }
-      try { cursor.continue(); } catch (err) {}
-    };
-    walk.onerror = function () { failed(); };
-    tx1.onerror = function () { failed(); };
-    tx1.onabort = function () { failed(); };
-    /* Durable wire-admitted marks (own transaction, like the oracle's
-       `markOutboxWireAdmitted`, so a later prune failure cannot roll the
-       marks back). `put` overwrites wholesale from the walked row — no
-       `get` round trip needed. */
-    function markWireAdmitted(rows, done) {
-      var txM;
-      try {
-        txM = db.transaction(OUTBOX, "readwrite");
-      } catch (err) {
-        done();
-        return;
-      }
-      var storeM;
-      try {
-        storeM = txM.objectStore(OUTBOX);
-        rows.forEach(function (row) {
-          storeM.put({
-            id: row.id,
-            target_key: row.target.toLowerCase(),
-            target: row.target,
-            text: row.text,
-            queued_at: row.queuedAt,
-            wire_admitted: true
-          });
-        });
-      } catch (err) {
-        try { if (txM.abort) txM.abort(); } catch (abortErr) {}
-        done();
-        return;
-      }
-      txM.oncomplete = function () { done(); };
-      txM.onerror = function () { done(); };
-      txM.onabort = function () { done(); };
-    }
-    function pruneSentIds(sentIds, done) {
-      var tx2;
-      try {
-        tx2 = db.transaction(OUTBOX, "readwrite");
-      } catch (err) {
-        done(false);
-        return;
-      }
-      var store2;
-      try {
-        store2 = tx2.objectStore(OUTBOX);
-        sentIds.forEach(function (id) { store2.delete(id); });
-      } catch (err) {
-        done(false);
-        return;
-      }
-      tx2.oncomplete = function () { done(true); };
-      tx2.onerror = function () { done(false); };
-      tx2.onabort = function () { done(false); };
-    }
-    tx1.oncomplete = function () {
-      var open;
-      try { open = sock.isOpen(); } catch (err) { open = false; }
-      var waitingRows = held.map(outboxElmRow);
-      if (!open || live.length === 0) {
-        /* Closed socket (or nothing fresh): rows never left the device, so
-           they wait silently — never `uncertain`, never toasted. */
-        finish({ sent: [], uncertain: [], dropped: dropped, rows: waitingRows.concat(live.map(outboxElmRow)) });
-        return;
-      }
-      live.forEach(function (row) {
-        var line = "PRIVMSG " + row.target + " :" + row.text;
-        if (labeled) {
-          var label = mintFlushLabel();
-          line = "@label=" + label + " " + line;
-          sentLabels.push({ id: row.id, label: label });
-        }
-        try { sock.send(line); } catch (err) {}
-      });
-      var stillOpen;
-      try { stillOpen = sock.isOpen(); } catch (err) { stillOpen = false; }
-      if (!stillOpen) {
-        /* Bytes may have reached the socket before it died: uncertain, and
-           held against retry — the first walk toasts, later walks just
-           carry the rows as waiting. */
-        live.forEach(function (row) { outboxUncertainHeld[row.id] = true; });
-        finish({ sent: [], uncertain: ids(live), dropped: dropped, rows: waitingRows.concat(live.map(outboxElmRow)) });
-        return;
-      }
-      var sentIds = ids(live);
-      sentIds.forEach(function (id) { outboxWireAdmitted[id] = true; });
-      markWireAdmitted(live, function () {
-        pruneSentIds(sentIds, function (pruned) {
-          if (pruned) {
-            sentIds.forEach(function (id) { delete outboxWireAdmitted[id]; });
-            finish({ sent: sentIds, uncertain: [], dropped: dropped, rows: waitingRows });
-          } else {
-            /* On the wire but storage prune is pending: still `sent` (the
-               oracle counts it for user feedback and toasts "stuck"), kept
-               durable, and never re-admitted thanks to the mark. */
-            admittedPruneFailed += sentIds.length;
-            pruneFailed += sentIds.length;
-            finish({ sent: sentIds, uncertain: [], dropped: dropped, rows: waitingRows.concat(live.map(outboxElmRow)) });
-          }
-        });
-      });
-    };
+  /* DM search-scope proof (mirroring `classifyVaultDmSearchPrivacy`).
+     The row scan only ever covered the retired standalone v3 store; the
+     private runtime owns the v5 vault and exposes no scan, so this answers
+     exactly what the shipped client always answered there (the no-store
+     `plain` commit). Kept as its own seam so a runtime-backed proof can
+     replace it without touching Elm. */
+  function classifyVaultDm(target, onDone) {
+    onDone(target ? "plain" : "unknown");
   }
 
   /* Resume credential bytes are owned by the private runtime module. */
@@ -1152,125 +122,160 @@
     return diff === 0;
   }
 
-  var saslCreds = { account: "", password: "", hasClientCert: false };
-  var scramExchange = null;
-
+  var SCRAM_MIN_ITERATIONS = 4096;
+  var SCRAM_MAX_ITERATIONS = 600000;
   async function scramHmac(keyData, data) {
     var subtle = globalThis.crypto.subtle;
     var key = await subtle.importKey("raw", keyData, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     return new Uint8Array(await subtle.sign("HMAC", key, data));
   }
 
-  var sasl = {
-    timeoutMs: SASL_TIMEOUT_MS,
-    setCredentials: function (account, password, hasClientCert) {
-      saslCreds = {
-        account: String(account || ""),
-        password: typeof password === "string" ? password : "",
-        hasClientCert: Boolean(hasClientCert),
-      };
-      scramExchange = null;
-    },
-    clearCredentials: function () {
-      saslCreds = { account: "", password: "", hasClientCert: false };
-      scramExchange = null;
-    },
-    /* RFC 4616 `\0authcid\0passwd`, UTF-8 encoded. Null when no password. */
-    plainPayload: function (nick) {
-      if (!saslCreds.password) return null;
-      return b64encodeUtf8("\0" + String(nick) + "\0" + saslCreds.password);
-    },
-    scramFirst: function (nick, nonceOverride) {
-      var nonce = nonceOverride || scramNonce();
-      var bare = "n=" + String(nick) + ",r=" + nonce;
-      scramExchange = { nick: String(nick), clientFirstBare: bare, nonce: nonce, expectedServerSig: undefined };
-      return { bare: bare, payload: btoa("n,," + bare) };
-    },
-    scramNext: async function (challengeB64) {
-      var state = scramExchange;
-      if (!state) return { kind: "fail", reason: "SASL authentication failed: no SCRAM exchange in flight" };
-      if (state.expectedServerSig !== undefined) return sasl.scramVerify(challengeB64);
-      return sasl.scramFinal(challengeB64);
-    },
-    scramFinal: async function (challengeB64) {
-      var state = scramExchange;
-      if (!state) return { kind: "fail", reason: "SASL authentication failed: no SCRAM exchange in flight" };
-      var serverFirst;
-      try {
-        var raw = atob(String(challengeB64));
-        serverFirst = raw;
-      } catch (err) {
+  /* One SASL holder per wired app. The password lives only in this
+     closure: a second `wire()` call (any main-world script can reach
+     `OnyxPorts.wire`) gets a fresh, empty holder and so can never drive
+     an exchange that reads the first app's password. */
+  function createSaslHolder() {
+    var saslCreds = { account: "", password: "", hasClientCert: false };
+    var scramExchange = null;
+    var sasl = {
+      timeoutMs: SASL_TIMEOUT_MS,
+      setCredentials: function (account, password, hasClientCert) {
+        saslCreds = {
+          account: String(account || ""),
+          password: typeof password === "string" ? password : "",
+          hasClientCert: Boolean(hasClientCert),
+        };
         scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: SCRAM: invalid challenge encoding" };
-      }
-      var parts = {};
-      var atoms = serverFirst.split(",");
-      for (var i = 0; i < atoms.length; i++) {
-        var atom = atoms[i];
-        if (atom.length > 2 && atom.charAt(1) === "=") parts[atom.charAt(0)] = atom.slice(2);
-      }
-      var serverNonce = parts.r || "";
-      var saltB64 = parts.s || "";
-      var iterations = parseInt(parts.i !== undefined ? parts.i : "4096", 10);
-      if (serverNonce.indexOf(state.nonce) !== 0) {
+      },
+      clearCredentials: function () {
+        saslCreds = { account: "", password: "", hasClientCert: false };
         scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: SCRAM: server nonce mismatch" };
-      }
-      try {
-        var enc = new TextEncoder();
-        var subtle = globalThis.crypto.subtle;
-        var salt = b64decodeBytes(saltB64);
-        var rawKey = await subtle.importKey("raw", enc.encode(saslCreds.password), "PBKDF2", false, ["deriveBits"]);
-        var saltedBits = await subtle.deriveBits(
-          { name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: iterations },
-          rawKey,
-          256
-        );
-        var saltedPass = new Uint8Array(saltedBits);
-        var clientKey = await scramHmac(saltedPass, enc.encode("Client Key"));
-        var storedKey = new Uint8Array(await subtle.digest("SHA-256", clientKey));
-        var withoutProof = "c=biws,r=" + serverNonce;
-        var authMessage = state.clientFirstBare + "," + serverFirst + "," + withoutProof;
-        var clientSig = await scramHmac(storedKey, enc.encode(authMessage));
-        var proof = new Uint8Array(clientKey.length);
-        for (var j = 0; j < proof.length; j++) proof[j] = clientKey[j] ^ clientSig[j];
-        var serverKey = await scramHmac(saltedPass, enc.encode("Server Key"));
-        var serverSig = await scramHmac(serverKey, enc.encode(authMessage));
-        state.expectedServerSig = b64encodeBytes(serverSig);
-        var clientFinal = withoutProof + ",p=" + b64encodeBytes(proof);
-        return { kind: "send", payload: btoa(clientFinal) };
-      } catch (err) {
-        scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: SCRAM error: " + (err && err.message ? err.message : err) };
-      }
-    },
-    scramVerify: function (challengeB64) {
-      var state = scramExchange;
-      var expected = state ? state.expectedServerSig : undefined;
-      if (expected === undefined) {
-        scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: invalid server-final encoding" };
-      }
-      var serverFinal;
-      try {
-        serverFinal = atob(String(challengeB64));
-      } catch (err) {
-        scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: invalid server-final encoding" };
-      }
-      if (serverFinal.indexOf("e=") === 0) {
-        scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: server rejected proof (" + serverFinal.slice(2) + ")" };
-      }
-      var match = /(?:^|,)v=([^,]*)/.exec(serverFinal);
-      var received = match ? match[1] : undefined;
-      if (received === undefined || !scramEqual(received, expected)) {
-        scramExchange = null;
-        return { kind: "fail", reason: "SASL authentication failed: server signature mismatch" };
-      }
-      return { kind: "verified" };
-    },
-  };
+      },
+      /* RFC 4616 `\0authcid\0passwd`, UTF-8 encoded. Null when no password. */
+      plainPayload: function (nick) {
+        if (!saslCreds.password) return null;
+        return b64encodeUtf8("\0" + String(nick) + "\0" + saslCreds.password);
+      },
+      scramFirst: function (nick, nonceOverride) {
+        var nonce = nonceOverride || scramNonce();
+        /* RFC 5802 saslname: '=' -> '=3D' first, then ',' -> '=2C'. */
+        var saslName = String(nick).replace(/=/g, "=3D").replace(/,/g, "=2C");
+        var bare = "n=" + saslName + ",r=" + nonce;
+        scramExchange = { nick: String(nick), clientFirstBare: bare, nonce: nonce, expectedServerSig: undefined };
+        return { bare: bare, payload: btoa("n,," + bare) };
+      },
+      scramNext: async function (challengeB64) {
+        var state = scramExchange;
+        if (!state) return { kind: "fail", reason: "SASL authentication failed: no SCRAM exchange in flight" };
+        if (state.expectedServerSig !== undefined) return sasl.scramVerify(challengeB64);
+        return sasl.scramFinal(challengeB64);
+      },
+      scramFinal: async function (challengeB64) {
+        var state = scramExchange;
+        if (!state) return { kind: "fail", reason: "SASL authentication failed: no SCRAM exchange in flight" };
+        var serverFirst;
+        try {
+          var raw = atob(String(challengeB64));
+          serverFirst = raw;
+        } catch (err) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: SCRAM: invalid challenge encoding" };
+        }
+        var parts = {};
+        var atoms = serverFirst.split(",");
+        for (var i = 0; i < atoms.length; i++) {
+          var atom = atoms[i];
+          /* RFC 5802: a mandatory extension (m=) we do not understand must
+             abort the exchange. */
+          if (atom.slice(0, 2) === "m=") {
+            scramExchange = null;
+            return { kind: "fail", reason: "SASL authentication failed: SCRAM: unsupported mandatory extension" };
+          }
+          if (atom.length > 2 && atom.charAt(1) === "=") parts[atom.charAt(0)] = atom.slice(2);
+        }
+        var serverNonce = parts.r || "";
+        var saltB64 = parts.s || "";
+        /* Bound the iteration count: below the RFC 7677 floor is a downgrade,
+           and an unbounded value pins a PBKDF2 derivation long after the SASL
+           guard has fired. A missing count fails rather than defaulting. */
+        var iterText = parts.i;
+        var iterations = typeof iterText === "string" && /^[1-9][0-9]{0,6}$/.test(iterText)
+          ? parseInt(iterText, 10)
+          : NaN;
+        if (!(iterations >= SCRAM_MIN_ITERATIONS && iterations <= SCRAM_MAX_ITERATIONS)) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: SCRAM: iteration count out of range" };
+        }
+        if (serverNonce.length <= state.nonce.length || serverNonce.indexOf(state.nonce) !== 0) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: SCRAM: server nonce mismatch" };
+        }
+        var salt;
+        try {
+          salt = b64decodeBytes(saltB64);
+        } catch (err) {
+          salt = null;
+        }
+        if (!salt || salt.length === 0) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: SCRAM: invalid salt" };
+        }
+        try {
+          var enc = new TextEncoder();
+          var subtle = globalThis.crypto.subtle;
+          var rawKey = await subtle.importKey("raw", enc.encode(saslCreds.password), "PBKDF2", false, ["deriveBits"]);
+          var saltedBits = await subtle.deriveBits(
+            { name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: iterations },
+            rawKey,
+            256
+          );
+          var saltedPass = new Uint8Array(saltedBits);
+          var clientKey = await scramHmac(saltedPass, enc.encode("Client Key"));
+          var storedKey = new Uint8Array(await subtle.digest("SHA-256", clientKey));
+          var withoutProof = "c=biws,r=" + serverNonce;
+          var authMessage = state.clientFirstBare + "," + serverFirst + "," + withoutProof;
+          var clientSig = await scramHmac(storedKey, enc.encode(authMessage));
+          var proof = new Uint8Array(clientKey.length);
+          for (var j = 0; j < proof.length; j++) proof[j] = clientKey[j] ^ clientSig[j];
+          var serverKey = await scramHmac(saltedPass, enc.encode("Server Key"));
+          var serverSig = await scramHmac(serverKey, enc.encode(authMessage));
+          state.expectedServerSig = b64encodeBytes(serverSig);
+          var clientFinal = withoutProof + ",p=" + b64encodeBytes(proof);
+          return { kind: "send", payload: btoa(clientFinal) };
+        } catch (err) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: SCRAM error: " + (err && err.message ? err.message : err) };
+        }
+      },
+      scramVerify: function (challengeB64) {
+        var state = scramExchange;
+        var expected = state ? state.expectedServerSig : undefined;
+        if (expected === undefined) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: invalid server-final encoding" };
+        }
+        var serverFinal;
+        try {
+          serverFinal = atob(String(challengeB64));
+        } catch (err) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: invalid server-final encoding" };
+        }
+        if (serverFinal.indexOf("e=") === 0) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: server rejected proof (" + serverFinal.slice(2) + ")" };
+        }
+        var match = /(?:^|,)v=([^,]*)/.exec(serverFinal);
+        var received = match ? match[1] : undefined;
+        if (received === undefined || !scramEqual(received, expected)) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: server signature mismatch" };
+        }
+        return { kind: "verified" };
+      },
+    };
+    return sasl;
+  }
 
   /* 15s guard against a server that never answers AUTHENTICATE,
      mirroring the oracle's `_saslTimer`. Elm owns the exchange state;
@@ -1635,22 +640,21 @@
       channel = null;
     }
     var useStorage = !channel && typeof window !== "undefined" && window.localStorage;
-    var lastRevisionBySource = {};
-    var sourceOrder = [];
+    var lastRevisionBySource = new Map();
     var closed = false;
 
     var receive = function (raw) {
       if (closed) return;
       var message = parseSearchSyncMessage(raw);
       if (!message || message.source === ownSource) return;
-      var previous = lastRevisionBySource[message.source] || 0;
+      var previous = lastRevisionBySource.get(message.source) || 0;
       if (message.revision <= previous) return;
-      delete lastRevisionBySource[message.source];
-      lastRevisionBySource[message.source] = message.revision;
-      sourceOrder.push(message.source);
-      while (sourceOrder.length > MAX_TRACKED_SOURCES) {
-        var oldest = sourceOrder.shift();
-        delete lastRevisionBySource[oldest];
+      /* Delete-then-set keeps the Map in least-recently-updated order, so
+         the first key is the one to evict; each source is tracked once. */
+      lastRevisionBySource.delete(message.source);
+      lastRevisionBySource.set(message.source, message.revision);
+      while (lastRevisionBySource.size > MAX_TRACKED_SOURCES) {
+        lastRevisionBySource.delete(lastRevisionBySource.keys().next().value);
       }
       try {
         onRemoteChange({ revision: message.revision, reason: message.reason, count: message.count });
@@ -2294,6 +1298,8 @@
      `isPreviewableUrl` first — defense in depth; the same-origin
      endpoint is the real SSRF boundary. */
   var UPLOAD_BRIDGE_MAX_BYTES = 64 * 1024;
+  var PREVIEW_TIMEOUT_MS = 10000;
+  var UPLOAD_TIMEOUT_MS = 120000;
 
   function readBoundedBridgeText(response, cap) {
     var rawLength;
@@ -2341,6 +1347,9 @@
           });
         };
       }
+      /* A stalled backend must not leave the attachment spinning forever. */
+      xhr.timeout = UPLOAD_TIMEOUT_MS;
+      xhr.ontimeout = function () { resolve({ ok: false, status: 0, body: "", contentType: null }); };
       xhr.onerror = function () { resolve({ ok: false, status: 0, body: "", contentType: null }); };
       xhr.onabort = function () { resolve({ ok: false, status: 0, body: "", contentType: null }); };
       xhr.onload = function () {
@@ -2396,7 +1405,7 @@
     }
   }
 
-  function previewGet(endpoint, targetUrl, fetchFn, origin) {
+  function previewGet(endpoint, targetUrl, fetchFn, origin, timeoutMs) {
     var impl = fetchFn || ((typeof fetch === "function") ? fetch : null);
     var base = origin || ((typeof location !== "undefined" && location.origin) ? location.origin : null);
     if (!impl || !previewEndpointAllowed(endpoint, base)) {
@@ -2404,8 +1413,24 @@
     }
     var separator = (endpoint.indexOf("?") >= 0) ? "&" : "?";
     var full = endpoint + separator + "url=" + encodeURIComponent(targetUrl);
-    return Promise.resolve()
-      .then(function () { return impl(full, { headers: { Accept: "application/json" } }); })
+    var limit = (typeof timeoutMs === "number" && timeoutMs > 0) ? timeoutMs : PREVIEW_TIMEOUT_MS;
+    var controller = (typeof AbortController === "function") ? new AbortController() : null;
+    var timer = null;
+    /* The preview backend fetches third-party pages; a stall there must
+       settle as a failed preview instead of loading forever. The race
+       settles even when the fetch implementation ignores the signal. */
+    var timedOut = new Promise(function (resolve) {
+      timer = setTimeout(function () {
+        if (controller) {
+          try { controller.abort(); } catch (err) { /* already settled */ }
+        }
+        resolve({ ok: false, status: 0, body: "" });
+      }, limit);
+    });
+    var init = { headers: { Accept: "application/json" } };
+    if (controller) init.signal = controller.signal;
+    var request = Promise.resolve()
+      .then(function () { return impl(full, init); })
       .then(function (response) {
         if (!response || !response.ok) {
           return { ok: false, status: response ? response.status : 0, body: "" };
@@ -2416,290 +1441,12 @@
         });
       })
       .catch(function () { return { ok: false, status: 0, body: "" }; });
-  }
-
-  /* Cadence binary media bridge — mirrors the oracle socket's binary
-     plane (`client.ts` `_onMessage` / `sendBinary`): binary frames are
-     media datagrams, never IRC lines. `text.ircv3.net` is control-only
-     (binary there closes 1002); oversized frames close 1009; empty
-     frames drop; the rest forward to Elm, which validates the Cadence
-     header fail-closed before handing bytes to the host engine. Media
-     is loss-tolerant: a full buffer sheds the frame (false), never
-     backpressure. */
-  var MEDIA_MAX_BINARY_BYTES = 4 * 1024 * 1024;
-  var MEDIA_MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
-  var MEDIA_TEXT_SUBPROTOCOL = "text.ircv3.net";
-  var MEDIA_BINARY_SUBPROTOCOL = "onyx.irc-media.v1";
-
-  function mediaToBytes(data) {
-    if (typeof ArrayBuffer !== "undefined" && data instanceof ArrayBuffer) {
-      return new Uint8Array(data);
-    }
-    if (typeof Buffer !== "undefined" && Buffer.isBuffer && Buffer.isBuffer(data)) {
-      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    }
-    if (data instanceof Uint8Array) {
-      return data;
-    }
-    return null;
-  }
-
-  function mediaSocketOpen(socket) {
-    try {
-      return !!socket && socket.readyState === 1;
-    } catch (err) {
-      return false;
-    }
-  }
-
-  function mediaAdmitsBinary(socket) {
-    try {
-      return !!socket && socket.readyState === 1 && socket.protocol === MEDIA_BINARY_SUBPROTOCOL;
-    } catch (err) {
-      return false;
-    }
-  }
-
-  function mediaHasCapacity(socket, payloadBytes) {
-    try {
-      var buffered = socket.bufferedAmount;
-      return Number.isFinite(buffered) && buffered >= 0
-        && payloadBytes <= MEDIA_MAX_BUFFERED_BYTES - buffered;
-    } catch (err) {
-      return false;
-    }
-  }
-
-  /* Classify one socket message: "text" for the line buffer,
-     "forwarded" when bytes reached Elm, "dropped" for empty frames or
-     a missing port, "closed" when the socket was rejected. */
-  function mediaReceiveRaw(app, data, protocol, close) {
-    var bytes = mediaToBytes(data);
-    if (!bytes) return "text";
-    if (protocol !== MEDIA_BINARY_SUBPROTOCOL) {
-      try { close(1002, "Binary frame without onyx.irc-media.v1"); } catch (err) { /* already closing */ }
-      return "closed";
-    }
-    if (bytes.byteLength > MEDIA_MAX_BINARY_BYTES) {
-      try { close(1009, "WebSocket frame too large"); } catch (err) { /* already closing */ }
-      return "closed";
-    }
-    if (bytes.byteLength === 0) return "dropped";
-    if (!app.ports.mediaBinaryReceived) return "dropped";
-    try {
-      app.ports.mediaBinaryReceived.send({ bytes: Array.from(bytes) });
-      return "forwarded";
-    } catch (err) {
-      return "dropped";
-    }
-  }
-
-  function mediaIsByte(n) {
-    return typeof n === "number" && isFinite(n) && Math.floor(n) === n && n >= 0 && n <= 255;
-  }
-
-  function createMediaBinary(deps) {
-    function liveSocket() {
-      try {
-        return deps.socket();
-      } catch (err) {
-        return null;
-      }
-    }
-    function hostEngine() {
-      try {
-        var engine = deps.engine();
-        return (engine && typeof engine === "object") ? engine : null;
-      } catch (err) {
-        return null;
-      }
-    }
-    return {
-      /* Send a prebuilt datagram (mirrors `sendBinary`): copy into a
-         fresh view so pooled sources can't leak trailing bytes; shed
-         when closed, non-admitting, oversized, or full. */
-      sendDatagram: function (bytes) {
-        if (!Array.isArray(bytes) || bytes.length === 0 || bytes.length > MEDIA_MAX_BINARY_BYTES) return false;
-        for (var i = 0; i < bytes.length; i++) {
-          if (!mediaIsByte(bytes[i])) return false;
-        }
-        var socket = liveSocket();
-        if (!mediaAdmitsBinary(socket) || !mediaHasCapacity(socket, bytes.length)) return false;
-        try {
-          socket.send(new Uint8Array(bytes).slice());
-          return mediaSocketOpen(socket);
-        } catch (err) {
-          return false;
-        }
-      },
-      /* Hand a validated datagram to the host engine (mirrors the
-         `onBinary` dispatch; without an engine the frame drops — Elm
-         never plays media itself). */
-      deliverToEngine: function (bytes) {
-        var engine = hostEngine();
-        if (!engine || typeof engine.receiveMediaFrame !== "function") return false;
-        if (!Array.isArray(bytes) || bytes.length === 0) return false;
-        try {
-          engine.receiveMediaFrame(bytes.slice());
-          return true;
-        } catch (err) {
-          return false;
-        }
-      }
-    };
-  }
-
-  function wireMediaBinary(app, media) {
-    if (app.ports.mediaBinarySend) {
-      app.ports.mediaBinarySend.subscribe(function (req) {
-        media.sendDatagram(req && req.bytes);
-      });
-    }
-    if (app.ports.mediaEngineFrame) {
-      app.ports.mediaEngineFrame.subscribe(function (req) {
-        media.deliverToEngine(req && req.bytes);
-      });
-    }
-  }
-
-  function isPrivateCredentialWireLine(line) {
-    if (typeof line !== "string") return false;
-    if (line.length > 512 * 1024) return true;
-    var normalized = line.replace(/\u0000/g, " ");
-    var withoutTags = normalized.replace(/^@[^ ]+ +/, "");
-    var withoutPrefix = withoutTags.charAt(0) === ":" ? withoutTags.slice(withoutTags.indexOf(" ") + 1) : withoutTags;
-    var outer = /^([A-Za-z0-9._-]+)(?:\s|$)/.exec(withoutPrefix);
-    var command = outer && outer[1] ? outer[1].toUpperCase() : "";
-    if (UNKNOWN_SENSITIVE_MARKER.test(normalized)
-        && (!command || (!SUPPORTED_SENSITIVE_ENVELOPES[command] && !/^\d{3}$/.test(command)))) return true;
-    var notice = /^:([^\s]+) (?:NOTICE [^\s]+|FAIL|WARN) :(.*)$/i.exec(line);
-    var body = notice && notice[2] ? notice[2] : null;
-    if (body === null) return false;
-    return /^(?:SESSION\s+(?:TOKEN|MTOKEN)(?:\s|$)|SESSIONTOKEN(?:\s|$)|MACKEY(?:\s|$)|ACCOUNT\s+RECOVERY\s+(?:CODE|CODES?)(?:\s|$)|RECOVERY\s+(?:CODE|CODES?)(?:\s|$)|PASSKEY\s+(?:CHALLENGE|ASSERTION)(?:\s|$)|KEYTRANS\s+(?:PROOF|CHALLENGE)(?:\s|$)|TOTP:|RECOVERYCODES:)/i.test(body);
-  }
-
-  /* Same bounds the runtime's transport owner enforces, so this fallback
-     socket (used only without the private runtime) cannot be weaker. */
-  var FALLBACK_MAX_TEXT_FRAME_CHARS = 512 * 1024;
-  var FALLBACK_MAX_WS_URL_CHARS = 2048;
-
-  function fallbackSocketUrlAllowed(url) {
-    if (typeof url !== "string" || url.length === 0 || url.length > FALLBACK_MAX_WS_URL_CHARS) return false;
-    if (/[\u0000-\u0020\u007f]/.test(url)) return false;
-    try {
-      var parsed = new URL(url);
-      return parsed.protocol === "wss:" && !parsed.username && !parsed.password;
-    } catch (err) { return false; }
-  }
-
-  function connectSocket(app, url, sendPort, isCurrent, onClose, runtime) {
-    var socket = null;
-    try {
-      if (!fallbackSocketUrlAllowed(url)) throw new Error("Only secure wss: endpoints are supported.");
-      socket = new WebSocket(url, [MEDIA_TEXT_SUBPROTOCOL]);
-    } catch (err) {
-      if (!isCurrent || isCurrent()) app.ports.wsClosed.send({ clean: false, reason: String(err) });
-      return { send: function () {}, close: function () {}, isOpen: function () { return false; } };
-    }
-    function currentSocket() {
-      try { return !isCurrent || isCurrent(); } catch (err) { return false; }
-    }
-    /* Binary media datagrams arrive as ArrayBuffers (never Blobs), so the
-       bridge gets bytes synchronously — mirroring the oracle client. */
-    try { socket.binaryType = "arraybuffer"; } catch (err) { /* text still flows */ }
-    socket.addEventListener("open", function () {
-      if (!currentSocket()) return;
-      if (socket.protocol !== MEDIA_TEXT_SUBPROTOCOL) {
-        try { socket.close(1002, "Unsupported WebSocket subprotocol"); } catch (err) { /* already closing */ }
-        return;
-      }
-      app.ports.wsOpened.send({ url: url });
+    return Promise.race([request, timedOut]).then(function (outcome) {
+      clearTimeout(timer);
+      return outcome;
     });
-    socket.addEventListener("message", function (event) {
-      if (!currentSocket()) return;
-      if (socket.protocol !== MEDIA_TEXT_SUBPROTOCOL && socket.protocol !== MEDIA_BINARY_SUBPROTOCOL) {
-        try { socket.close(1002, "Unsupported WebSocket subprotocol"); } catch (err) { /* already closing */ }
-        return;
-      }
-      /* Binary frames carry media datagrams, not IRC lines: classify first
-         so binary bytes can never pollute the text buffer. */
-      if (mediaReceiveRaw(app, event.data, socket.protocol, function (code, reason) {
-        try { socket.close(code, reason); } catch (err) { /* already closing */ }
-      }) !== "text") {
-        return;
-      }
-      /* Each browser message is a complete WS frame. Onyx Server omits
-         CRLF; retaining a remainder here stalls CAP and registration. */
-      var frame = String(event.data);
-      if (frame.length > FALLBACK_MAX_TEXT_FRAME_CHARS) {
-        try { socket.close(1009, "Frame too large"); } catch (err) { /* already closing */ }
-        return;
-      }
-      var batch = frame.split("\n").map(function (line) {
-        return line.replace(/\r$/, "");
-      }).filter(function (line) {
-        if (!line) return false;
-        if (runtime && typeof runtime.consumePrivateLine === "function") {
-          try { if (runtime.consumePrivateLine(line)) return false; } catch (err) { return false; }
-        }
-        return !isPrivateCredentialWireLine(line);
-      });
-      if (batch.length > 0) {
-        sendPort(batch);
-      }
-    });
-    /* One wsClosed per socket: a failing socket fires `error` and then
-       `close`, and reporting both filed two disconnect rows per drop. */
-    var closeReported = false;
-    socket.addEventListener("close", function (event) {
-      if (!currentSocket()) return;
-      if (!closeReported) {
-        closeReported = true;
-        app.ports.wsClosed.send({ clean: event.wasClean, reason: event.reason || "" });
-      }
-      if (onClose) { try { onClose(); } catch (err) {} }
-    });
-    socket.addEventListener("error", function () {
-      if (!currentSocket() || closeReported) return;
-      /* `close` normally follows at once and carries the real reason;
-         report the bare error only if it never comes. */
-      setTimeout(function () {
-        if (closeReported || !currentSocket()) return;
-        closeReported = true;
-        app.ports.wsClosed.send({ clean: false, reason: "error" });
-      }, 1000);
-    });
-    return {
-      send: function (line) {
-        if (currentSocket() && socket.readyState === WebSocket.OPEN && socket.protocol === MEDIA_TEXT_SUBPROTOCOL) {
-          /* Elm's formatter includes a transport terminator. WS carries
-             one complete IRC line; reject embedded line separators. */
-          var payload = typeof line === "string" ? line.replace(/\r?\n$/, "") : "";
-          if (!payload || /[\r\n\x00]/.test(payload)) return;
-          socket.send(payload);
-        }
-      },
-      close: function (code, reason) {
-        try {
-          if (code === undefined) {
-            socket.close();
-          } else {
-            socket.close(code, reason);
-          }
-        } catch (err) {}
-      },
-      isOpen: function () {
-        try {
-          return socket.readyState === WebSocket.OPEN;
-        } catch (err) {
-          return false;
-        }
-      },
-      rawSocket: function () {
-        return socket;
-      }
-    };
   }
+
 
 /* Same-origin public JSON feeds, mirroring fetchPublicJson:
    8s timeout, 256 KiB cap (content-length pre-check plus stream
@@ -2778,9 +1525,8 @@ function fetchPublicFeed(url) {
       if (!runtime || requiredRuntimeMethods.some(function (name) { return typeof runtime[name] !== "function"; })) return false;
       if (typeof runtime.subscribeSessionTokenSaslStatus !== "function") return false;
     }
-    var socket = { send: function () {}, close: function () {}, isOpen: function () { return false; }, rawSocket: function () { return null; } };
-    var socketGeneration = 0;
-    var vault = null;
+    var sasl = createSaslHolder();
+    var socket = { send: function () {}, close: function () {}, isOpen: function () { return false; } };
     var keepalive = null;
     var captureIntents = Object.create(null);
 
@@ -3277,48 +2023,30 @@ function fetchPublicFeed(url) {
       });
     }
 
-    /* The scoped runtime owns the v5 vault. Opening this legacy v3
-       connection alongside it blocks the runtime's schema upgrade, so
-       retain this database only for the standalone compatibility path. */
-    if (!runtime) {
-      openVault(function (db) { vault = db; }, function (db) {
-        if (vault === db) vault = null;
-      });
-    }
+    /* The scoped runtime owns the v5 vault; nothing here opens the
+       retired v3 database (an extra connection would block its upgrade). */
 
     app.ports.wsConnect.subscribe(function (req) {
-      var generation = ++socketGeneration;
-      var previous = socket;
       if (keepalive) keepalive.clear();
-      if (privateRuntimeRequired && (!runtime || typeof runtime.connect !== "function" || typeof runtime.sendLine !== "function")) {
+      /* The private runtime owns the IRC socket. Without it there is no
+         connection: the retired direct-WebSocket fallback is gone. */
+      if (!runtime || typeof runtime.connect !== "function" || typeof runtime.sendLine !== "function") {
         app.ports.wsClosed.send({ clean: false, reason: "Private client runtime is unavailable; reload after restoring the runtime bundle." });
         return;
       }
-      if (runtime && typeof runtime.connect === "function" && typeof runtime.sendLine === "function") {
-        socket = {
-          send: function (line) {
-            /* Elm's source formatter terminates each IRC line with CRLF.
-               The private transport accepts one line without framing; strip
-               exactly that final terminator and leave embedded delimiters for
-               strict rejection. */
-            var normalized = normalizeRuntimeLine(line);
-            if (normalized !== null) runtime.sendLine(normalized);
-          },
-          close: function () { runtime.close(); },
-          isOpen: function () { return runtime.isOpen(); },
-          rawSocket: function () { return null; }
-        };
-        runtime.connect(req.url);
-      } else {
-        socket = connectSocket(app, req.url, function (batch) {
-          /* Receipt stamp: folds between Ticks (latency RTT) resolve
-             against receipt ms, not the last tick. */
-          app.ports.wsLines.send({ at: Date.now(), lines: batch });
-        }, function () { return generation === socketGeneration; }, function () {
-          if (keepalive) keepalive.clear();
-        }, runtime);
-        previous.close();
-      }
+      socket = {
+        send: function (line) {
+          /* Elm's source formatter terminates each IRC line with CRLF.
+             The private transport accepts one line without framing; strip
+             exactly that final terminator and leave embedded delimiters for
+             strict rejection. */
+          var normalized = normalizeRuntimeLine(line);
+          if (normalized !== null) runtime.sendLine(normalized);
+        },
+        close: function () { runtime.close(); },
+        isOpen: function () { return runtime.isOpen(); }
+      };
+      runtime.connect(req.url);
       keepalive = createPingKeepalive(app, socket);
       keepalive.schedule();
     });
@@ -3516,6 +2244,70 @@ function fetchPublicFeed(url) {
         } catch (err) { /* storage unavailable — non-fatal */ }
       });
     }
+    /* One language detector, created lazily; a small LRU of translator
+       instances keyed "source>target", destroyed on eviction so per-message
+       requests never pile up model instances. */
+    var TRANSLATOR_CACHE_MAX = 4;
+    var translatorCache = new Map();
+    var languageDetector = null;
+    function translationPrimaryTag(tag) {
+      return String(tag || "").toLowerCase().split("-")[0];
+    }
+    function detectTranslationSource(text) {
+      var Detector = window.LanguageDetector;
+      if (!Detector || typeof Detector.create !== "function") return Promise.resolve(null);
+      if (!languageDetector) {
+        languageDetector = Promise.resolve().then(function () { return Detector.create(); }).catch(function () {
+          languageDetector = null;
+          return null;
+        });
+      }
+      return languageDetector.then(function (detector) {
+        if (!detector || typeof detector.detect !== "function") return null;
+        return Promise.resolve(detector.detect(text)).then(function (results) {
+          var top = Array.isArray(results) ? results[0] : null;
+          var lang = top && typeof top.detectedLanguage === "string" ? top.detectedLanguage : "";
+          return (!lang || lang === "und" || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) ? null : lang;
+        });
+      }).catch(function () { return null; });
+    }
+    function destroyTranslator(entry) {
+      Promise.resolve(entry).then(function (instance) {
+        if (instance && typeof instance.destroy === "function") {
+          try { instance.destroy(); } catch (err) { /* already gone */ }
+        }
+      }, function () { /* never created */ });
+    }
+    function translatorFor(api, sourceLang, targetLang) {
+      var key = sourceLang + ">" + targetLang;
+      if (translatorCache.has(key)) {
+        var hit = translatorCache.get(key);
+        translatorCache.delete(key);
+        translatorCache.set(key, hit);
+        return hit;
+      }
+      var options = { sourceLanguage: sourceLang, targetLanguage: targetLang };
+      var created = Promise.resolve().then(function () {
+        return typeof api.availability === "function" ? api.availability(options) : "available";
+      }).then(function (availability) {
+        if (availability === "unavailable") return null;
+        return api.create(options);
+      }).then(function (instance) {
+        if (!instance) translatorCache.delete(key);
+        return instance || null;
+      }, function () {
+        translatorCache.delete(key);
+        return null;
+      });
+      translatorCache.set(key, created);
+      while (translatorCache.size > TRANSLATOR_CACHE_MAX) {
+        var oldest = translatorCache.keys().next().value;
+        var evicted = translatorCache.get(oldest);
+        translatorCache.delete(oldest);
+        destroyTranslator(evicted);
+      }
+      return created;
+    }
     if (app.ports.translateRequest) {
       app.ports.translateRequest.subscribe(function (req) {
         function done(ok, text) {
@@ -3532,10 +2324,24 @@ function fetchPublicFeed(url) {
         try {
           var translator = window.Translator;
           if (!translator || !translator.create) { done(false, ""); return; }
-          Promise.resolve(translator.create({ targetLanguage: req.targetLang })).then(function (instance) {
-            return instance.translate(String(req.text).slice(0, 4096));
-          }).then(function (translated) {
-            done(true, String(translated).slice(0, 8192));
+          var text = String(req.text).slice(0, 4096);
+          var target = String(req.targetLang || "");
+          if (!target) { done(false, ""); return; }
+          /* TranslatorCreateOptions requires sourceLanguage as well as
+             targetLanguage; the port carries only the target, so detect
+             the source on device. No detector, no translation. */
+          detectTranslationSource(text).then(function (sourceLang) {
+            if (!sourceLang) return { ok: false };
+            if (translationPrimaryTag(sourceLang) === translationPrimaryTag(target)) return { ok: true, text: text };
+            return translatorFor(translator, sourceLang, target).then(function (instance) {
+              if (!instance) return { ok: false };
+              return Promise.resolve(instance.translate(text)).then(function (translated) {
+                return { ok: true, text: String(translated) };
+              });
+            });
+          }).then(function (outcome) {
+            if (outcome && outcome.ok) done(true, String(outcome.text).slice(0, 8192));
+            else done(false, "");
           }, function () { done(false, ""); });
         } catch (err) { done(false, ""); }
       });
@@ -4571,7 +3377,7 @@ function fetchPublicFeed(url) {
       app.ports.vaultClassifyDm.subscribe(function (req) {
         var target = (req && req.target) || "";
         if (!target) return;
-        classifyVaultDm(vault, target, function (privacy) {
+        classifyVaultDm(target, function (privacy) {
           try {
             if (app.ports.vaultDmPrivacyClassified) {
               app.ports.vaultDmPrivacyClassified.send({ target: target, privacy: privacy });
@@ -4920,12 +3726,8 @@ function fetchPublicFeed(url) {
         observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
       } catch (err) { /* observation unavailable */ }
     })();
-    /* Device vault retention policy (mirroring `readRetentionPolicy` /
-       `writeRetentionPolicy` + `applyRetentionPolicy`: the stored JSON
-       is the source of truth — `trimTarget` re-reads it on every
-       write — and saving re-applies it across all targets at once.
-       The receipt mirrors the oracle status branches: saved+pruned,
-       saved-but-unavailable, or session-only. */
+    /* Device vault retention policy: the stored JSON is replayed to Elm
+       sanitized; saves are acknowledged as session-only (see below). */
     function sendRetentionPolicy() {
       if (!app.ports.retentionPolicyLoaded) return;
       var policy = readRetentionPolicy();
@@ -4935,96 +3737,13 @@ function fetchPublicFeed(url) {
       app.ports.retentionPolicyRequest.subscribe(function () { sendRetentionPolicy(); });
       sendRetentionPolicy();
     }
-    function pruneAllTargets(db, onDone) {
-      var seen = [];
-      var tx;
-      try {
-        tx = db.transaction(STORE, "readonly");
-      } catch (err) { onDone(0); return; }
-      var cursor;
-      try {
-        cursor = tx.objectStore(STORE).openCursor();
-      } catch (err) { onDone(0); return; }
-      cursor.onsuccess = function () {
-        var c = cursor.result;
-        if (c) {
-          var plain = vaultPlainRow(c.value);
-          seen.push({ key: c.primaryKey, target: plain.target, id: plain.id, at: plain.at });
-          c.continue();
-        } else {
-          pruneCollectedTargets(db, seen, onDone);
-        }
-      };
-      cursor.onerror = function () { onDone(0); };
-    }
-    function pruneCollectedTargets(db, seen, onDone) {
-      var policy = readRetentionPolicy();
-      var now = (typeof Date !== "undefined" && Date.now) ? Date.now() : NaN;
-      var byTarget = {};
-      seen.forEach(function (entry) {
-        if (!entry.target) return;
-        (byTarget[entry.target] = byTarget[entry.target] || []).push(entry);
-      });
-      var targets = Object.keys(byTarget);
-      if (targets.length === 0) { onDone(0); return; }
-      var tx;
-      try {
-        tx = db.transaction(STORE, "readwrite");
-      } catch (err) { onDone(0); return; }
-      var store = tx.objectStore(STORE);
-      var deleted = 0;
-      var finished = false;
-      function finish(count) {
-        if (finished) return;
-        finished = true;
-        onDone(count);
-      }
-      tx.oncomplete = function () { finish(deleted); };
-      tx.onerror = function () { finish(deleted); };
-      targets.forEach(function (target) {
-        var channelPolicy = { keep: retentionEffectiveKeep(policy, target) };
-        if (typeof policy.maxAgeDays === "number") channelPolicy.maxAgeDays = policy.maxAgeDays;
-        var prune = selectPruneIds(byTarget[target], channelPolicy, now);
-        var keyById = {};
-        byTarget[target].forEach(function (entry) { keyById[entry.id] = entry.key; });
-        prune.forEach(function (id) {
-          if (keyById[id] !== undefined) {
-            try { store.delete(keyById[id]); deleted += 1; } catch (err) {}
-          }
-        });
-      });
-    }
     if (app.ports.retentionPolicySave) {
-      app.ports.retentionPolicySave.subscribe(function (req) {
-        if (runtime) {
-          if (app.ports.retentionPolicyApplied) {
-            try { app.ports.retentionPolicyApplied.send({ saved: false, pruned: false }); } catch (err) { /* port gone */ }
-          }
-          return;
+      /* The private runtime's owner-scoped store applies its own policy;
+         this port never rewrites or prunes a vault. */
+      app.ports.retentionPolicySave.subscribe(function () {
+        if (app.ports.retentionPolicyApplied) {
+          try { app.ports.retentionPolicyApplied.send({ saved: false, pruned: false }); } catch (err) { /* port gone */ }
         }
-        var saved = false;
-        try {
-          var parsed = (req && typeof req.json === "string") ? JSON.parse(req.json) : null;
-          var safe = sanitizeRetentionPolicy(parsed);
-          var store = (typeof global.localStorage !== "undefined") ? global.localStorage : null;
-          if (store) {
-            store.setItem(RETENTION_POLICY_KEY, JSON.stringify(safe));
-            saved = true;
-          }
-        } catch (err) { saved = false; }
-        openVault(function (db) {
-          function receipt(pruned) {
-            if (!app.ports.retentionPolicyApplied) return;
-            try { app.ports.retentionPolicyApplied.send({ saved: saved, pruned: pruned }); } catch (err) {}
-          }
-          if (db === null) {
-            receipt(false);
-            return;
-          }
-          try {
-            pruneAllTargets(db, function (deleted) { receipt(deleted > 0); });
-          } catch (err) { receipt(false); }
-        });
       });
     }
     if (app.ports.appearanceStoreSceneMotion) {
@@ -5847,8 +4566,16 @@ function fetchPublicFeed(url) {
         try {
           var href = req && req.href ? String(req.href) : "";
           if (!href) return;
+          /* Setting href on a live anchor bypasses Elm's virtual-dom URL
+             filter, so this port enforces its own scheme allowlist: a
+             `javascript:` or `data:` href must never be clicked here. */
+          var parsed;
+          try {
+            parsed = new URL(href, (typeof location !== "undefined" && location.href) ? location.href : undefined);
+          } catch (err) { return; }
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:" && parsed.protocol !== "blob:") return;
           var anchor = document.createElement("a");
-          anchor.href = href;
+          anchor.href = parsed.href;
           anchor.download = req && req.name ? String(req.name) : "image";
           anchor.rel = "noopener noreferrer";
           anchor.target = "_blank";
@@ -5868,32 +4595,26 @@ function fetchPublicFeed(url) {
     });
 
     app.ports.vaultPut.subscribe(function (req) {
-      if (privateRuntimeRequired && !runtime) {
+      if (!runtime) {
         app.ports.vaultStored.send({ target: req && req.target || "", stored: 0 });
         return;
       }
-      if (runtime) {
-        var owner;
-        try { owner = runtime.ownerSnapshot(); } catch (_error) { owner = null; }
-        if (!owner || typeof req.ownerRef !== "string" || req.ownerRef !== owner.ownerRef
-          || req.accountGeneration !== owner.accountGeneration || req.connectionGeneration !== owner.connectionGeneration) {
-          app.ports.vaultStored.send({ target: req && req.target || "", stored: 0 });
-          return;
-        }
-        /* The runtime re-derives the current target policy and projects each
-           row into the owner-scoped v5 store. Elm's privacy label is ignored. */
-        Promise.resolve(runtime.vaultPut(req && Array.isArray(req.rows) ? req.rows : [])).then(function (result) {
-          app.ports.vaultStored.send({ target: req && req.target || "", stored: result && result.status === "ready" ? result.affected : 0 });
-        }, function () { app.ports.vaultStored.send({ target: req && req.target || "", stored: 0 }); });
+      var owner;
+      try { owner = runtime.ownerSnapshot(); } catch (_error) { owner = null; }
+      if (!owner || typeof req.ownerRef !== "string" || req.ownerRef !== owner.ownerRef
+        || req.accountGeneration !== owner.accountGeneration || req.connectionGeneration !== owner.connectionGeneration) {
+        app.ports.vaultStored.send({ target: req && req.target || "", stored: 0 });
         return;
       }
-      vaultPut(vault, req.rows, function (stored) {
-        app.ports.vaultStored.send({ target: req.target, stored: stored });
-      });
+      /* The runtime re-derives the current target policy and projects each
+         row into the owner-scoped v5 store. Elm's privacy label is ignored. */
+      Promise.resolve(runtime.vaultPut(req && Array.isArray(req.rows) ? req.rows : [])).then(function (result) {
+        app.ports.vaultStored.send({ target: req && req.target || "", stored: result && result.status === "ready" ? result.affected : 0 });
+      }, function () { app.ports.vaultStored.send({ target: req && req.target || "", stored: 0 }); });
     });
 
     app.ports.vaultGet.subscribe(function (req) {
-      if (privateRuntimeRequired && !runtime) {
+      if (!runtime) {
         app.ports.vaultRows.send(Object.assign({ target: req && req.target || "", rows: [], status: "unavailable", retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
         return;
       }
@@ -5915,16 +4636,12 @@ function fetchPublicFeed(url) {
         }, function () {
           app.ports.vaultRows.send(Object.assign({ target: target, rows: [], status: "unavailable", retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
         });
-        return;
       }
-      vaultGet(vault, req.target, req.limit, function (rows, status) {
-        app.ports.vaultRows.send(Object.assign({ target: req.target, rows: rows, status: status, retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
-      });
     });
 
     if (app.ports.vaultGetAround) {
       app.ports.vaultGetAround.subscribe(function (req) {
-        if (privateRuntimeRequired && !runtime) {
+        if (!runtime) {
           app.ports.vaultRowsAround.send(Object.assign({ target: req && req.target || "", at: req && Number.isFinite(req.at) ? req.at : 0, rows: [], status: "unavailable", retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
           return;
         }
@@ -5951,48 +4668,26 @@ function fetchPublicFeed(url) {
           }, function () {
             app.ports.vaultRowsAround.send(Object.assign({ target: target, at: at, rows: [], status: "unavailable", retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
           });
-          return;
         }
-        vaultGetAround(vault, req.target, req.at, req.limit, function (rows, status) {
-          app.ports.vaultRowsAround.send(Object.assign({ target: req.target, at: req.at, rows: rows, status: status, retentionScope: safeRetentionScope(null) }, historyRequestStamp(req)));
-        });
       });
     }
 
     if (app.ports.outboxQueue) {
       app.ports.outboxQueue.subscribe(function (req) {
-        if (privateRuntimeRequired && !runtime) {
-          if (app.ports.outboxQueueFailed) app.ports.outboxQueueFailed.send({ target: req && typeof req.target === "string" ? req.target : "" });
-          return;
-        }
-        if (runtime) {
-          if (app.ports.outboxQueueFailed) app.ports.outboxQueueFailed.send({ target: req && typeof req.target === "string" ? req.target : "" });
-          return;
-        }
-        outboxQueue(vault, req, function (entry) {
-          app.ports.outboxQueued.send(entry);
-        }, function (target) {
-          app.ports.outboxQueueFailed.send({ target: target });
-        });
+        /* The legacy v3 outbox is retired; the runtime journal owns
+           reconnect dispatch, so a queue request is always refused. */
+        if (app.ports.outboxQueueFailed) app.ports.outboxQueueFailed.send({ target: req && typeof req.target === "string" ? req.target : "" });
       });
     }
 
     if (app.ports.outboxFlush) {
-      app.ports.outboxFlush.subscribe(function (req) {
-        if (privateRuntimeRequired && !runtime) {
+      app.ports.outboxFlush.subscribe(function () {
+        if (!runtime) {
           if (app.ports.outboxFlushed) app.ports.outboxFlushed.send({ sent: [], uncertain: [], dropped: [], rows: [], sentLabels: [], waiting: 0, pruneFailed: 0, expiredPruneFailed: 0, admittedPruneFailed: 0, walkOk: false });
-          return;
         }
-        if (runtime) {
-          /* The legacy v3 queue is quarantined when the scoped runtime is
-             present. The runtime journal owns reconnect dispatch; never
-             report an empty legacy walk as a flush acknowledgement. */
-          return;
-        }
-        var labeled = !!(req && req.labeled);
-        outboxFlush(vault, socket, function (report) {
-          app.ports.outboxFlushed.send(report);
-        }, labeled);
+        /* With the runtime present the legacy v3 queue is quarantined: the
+           runtime journal owns reconnect dispatch; never report an empty
+           legacy walk as a flush acknowledgement. */
       });
     }
 
@@ -6046,7 +4741,7 @@ function fetchPublicFeed(url) {
 
     if (app.ports.vaultSearch) {
       app.ports.vaultSearch.subscribe(function (req) {
-        if (privateRuntimeRequired && !runtime) {
+        if (!runtime) {
           var unavailableSeq = req && Number.isSafeInteger(req.seq) ? req.seq : 0;
           try { app.ports.vaultSearched.send(Object.assign({ rows: [], status: "unavailable", seq: unavailableSeq, mode: req && req.mode || "exact", retentionScopes: [] }, historyRequestStamp(req))); } catch (_error) { /* port gone */ }
           return;
@@ -6071,120 +4766,28 @@ function fetchPublicFeed(url) {
           }, function () {
             try { app.ports.vaultSearched.send(Object.assign({ rows: [], status: "unavailable", seq: searchSeq, mode: searchMode, retentionScopes: [] }, historyRequestStamp(req))); } catch (_error) { /* port gone */ }
           });
-          return;
         }
-        var query = req && req.query ? String(req.query) : "";
-        var limit = req && req.limit ? req.limit : 80;
-        var seq = req && req.seq ? req.seq | 0 : 0;
-        var mode = req && req.mode === "semantic" ? "semantic" : req && req.mode === "hybrid" ? "hybrid" : "exact";
-        var scanOpts = {
-          limit: limit,
-          activeTarget: req ? req.activeTarget : null,
-          selfNick: req ? req.selfNick : null,
-          nowMs: req ? req.nowMs : undefined
-        };
-        vaultSearchMode(vault, query, mode, scanOpts, function (rows, status) {
-          try { app.ports.vaultSearched.send(Object.assign({ rows: rows, status: status, seq: seq, mode: mode, retentionScopes: [] }, historyRequestStamp(req))); } catch (err) { /* port gone */ }
-        });
       });
     }
 
     if (app.ports.vaultExportRequest) {
       app.ports.vaultExportRequest.subscribe(function () {
-        if (privateRuntimeRequired && !runtime) {
-          try { app.ports.vaultExported.send({ targets: 0, messages: 0 }); } catch (_error) { /* port gone */ }
-          return;
-        }
-        if (runtime) {
-          try { app.ports.vaultExported.send({ targets: 0, messages: 0 }); } catch (_error) { /* port gone */ }
-          return;
-        }
-        vaultExportAll(vault, function (snapshot) {
-          var targets = snapshot.targets.length;
-          var messages = 0;
-          snapshot.targets.forEach(function (entry) { messages += entry.messages.length; });
-          try {
-            var blob = new Blob([JSON.stringify(snapshot)], { type: "application/json" });
-            var url = URL.createObjectURL(blob);
-            var anchor = document.createElement("a");
-            anchor.href = url;
-            anchor.download = "onyx-vault-export.json";
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
-          } catch (err) {
-            // Download unsupported here: counts are still reported.
-          }
-          app.ports.vaultExported.send({ targets: targets, messages: messages });
-        });
+        /* The owner-scoped runtime vault has no plaintext export here. */
+        try { app.ports.vaultExported.send({ targets: 0, messages: 0 }); } catch (_error) { /* port gone */ }
       });
     }
 
-    /* Device history copy rows — dump the vault snapshot and hand the
-       rows back for Elm to scrub, tail-keep, and encode
-       (`buildDeviceHistoryCopy`). Row kinds are unknown vault-side, so
-       they ride along absent and Elm defaults them to `msg`. */
+    /* Device history copy rows: the owner-scoped runtime vault exposes no
+       plaintext dump, so the copy is always empty. */
     if (app.ports.deviceHistoryCopyRequest) {
       app.ports.deviceHistoryCopyRequest.subscribe(function (req) {
         var seq = (req && typeof req.seq === "number") ? req.seq : 0;
-        if (runtime) {
-          try { app.ports.deviceHistoryCopyRows.send({ seq: seq, exportedAt: "", json: "[]" }); } catch (_error) { /* port gone */ }
-          return;
-        }
-        vaultExportAll(vault, function (snapshot) {
-          try {
-            var targets = (snapshot.targets || []).map(function (entry) {
-              return {
-                target: String(entry.target || ""),
-                rows: (entry.messages || []).map(function (m) {
-                  return {
-                    id: String(m.id || ""),
-                    at: (typeof m.at === "number" && isFinite(m.at) ? m.at : 0),
-                    from: String(m.from || ""),
-                    body: String(m.body || "")
-                  };
-                })
-              };
-            });
-            app.ports.deviceHistoryCopyRows.send({
-              seq: seq,
-              exportedAt: String(snapshot.exportedAt || ""),
-              json: JSON.stringify(targets)
-            });
-          } catch (err) {
-            app.ports.deviceHistoryCopyRows.send({ seq: seq, exportedAt: "", json: "[]" });
-          }
-        });
+        try { app.ports.deviceHistoryCopyRows.send({ seq: seq, exportedAt: "", json: "[]" }); } catch (_error) { /* port gone */ }
       });
     }
 
-    /* Vault import picker: read an export file back as text. Parsing
-       and validation stay in Elm (`VaultImport.parseVaultExport`); the
-       merge reuses the normal `vaultPut` path. */
-    if (app.ports.vaultImportPick) {
-      app.ports.vaultImportPick.subscribe(function () {
-        if (runtime) return;
-        try {
-          var picker = document.createElement("input");
-          picker.type = "file";
-          picker.accept = "application/json,.json";
-          picker.onchange = function () {
-            var file = picker.files && picker.files[0];
-            if (!file) return;
-            var reader = new FileReader();
-            reader.onload = function () {
-              try {
-                app.ports.vaultImportFile.send({ json: String(reader.result || "") });
-              } catch (err) { /* port gone */ }
-            };
-            reader.onerror = function () { /* unreadable file imports nothing */ };
-            reader.readAsText(file);
-          };
-          picker.click();
-        } catch (err) { /* no DOM file picker here */ }
-      });
-    }
+    /* Vault import (`vaultImportPick`) is not wired: imported rows could
+       only land in the retired v3 store. */
 
     /* Upload picker + send wiring (bridge functions live at top
        level beside the node probe so smokes can drive them). */
@@ -6235,6 +4838,14 @@ function fetchPublicFeed(url) {
           sender = uploadSendFile(file, req ? req.endpoint : "", req ? req.fieldName : "file");
         }
         sender.then(function (outcome) {
+          /* Release the File on every settle. Elm has no resend from a
+             failed attachment (StagedFailed never returns to ready), so
+             holding a failed index would only pin its bytes until the
+             page closes. Drop the key when every file is released. */
+          if (pendingUploadFiles[key] === held && index >= 0 && index < held.length) {
+            held[index] = null;
+            if (held.every(function (entry) { return entry === null; })) delete pendingUploadFiles[key];
+          }
           try {
             app.ports.uploadDone.send({
               key: (req && req.key) || "",
@@ -6286,61 +4897,21 @@ function fetchPublicFeed(url) {
       });
     }
 
-    var e2ee = createE2ee();
-    wireE2ee(app, e2ee, function (line) {
-      socket.send(line);
-    }, runtime);
-
-    var rooms = createRoomCrypto();
-    wireRoom(app, rooms, runtime);
-
-    var groupControl = createGroupControlVerify();
-    wireGroupControl(app, groupControl, runtime);
-
-    var groupDirectory = createGroupDirectory();
-    wireGroupDirectory(app, groupDirectory, runtime);
-
-    var groupPublisher = createGroupPublisherIdentity({
-      ecdhPublicB64: function () { return e2ee.devicePublicB64(); }
-    });
-    wireGroupPublisher(app, groupPublisher, runtime);
+    /* DM, room and group crypto belong to the private runtime. These
+       wirings forward DM/room opens to it and refuse everything else
+       fail-closed; no key material is ever created on this side. */
+    wireE2ee(app, runtime);
+    wireRoom(app, runtime);
+    wireGroupControl(app);
+    wireGroupDirectory(app);
+    wireGroupPublisher(app);
 
     var attribution = createAttributionIdentity({});
     wireAttribution(app, attribution);
 
-    if (!runtime) {
-      var webPush = createWebPush({
-        sendLine: function (line) {
-          if (socket.isOpen()) {
-            socket.send(line);
-            return true;
-          }
-          return false;
-        },
-        socketOpen: function () { return socket.isOpen(); }
-      });
-      wireWebPush(app, webPush);
-    }
-
-    /* Binary media plane: prebuilt datagrams out, socket bytes in
-       (Elm validates the Cadence header before the engine sees them).
-       `socket` here is the connectSocket facade; the live check reads
-       through it so reconnects need no rewiring. */
-    if (!runtime) {
-      var mediaBinary = createMediaBinary({
-        socket: function () { return socket.rawSocket ? socket.rawSocket() : null; },
-        engine: voiceEngine
-      });
-      wireMediaBinary(app, mediaBinary);
-    }
-
-    var groupWelcome = createGroupWelcome({
-      devicePrivateKey: function () {
-        return e2ee.deviceKeys().then(function (keys) { return keys ? keys.privateKey : null; });
-      },
-      roomProvision: function (room, epoch, raw) { return rooms.provisionRoomKey(room, epoch, raw); }
-    });
-    wireGroupWelcome(app, groupWelcome, runtime);
+    /* Web push and the binary media plane are not wired here: the runtime
+       owns the socket they would need. */
+    wireGroupWelcome(app);
     return true;
   }
 
@@ -6438,30 +5009,12 @@ function fetchPublicFeed(url) {
     });
   }
 
-  /* ── Mooring DM crypto (WebCrypto ECDH + HKDF + AES-GCM) ────────────
-     Ports-side half of the DmCipher slice: device keys in their own
-     `onyx-keys` IndexedDB (never the history vault), TOFU pins in
-     `onyx-key-pins`, trust-gated seal/open with open-then-pin on
-     receive and pin-then-seal on send. Every failure resolves to
-     nothing-sent / stays-locked — never plaintext. Pure envelope
-     structure lives in Elm (`DmCipher`); only secret bytes live here.
-     `createE2ee` takes injectable stores so node can smoke-test the
-     full seal/open interop with in-memory stores. */
+  /* ── Device key store (`onyx-keys` IndexedDB) ───────────────────────
+     Holds only the per-owner account-attribution signing keys below. DM,
+     room and group keys live in the private runtime, never here. */
 
   var E2EE_KEYS_DB = "onyx-keys";
   var E2EE_KEYS_STORE = "device";
-  var E2EE_KEY_ID = "dm-v1";
-  var E2EE_PINS_DB = "onyx-key-pins";
-  var E2EE_PINS_STORE = "pins";
-  var E2EE_CURVE = "P-256";
-  var E2EE_HKDF_SALT = "onyx-dm-v1";
-  var E2EE_NONCE_BYTES = 12;
-  var E2EE_MIN_BODY_BYTES = 28;
-  var E2EE_MAX_SEALS = 16;
-  var E2EE_SHARED_CACHE_CAP = 64;
-  var E2EE_ENVELOPE_PREFIX = "ONYXDM1 ";
-  var E2EE_MULTI_PREFIX = "ONYXDMN1 ";
-  var E2EE_SAFETY_LABEL = "onyx-safety-v1";
 
   function e2eeOpenDb(name, store, onReady) {
     if (!("indexedDB" in global)) {
@@ -6537,634 +5090,12 @@ function fetchPublicFeed(url) {
     };
   }
 
-  function e2eeFromB64url(text) {
-    if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return null;
-    try {
-      var b64 = text.replace(/-/g, "+").replace(/_/g, "/");
-      b64 += "====".slice(b64.length % 4 === 0 ? 4 : b64.length % 4);
-      var raw = atob(b64);
-      var out = new Uint8Array(raw.length);
-      for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-      return out;
-    } catch (err) {
-      return null;
-    }
-  }
-
-  function e2eeToB64url(bytes) {
-    var bin = "";
-    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  }
-
-  /* Structural peer-key check: strict b64url to a 65-byte 0x04 SEC1 point.
-     Curve membership is still verified by importKey/deriveBits. */
-  function e2eeValidPeerKey(key) {
-    var raw = e2eeFromB64url(String(key).trim());
-    return raw !== null && raw.length === 65 && raw[0] === 0x04;
-  }
-
-  function e2eeNormalizeKeys(keys) {
-    var seen = {};
-    var out = [];
-    (keys || []).forEach(function (raw) {
-      var key = String(raw).trim();
-      if (!key || seen[key] || !e2eeValidPeerKey(key)) return;
-      seen[key] = true;
-      if (out.length < E2EE_MAX_SEALS) out.push(key);
-    });
-    return out;
-  }
-
-  function e2eeEncodeMulti(bodies) {
-    if (bodies.length === 0 || bodies.length > E2EE_MAX_SEALS) return null;
-    var total = 2;
-    for (var i = 0; i < bodies.length; i++) {
-      if (bodies[i].length < E2EE_MIN_BODY_BYTES || bodies[i].length > 0xffff) return null;
-      total += 2 + bodies[i].length;
-    }
-    var out = new Uint8Array(total);
-    var view = new DataView(out.buffer);
-    view.setUint16(0, bodies.length, false);
-    var offset = 2;
-    bodies.forEach(function (body) {
-      view.setUint16(offset, body.length, false);
-      offset += 2;
-      out.set(body, offset);
-      offset += body.length;
-    });
-    return out;
-  }
-
-  function e2eeDecodeMulti(packed) {
-    if (packed.length < 2) return null;
-    var view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
-    var count = view.getUint16(0, false);
-    if (count === 0 || count > E2EE_MAX_SEALS) return null;
-    var bodies = [];
-    var offset = 2;
-    for (var i = 0; i < count; i++) {
-      if (offset + 2 > packed.length) return null;
-      var len = view.getUint16(offset, false);
-      offset += 2;
-      if (len < E2EE_MIN_BODY_BYTES || offset + len > packed.length) return null;
-      bodies.push(packed.slice(offset, offset + len));
-      offset += len;
-    }
-    if (offset !== packed.length) return null;
-    return bodies;
-  }
-
-  function e2eeSafetyGroups(digest, count) {
-    var groups = [];
-    for (var g = 0; g < count; g++) {
-      var v = 0;
-      for (var i = 0; i < 5; i++) v = v * 256 + digest[g * 5 + i];
-      groups.push(String(v % 100000).padStart(5, "0"));
-    }
-    return groups.join(" ");
-  }
-
-  function createE2ee(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var keyStore = deps.keyStore || idbKV(E2EE_KEYS_DB, E2EE_KEYS_STORE);
-    var pinStore = deps.pinStore || idbKV(E2EE_PINS_DB, E2EE_PINS_STORE);
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-    var TextDec = deps.TextDecoder || global.TextDecoder;
-    var rand = deps.random || function (n) {
-      var bytes = new Uint8Array(n);
-      global.crypto.getRandomValues(bytes);
-      return bytes;
-    };
-    var sharedCache = new Map();
-    var deviceCache = null;
-    var pinChains = {};
-
-    function usable() {
-      return !!subtle && !!TextEnc && !!TextDec;
-    }
-
-    function exactUsages(actual, expected) {
-      if (actual.length !== expected.length) return false;
-      return expected.every(function (u) { return actual.indexOf(u) !== -1; });
-    }
-
-    function validPrivateUsages(usages) {
-      return exactUsages(usages, ["deriveBits"]) || exactUsages(usages, ["deriveKey", "deriveBits"]);
-    }
-
-    function equalBytes(a, b) {
-      if (a.byteLength !== b.byteLength) return false;
-      var x = new Uint8Array(a);
-      var y = new Uint8Array(b);
-      var diff = 0;
-      for (var i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-      return diff === 0;
-    }
-
-    function exportPublicB64(pair) {
-      return subtle.exportKey("raw", pair.publicKey).then(function (raw) {
-        return e2eeToB64url(new Uint8Array(raw));
-      });
-    }
-
-    function validateStoredPair(value) {
-      if (!value || typeof value !== "object" || typeof CryptoKey === "undefined") return Promise.resolve(null);
-      var priv = value.privateKey;
-      var pub = value.publicKey;
-      if (!(priv instanceof CryptoKey) || !(pub instanceof CryptoKey)) return Promise.resolve(null);
-      if (priv.type !== "private" || pub.type !== "public" || priv.extractable) return Promise.resolve(null);
-      if (priv.algorithm.name !== "ECDH" || pub.algorithm.name !== "ECDH") return Promise.resolve(null);
-      if (priv.algorithm.namedCurve !== E2EE_CURVE || pub.algorithm.namedCurve !== E2EE_CURVE) return Promise.resolve(null);
-      if (!validPrivateUsages(priv.usages) || !exactUsages(pub.usages, [])) return Promise.resolve(null);
-      return exportPublicB64({ publicKey: pub }).then(function (pubB64) {
-        if (!e2eeValidPeerKey(pubB64)) return null;
-        return subtle.generateKey({ name: "ECDH", namedCurve: E2EE_CURVE }, false, ["deriveBits"]).then(function (witness) {
-          return Promise.all([
-            subtle.deriveBits({ name: "ECDH", public: witness.publicKey }, priv, 256),
-            subtle.deriveBits({ name: "ECDH", public: pub }, witness.privateKey, 256)
-          ]).then(function (pair) {
-            return equalBytes(pair[0], pair[1]) ? { privateKey: priv, publicKey: pub } : null;
-          });
-        });
-      }).catch(function () { return null; });
-    }
-
-    /* The device key pair, created on first use. Null when E2EE is
-       unavailable — and an ephemeral-only key is never exposed, so a
-       failed persist cannot silently orphan sealed history. */
-    function deviceKeys() {
-      if (deviceCache) return deviceCache;
-      var pending = keyStore.get(E2EE_KEY_ID).then(function (stored) {
-        // undefined = unreadable store: fail closed, never generate.
-        // null = absent: generate below. A corrupt row is never
-        // treated as absence — it fails closed instead of silently
-        // rotating the device identity.
-        if (stored === undefined) return { tag: "unreadable" };
-        if (stored === null) return { tag: "absent" };
-        return validateStoredPair(stored).then(function (valid) {
-          return valid ? { tag: "pair", pair: valid } : { tag: "invalid" };
-        });
-      }).then(function (existing) {
-        if (existing.tag === "pair") return existing.pair;
-        if (existing.tag !== "absent") return null;
-        return subtle.generateKey({ name: "ECDH", namedCurve: E2EE_CURVE }, false, ["deriveBits"]).then(function (kp) {
-          return keyStore.set(E2EE_KEY_ID, kp).then(function (ok) {
-            if (!ok) return null;
-            return keyStore.get(E2EE_KEY_ID).then(function (durable) {
-              if (durable === undefined) return null;
-              return validateStoredPair(durable);
-            });
-          });
-        });
-      }).catch(function () { return null; });
-      deviceCache = pending.then(function (keys) {
-        // Do not permanently cache a hard failure: a transient abort
-        // must not freeze the tab into "no E2EE" after recovery.
-        if (keys === null) deviceCache = null;
-        return keys;
-      });
-      return deviceCache;
-    }
-
-    function rememberShared(peerB64, promise) {
-      if (sharedCache.has(peerB64)) sharedCache.delete(peerB64);
-      sharedCache.set(peerB64, promise);
-      while (sharedCache.size > E2EE_SHARED_CACHE_CAP) {
-        var oldest = sharedCache.keys().next().value;
-        if (oldest === undefined) break;
-        sharedCache.delete(oldest);
-      }
-    }
-
-    function sharedKeyWith(peerB64) {
-      var cached = sharedCache.get(peerB64);
-      if (cached) {
-        rememberShared(peerB64, cached);
-        return cached;
-      }
-      if (!e2eeValidPeerKey(peerB64)) return Promise.resolve(null);
-      var p = deviceKeys().then(function (mine) {
-        if (!mine) return null;
-        return exportPublicB64(mine).then(function (myB64) {
-          var peerRaw = e2eeFromB64url(peerB64);
-          if (!peerRaw) return null;
-          return subtle.importKey("raw", peerRaw, { name: "ECDH", namedCurve: E2EE_CURVE }, false, []).then(function (peerKey) {
-            return subtle.deriveBits({ name: "ECDH", public: peerKey }, mine.privateKey, 256);
-          }).then(function (sharedBits) {
-            return subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]);
-          }).then(function (hkdfKey) {
-            var pair = [myB64, peerB64].sort();
-            var info = new TextEnc().encode("onyx-dm:" + pair[0] + ":" + pair[1]);
-            var salt = new TextEnc().encode(E2EE_HKDF_SALT);
-            return subtle.deriveKey(
-              { name: "HKDF", hash: "SHA-256", salt: salt, info: info },
-              hkdfKey,
-              { name: "AES-GCM", length: 256 },
-              false,
-              ["encrypt", "decrypt"]
-            );
-          });
-        });
-      }).catch(function () { return null; });
-      rememberShared(peerB64, p);
-      p.then(function (key) {
-        if (key === null && sharedCache.get(peerB64) === p) sharedCache.delete(peerB64);
-      });
-      return p;
-    }
-
-    function sealBodyFor(peerB64, plaintext) {
-      return sharedKeyWith(peerB64).then(function (key) {
-        if (!key) return null;
-        var nonce = rand(E2EE_NONCE_BYTES);
-        var data = new TextEnc().encode(plaintext);
-        return subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, data).then(function (ct) {
-          var body = new Uint8Array(E2EE_NONCE_BYTES + ct.byteLength);
-          body.set(nonce, 0);
-          body.set(new Uint8Array(ct), E2EE_NONCE_BYTES);
-          return body;
-        }).catch(function () { return null; });
-      });
-    }
-
-    function openBodyFrom(peerB64, body) {
-      if (body.length < E2EE_MIN_BODY_BYTES) return Promise.resolve(null);
-      return sharedKeyWith(peerB64).then(function (key) {
-        if (!key) return null;
-        return subtle.decrypt(
-          { name: "AES-GCM", iv: body.slice(0, E2EE_NONCE_BYTES) },
-          key,
-          body.slice(E2EE_NONCE_BYTES)
-        ).then(function (pt) {
-          return new TextDec().decode(pt);
-        }).catch(function () { return null; });
-      });
-    }
-
-    function openEnvelope(peerB64, envelope) {
-      if (envelope.indexOf(E2EE_MULTI_PREFIX) === 0) {
-        var packed = e2eeFromB64url(envelope.slice(E2EE_MULTI_PREFIX.length));
-        var bodies = packed && e2eeDecodeMulti(packed);
-        if (!bodies) return Promise.resolve(null);
-        var chain = Promise.resolve(null);
-        bodies.forEach(function (body) {
-          chain = chain.then(function (found) {
-            if (found !== null) return found;
-            return openBodyFrom(peerB64, body);
-          });
-        });
-        return chain;
-      }
-      var offset = -1;
-      if (envelope.indexOf(E2EE_MULTI_PREFIX) === 0) offset = E2EE_MULTI_PREFIX.length;
-      else if (envelope.indexOf(E2EE_ENVELOPE_PREFIX) === 0) offset = E2EE_ENVELOPE_PREFIX.length;
-      if (offset < 0) return Promise.resolve(null);
-      var single = e2eeFromB64url(envelope.slice(offset));
-      if (!single) return Promise.resolve(null);
-      return openBodyFrom(peerB64, single);
-    }
-
-    /* ── TOFU pins (legacy single-key or {"v":1,"k":[...]} multi-pin) ── */
-
-    function acctKey(account) {
-      return String(account).toLowerCase();
-    }
-
-    /* Canonical device-memory owner key (`JSON.stringify([serverUrl,
-       identity])`, mirroring `deviceMemoryOwnerKey`: nonempty server ≤
-       2048 chars and identity ≤ 256 chars, both unpadded, identity
-       lowercased). Anything else is not an owner. */
-    function ownerKeyOf(owner) {
-      if (!owner || typeof owner !== "object") return null;
-      var server = owner.serverUrl;
-      var identity = owner.identity;
-      if (typeof server !== "string" || typeof identity !== "string") return null;
-      if (server.length === 0 || server.length > 2048 || server !== server.trim()) return null;
-      if (identity.length === 0 || identity.length > 256 || identity !== identity.trim()) return null;
-      return JSON.stringify([server, identity.toLowerCase()]);
-    }
-
-    /* Pin record key (mirroring the oracle `pinRecordKey`): per-owner
-       namespaced so two local accounts never share TOFU pins for one
-       peer nick. Absent owner keeps the legacy peer-only key; an
-       invalid owner fails closed (null → unavailable/locked). */
-    function pinRecordKey(account, owner) {
-      var peer = acctKey(account);
-      if (owner === undefined || owner === null) return peer;
-      var ownerKey = ownerKeyOf(owner);
-      return ownerKey ? JSON.stringify([ownerKey, peer]) : null;
-    }
-
-    function parsePinnedKeys(raw) {
-      if (raw === null || raw === undefined) return null;
-      if (e2eeValidPeerKey(raw)) return [raw];
-      if (raw.indexOf('{"v":1,"k":') !== 0 && raw.indexOf("{") !== 0) return null;
-      try {
-        var parsed = JSON.parse(raw);
-        if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.k)) return null;
-        var keys = e2eeNormalizeKeys(parsed.k.filter(function (e) { return typeof e === "string"; }));
-        return keys.length > 0 ? keys : null;
-      } catch (err) {
-        return null;
-      }
-    }
-
-    function withPinChain(recordKey, fn) {
-      var tail = pinChains[recordKey] || Promise.resolve();
-      var next = tail.then(fn, fn);
-      pinChains[recordKey] = next.catch(function () {});
-      return next;
-    }
-
-    function keyStatus(account, presentedKeys, owner) {
-      var keys = e2eeNormalizeKeys(presentedKeys);
-      if (keys.length === 0) return Promise.resolve("unreadable");
-      var recordKey = pinRecordKey(account, owner);
-      if (!recordKey) return Promise.resolve("unreadable");
-      return pinStore.get(recordKey).then(function (raw) {
-        if (raw === undefined) return "unreadable";
-        if (raw === null) return "first-use";
-        var pinned = parsePinnedKeys(raw);
-        if (!pinned || pinned.length === 0) return "changed";
-        var set = {};
-        pinned.forEach(function (k) { set[k] = true; });
-        for (var i = 0; i < keys.length; i++) {
-          if (!set[keys[i]]) return "changed";
-        }
-        return "unchanged";
-      }).catch(function () { return "unreadable"; });
-    }
-
-    /* Trust-gated multi-device seal. Only `sealed` puts ciphertext on
-       the wire; changed keys and every failure yield nothing. */
-    function sealToDevices(account, presentedKeys, plaintext, owner) {
-      var keys = e2eeNormalizeKeys(presentedKeys);
-      if (keys.length === 0 || !usable()) return Promise.resolve({ status: "unavailable" });
-      var recordKey = pinRecordKey(account, owner);
-      if (!recordKey) return Promise.resolve({ status: "unavailable" });
-      return withPinChain("seal:" + recordKey, function () {
-        return keyStatus(account, keys, owner).then(function (verdict) {
-          if (verdict === "unreadable") return { status: "unavailable" };
-          if (verdict === "changed") {
-            return pinStore.get(recordKey).then(function (raw) {
-              var pinned = parsePinnedKeys(raw === undefined ? null : raw);
-              return { status: "key-changed", pinnedKey: (pinned && pinned[0]) || "" };
-            });
-          }
-          var pin =
-            verdict === "first-use"
-              ? pinStore.set(
-                  recordKey,
-                  keys.length === 1 ? keys[0] : JSON.stringify({ v: 1, k: keys })
-                )
-              : Promise.resolve(true);
-          return pin.then(function (ok) {
-            if (!ok) return { status: "unavailable" };
-            var chain = Promise.resolve([]);
-            keys.forEach(function (key) {
-              chain = chain.then(function (bodies) {
-                if (bodies === null) return null;
-                return sealBodyFor(key, plaintext).then(function (body) {
-                  if (!body) return null;
-                  bodies.push(body);
-                  return bodies;
-                });
-              });
-            });
-            return chain.then(function (bodies) {
-              if (!bodies) return { status: "unavailable" };
-              if (bodies.length === 1) {
-                return { status: "sealed", envelope: E2EE_ENVELOPE_PREFIX + e2eeToB64url(bodies[0]) };
-              }
-              var packed = e2eeEncodeMulti(bodies);
-              if (!packed) return { status: "unavailable" };
-              return { status: "sealed", envelope: E2EE_MULTI_PREFIX + e2eeToB64url(packed) };
-            });
-          });
-        });
-      });
-    }
-
-    /* Trust-gated open with open-then-pin: on first contact we decrypt
-       FIRST and pin only after a successful GCM auth, so a forged key
-       that never sealed anything can never occupy the pin slot. */
-    function openFrom(account, presentedKey, envelope, owner) {
-      if (envelope.indexOf(E2EE_ENVELOPE_PREFIX) !== 0 && envelope.indexOf(E2EE_MULTI_PREFIX) !== 0) {
-        return Promise.resolve({ status: "locked", reason: "undecryptable" });
-      }
-      if (!e2eeValidPeerKey(presentedKey) || !usable()) {
-        return Promise.resolve({ status: "locked", reason: "unavailable" });
-      }
-      var recordKey = pinRecordKey(account, owner);
-      if (!recordKey) return Promise.resolve({ status: "locked", reason: "unavailable" });
-      return withPinChain("open:" + recordKey, function () {
-        return keyStatus(account, [presentedKey], owner).then(function (verdict) {
-          if (verdict === "unreadable") return { status: "locked", reason: "unavailable" };
-          if (verdict === "changed") return { status: "locked", reason: "key-changed" };
-          return openEnvelope(presentedKey, envelope).then(function (plaintext) {
-            if (plaintext === null || plaintext === undefined) {
-              return { status: "locked", reason: "undecryptable" };
-            }
-            if (verdict === "first-use") {
-              return pinStore.set(recordKey, String(presentedKey).trim()).then(function (ok) {
-                if (!ok) return { status: "locked", reason: "unavailable" };
-                return { status: "opened", plaintext: plaintext };
-              });
-            }
-            return { status: "opened", plaintext: plaintext };
-          });
-        });
-      });
-    }
-
-    function safetyFor(localB64, peerKeys) {
-      var peers = e2eeNormalizeKeys(peerKeys);
-      if (!e2eeValidPeerKey(localB64) || peers.length === 0 || !usable()) {
-        return Promise.resolve(null);
-      }
-      var sorted = [String(localB64).trim()].concat(peers).sort();
-      var material = new TextEnc().encode(E2EE_SAFETY_LABEL + "\x00" + sorted.join("\x00"));
-      return subtle.digest("SHA-512", material).then(function (digest) {
-        return e2eeSafetyGroups(new Uint8Array(digest).slice(0, 60), 12);
-      }).catch(function () { return null; });
-    }
-
-    function registryId(publicB64) {
-      if (!e2eeValidPeerKey(publicB64)) return Promise.resolve(null);
-      var raw = e2eeFromB64url(String(publicB64).trim());
-      return subtle.digest("SHA-256", raw).then(function (digest) {
-        return "web-" + e2eeToB64url(new Uint8Array(digest)).slice(0, 20);
-      }).catch(function () { return null; });
-    }
-
-    function publishKeys(sendLine) {
-      return deviceKeys().then(function (keys) {
-        if (!keys) return false;
-        return exportPublicB64(keys).then(function (pub) {
-          sendLine("METADATA * SET ocean.dm-key " + pub);
-          sendLine("METADATA * SET ocean.dm-keys " + pub);
-          return true;
-        });
-      }).catch(function () { return false; });
-    }
-
-    return {
-      deviceKeys: deviceKeys,
-      devicePublicB64: function () {
-        return deviceKeys().then(function (keys) {
-          if (!keys) return null;
-          return exportPublicB64(keys);
-        });
-      },
-      sealToDevices: sealToDevices,
-      openFrom: openFrom,
-      safetyFor: safetyFor,
-      registryId: registryId,
-      publishKeys: publishKeys
-    };
-  }
-
-  /* ── Group device publisher identity (ODD1 projection) ───────────────
-     Ports-side half of the publisher slice: the Ed25519 `sign-v1` pair
-     lives in `onyx-keys`/`device` next to the ECDH `dm-v1` pair (never
-     the history vault); the private half never leaves WebCrypto. Only
-     public bytes plus the derived `ogc1-…` id cross into Elm, where
-     `GroupPublisher` rebuilds the ODD1 record through its codec and
-     verifies before sending `E2EEKEY ADD`. Mirrors
-     `src/lib/e2ee/deviceSign.ts` (read-or-generate+persist; a corrupt
-     row fails closed and never rotates the identity) and
-     `src/lib/e2ee/groupDeviceIdentity.ts` (projection only — this
-     module never mints a third identity; each pair is created once by
-     its owner). Takes injectable stores so node can smoke-test
-     projection + derivation deterministically. */
-
-  var GROUP_SIGN_KEY_ID = "sign-v1";
-  var GROUP_ID_DOMAIN = "ONYX-OGC1-DEVICE-ID-v1";
-  var GROUP_SIGN_BYTES = 32;
-  var GROUP_ENC_BYTES = 65;
-  var GROUP_PUBLISH_RETRY_MS = 2000;
-
-  function groupPublisherPackEntry(signer, enc) {
-    // ODD1 binary: "ODD1" magic + 0x01 suite + 32B signer + 65B key.
-    var raw = new Uint8Array(4 + 1 + GROUP_SIGN_BYTES + GROUP_ENC_BYTES);
-    raw[0] = 0x4f; raw[1] = 0x44; raw[2] = 0x44; raw[3] = 0x31;
-    raw[4] = 0x01;
-    raw.set(signer, 5);
-    raw.set(enc, 5 + GROUP_SIGN_BYTES);
-    return raw;
-  }
-
-  function createGroupPublisherIdentity(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var keyStore = deps.keyStore || idbKV(E2EE_KEYS_DB, E2EE_KEYS_STORE);
-    var ecdhPublicB64 = deps.ecdhPublicB64 || null;
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-    var rand = deps.random || function (n) {
-      var bytes = new Uint8Array(n);
-      global.crypto.getRandomValues(bytes);
-      return bytes;
-    };
-
-    function usable() {
-      return !!subtle && !!TextEnc && typeof CryptoKey !== "undefined";
-    }
-
-    function validSigningPair(value) {
-      if (!value || typeof value !== "object") return Promise.resolve(null);
-      var priv = value.privateKey;
-      var pub = value.publicKey;
-      if (!(priv instanceof CryptoKey) || !(pub instanceof CryptoKey)) return Promise.resolve(null);
-      if (priv.type !== "private" || pub.type !== "public" || priv.extractable) return Promise.resolve(null);
-      if (priv.algorithm.name !== "Ed25519" || pub.algorithm.name !== "Ed25519") return Promise.resolve(null);
-      if (priv.usages.indexOf("sign") === -1 || pub.usages.indexOf("verify") === -1) return Promise.resolve(null);
-      return subtle.exportKey("raw", pub).then(function (raw) {
-        var bytes = new Uint8Array(raw);
-        if (bytes.length !== GROUP_SIGN_BYTES) return null;
-        var nonzero = 0;
-        for (var i = 0; i < bytes.length; i++) nonzero |= bytes[i];
-        if (nonzero === 0) return null;
-        // Liveness probe: the stored private half must sign for its public.
-        var challenge = rand(32);
-        return subtle.sign("Ed25519", priv, challenge).then(function (sig) {
-          return subtle.verify("Ed25519", pub, sig, challenge).then(function (ok) {
-            return ok ? { privateKey: priv, publicKey: pub, publicRaw: bytes } : null;
-          });
-        });
-      }).catch(function () { return null; });
-    }
-
-    function signingPublic() {
-      return keyStore.get(GROUP_SIGN_KEY_ID).then(function (stored) {
-        // undefined = unreadable store: fail closed, never generate.
-        // null = absent: generate below. A corrupt row is never treated
-        // as absence — it fails closed instead of silently rotating the
-        // device identity.
-        if (stored === undefined) return null;
-        if (stored === null) {
-          return subtle.generateKey("Ed25519", false, ["sign", "verify"]).then(function (kp) {
-            return keyStore.set(GROUP_SIGN_KEY_ID, kp).then(function (ok) {
-              if (!ok) return null;
-              return keyStore.get(GROUP_SIGN_KEY_ID).then(function (durable) {
-                if (durable === undefined || durable === null) return null;
-                return validSigningPair(durable).then(function (valid) {
-                  return valid ? valid.publicRaw : null;
-                });
-              });
-            });
-          });
-        }
-        return validSigningPair(stored).then(function (valid) {
-          return valid ? valid.publicRaw : null;
-        });
-      }).catch(function () { return null; });
-    }
-
-    function deriveDeviceId(signer, enc) {
-      var domain = new TextEnc().encode(GROUP_ID_DOMAIN);
-      var pack = groupPublisherPackEntry(signer, enc);
-      var material = new Uint8Array(domain.length + 1 + pack.length);
-      material.set(domain, 0);
-      material[domain.length] = 0;
-      material.set(pack, domain.length + 1);
-      return subtle.digest("SHA-256", material).then(function (digest) {
-        return "ogc1-" + e2eeToB64url(new Uint8Array(digest)).slice(0, 22);
-      }).catch(function () { return null; });
-    }
-
-    function project() {
-      if (!usable()) return Promise.resolve(null);
-      var encP = ecdhPublicB64 ? ecdhPublicB64() : Promise.resolve(null);
-      return Promise.all([signingPublic(), encP]).then(function (parts) {
-        var signer = parts[0];
-        var enc = parts[1] ? e2eeFromB64url(String(parts[1]).trim()) : null;
-        if (!signer || !enc) return null;
-        // Structural shape only; curve membership is enforced ports-side
-        // at derivation-trust time, like the oracle's decode gate.
-        if (enc.length !== GROUP_ENC_BYTES || enc[0] !== 0x04) return null;
-        return deriveDeviceId(signer, enc).then(function (deviceId) {
-          if (!deviceId) return null;
-          return {
-            signerPub: e2eeToB64url(signer),
-            encryptionPub: e2eeToB64url(enc),
-            deviceId: deviceId
-          };
-        });
-      }).catch(function () { return null; });
-    }
-
-    return {
-      project: project,
-      deriveDeviceId: deriveDeviceId
-    };
-  }
-
   /* ── Account-attribution identity (IDENTITY ADD / RESIDENCE) ─────────
-     Ports-side half of the attribution slice: the SAME Ed25519 `sign-v1`
-     pair the group publisher reads (one device identity — this module
-     never mints a second pair), the two daemon transcripts byte-matched
+     Ports-side half of the attribution slice: one non-extractable
+     Ed25519 pair per (server, account) owner, stored under
+     `sign-v1:<sha256(ownerKey)>` so identities on different accounts or
+     servers cannot be linked (the legacy device-wide `sign-v1` row is
+     left in place and never read), the two daemon transcripts byte-matched
      to `src/lib/e2ee/deviceSign.ts`, and the owner-scoped
      `onyx:attribution-enrolled` localStorage marker mirroring
      `src/lib/irc/attribution.ts` (legacy ownerless
@@ -7282,8 +5213,27 @@ function fetchPublicFeed(url) {
       }).catch(function () { return null; });
     }
 
-    function signingKeys() {
-      return keyStore.get(ATTRIBUTION_SIGN_KEY_ID).then(function (stored) {
+    /* One signing key per (server, account) owner, so a server that
+       advertises ACCOUNTRESIDENCE cannot link two accounts (or the same
+       device on two servers) by a shared public key or label. The row id
+       hashes the owner so the store never holds the account in clear. */
+    function signKeyId(serverUrl, account) {
+      var ownerKey = attributionOwnerKey(serverUrl, account);
+      if (!ownerKey || !subtle || !TextEnc) return Promise.resolve(null);
+      return subtle.digest("SHA-256", new TextEnc().encode(ownerKey)).then(function (digest) {
+        return ATTRIBUTION_SIGN_KEY_ID + ":" + attributionToHex(new Uint8Array(digest));
+      }).catch(function () { return null; });
+    }
+
+    function signingKeys(serverUrl, account) {
+      return signKeyId(serverUrl, account).then(function (keyId) {
+        if (!keyId) return null;
+        return signingKeysAt(keyId);
+      }).catch(function () { return null; });
+    }
+
+    function signingKeysAt(keyId) {
+      return keyStore.get(keyId).then(function (stored) {
         // undefined = unreadable store: fail closed, never generate.
         // null = absent: generate once, persist, re-read. A corrupt row
         // is never treated as absence — it fails closed instead of
@@ -7291,9 +5241,9 @@ function fetchPublicFeed(url) {
         if (stored === undefined) return null;
         if (stored === null) {
           return subtle.generateKey("Ed25519", false, ["sign", "verify"]).then(function (kp) {
-            return keyStore.set(ATTRIBUTION_SIGN_KEY_ID, kp).then(function (ok) {
+            return keyStore.set(keyId, kp).then(function (ok) {
               if (!ok) return null;
-              return keyStore.get(ATTRIBUTION_SIGN_KEY_ID).then(function (durable) {
+              return keyStore.get(keyId).then(function (durable) {
                 if (durable === undefined || durable === null) return null;
                 return validSigningPair(durable).then(function (valid) {
                   if (!valid) return null;
@@ -7381,7 +5331,7 @@ function fetchPublicFeed(url) {
       var account = req.account;
       var nodeHex = req.nodeHex;
       var gen = req.gen;
-      return signingKeys().then(function (keys) {
+      return signingKeys(serverUrl, account).then(function (keys) {
         if (!keys) return null;
         var publicHex = attributionToHex(keys.publicRaw);
         var label = "onyx-" + publicHex.slice(0, 16);
@@ -7416,7 +5366,7 @@ function fetchPublicFeed(url) {
       var gen = req.gen;
       var message = buildResidenceMessage(account, nodeHex, epoch, expiryMs);
       if (!message) return Promise.resolve(null);
-      return signingKeys().then(function (keys) {
+      return signingKeys(req.serverUrl, account).then(function (keys) {
         if (!keys) return null;
         return signMessage(keys, message).then(function (sig) {
           if (!sig) return null;
@@ -7441,7 +5391,8 @@ function fetchPublicFeed(url) {
       confirmEnrolled: confirmEnrolled,
       buildIdentityTranscript: buildIdentityTranscript,
       buildResidenceMessage: buildResidenceMessage,
-      enrolledKey: enrolledKey
+      enrolledKey: enrolledKey,
+      signKeyId: signKeyId
     };
   }
 
@@ -7471,1625 +5422,130 @@ function fetchPublicFeed(url) {
     }
   }
 
-  /* ── Web-push subscription (WEBPUSH SUBSCRIBE/UNSUBSCRIBE) ───────────
-     Ports-side half of the push slice: ServiceWorker PushManager
-     subscribe/unsubscribe, the notification permission prompt (enable
-     only — recovery never prompts), the owner/intent localStorage
-     markers, and the SUBSCRIBE/UNSUBSCRIBE lines, sent only while the
-     socket is open (mirroring `sendRaw` false-on-closed). Elm
-     (`Push`) owns VAPID shape validation, the Elm-side gate order,
-     and the toggle state machine; this side re-validates everything
-     and answers with `{ ok }` or `{ ok: false, reason }` carrying the
-     oracle's typed reasons verbatim. Takes injectable fakes so node
-     can smoke-test every path without a browser. */
-
-  var WEB_PUSH_OWNER_KEY = "onyx:web-push-owner";
-  var WEB_PUSH_INTENT_KEY = "onyx:web-push-intent";
-  var WEB_PUSH_MAX_MARKER = 4096;
-  var WEB_PUSH_VAPID_RE = /^[A-Za-z0-9_-]+$/;
-  var WEB_PUSH_SESSION_CHANGED = "Your account or connection changed. Try again.";
-  var WEB_PUSH_NO_INTENT = "Push is not enabled on this browser.";
-
-  function webPushB64ToBytes(b64url) {
-    if (typeof b64url !== "string" || !WEB_PUSH_VAPID_RE.test(b64url)) return null;
-    try {
-      var b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
-      b64 += "====".slice(b64.length % 4 === 0 ? 4 : b64.length % 4);
-      var raw = atob(b64);
-      var out = new Uint8Array(raw.length);
-      for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-      return out;
-    } catch (err) {
-      return null;
-    }
-  }
-
-  function webPushOwnerKey(serverUrl, identity) {
-    if (typeof serverUrl !== "string" || !serverUrl || serverUrl.length > 2048 || serverUrl !== serverUrl.trim()) return null;
-    if (typeof identity !== "string" || !identity || identity.length > 256 || identity !== identity.trim()) return null;
-    try {
-      return JSON.stringify([serverUrl, identity.toLowerCase()]);
-    } catch (err) {
-      return null;
-    }
-  }
-
-  function createWebPush(deps) {
-    deps = deps || {};
-    var swReady = deps.serviceWorkerReady || function () {
-      try {
-        if (typeof navigator === "undefined" || !navigator.serviceWorker) return Promise.resolve(null);
-        var ready = navigator.serviceWorker.ready;
-        if (ready && typeof ready.then === "function") {
-          return ready.then(function (reg) { return reg || null; }, function () { return null; });
-        }
-        return Promise.resolve(null);
-      } catch (err) {
-        return Promise.resolve(null);
-      }
-    };
-    var notifyApi = deps.notification !== undefined ? deps.notification : ((typeof window !== "undefined" && window.Notification) || null);
-    var envSupported = deps.supported;
-    var markerStore = deps.markerStore || null;
-    var sendLine = deps.sendLine || function () { return false; };
-    var socketOpen = deps.socketOpen || function () { return false; };
-
-    function supported() {
-      if (typeof envSupported === "boolean") return envSupported;
-      try {
-        return typeof navigator !== "undefined" && !!navigator.serviceWorker
-          && typeof window !== "undefined" && ("PushManager" in window) && ("Notification" in window);
-      } catch (err) {
-        return false;
-      }
-    }
-
-    function permission() {
-      try {
-        if (!notifyApi) return "unsupported";
-        return notifyApi.permission || "default";
-      } catch (err) {
-        return "default";
-      }
-    }
-
-    function requestPermission() {
-      try {
-        if (!notifyApi || typeof notifyApi.requestPermission !== "function") return Promise.resolve(null);
-        var result = notifyApi.requestPermission();
-        if (result && typeof result.then === "function") {
-          return result.then(function (p) { return p || "default"; }, function () { return null; });
-        }
-        return Promise.resolve(result || "default");
-      } catch (err) {
-        return Promise.resolve(null);
-      }
-    }
-
-    function markerGet(key) {
-      if (markerStore) return markerStore.get(key);
-      try {
-        if (typeof localStorage === "undefined") return null;
-        var raw = localStorage.getItem(key);
-        return (typeof raw === "string" && raw.length <= WEB_PUSH_MAX_MARKER) ? raw : null;
-      } catch (err) {
-        return null;
-      }
-    }
-
-    function markerSet(key, value) {
-      if (markerStore) { markerStore.set(key, value); return true; }
-      try {
-        if (typeof localStorage === "undefined") return false;
-        localStorage.setItem(key, value);
-        return true;
-      } catch (err) {
-        return false;
-      }
-    }
-
-    function markerClear(key, expected) {
-      if (markerStore) {
-        if (expected !== undefined && markerStore.get(key) !== expected) return;
-        markerStore.remove(key);
-        return;
-      }
-      try {
-        if (typeof localStorage === "undefined") return;
-        if (expected !== undefined && localStorage.getItem(key) !== expected) return;
-        localStorage.removeItem(key);
-      } catch (err) { /* a blocked store cannot be made less private by retaining */ }
-    }
-
-    function vapidBytes(vapidKey) {
-      if (typeof vapidKey !== "string" || vapidKey.length === 0) return { kind: "missing" };
-      var bytes = webPushB64ToBytes(vapidKey);
-      if (!bytes || bytes.length !== 65 || bytes[0] !== 0x04) return { kind: "malformed" };
-      return { kind: "ok", bytes: bytes };
-    }
-
-    function keysOf(sub) {
-      try {
-        if (!sub || typeof sub.endpoint !== "string" || !sub.endpoint) return null;
-        var json = (typeof sub.toJSON === "function") ? sub.toJSON() : null;
-        var keys = json ? json.keys : null;
-        if (!keys || !keys.p256dh || !keys.auth) return null;
-        return { endpoint: sub.endpoint, p256dh: keys.p256dh, auth: keys.auth };
-      } catch (err) {
-        return null;
-      }
-    }
-
-    function unsubscribeQuietly(sub) {
-      try {
-        var result = sub.unsubscribe();
-        if (result && typeof result.then === "function") {
-          return result.then(function (ok) { return ok !== false; }, function () { return false; });
-        }
-        return Promise.resolve(result !== false);
-      } catch (err) {
-        return Promise.resolve(false);
-      }
-    }
-
-    function closeNotifications(reg, stillCurrent) {
-      try {
-        if (!stillCurrent()) return Promise.resolve(false);
-        if (!reg || typeof reg.getNotifications !== "function") return Promise.resolve(stillCurrent());
-        return reg.getNotifications().then(function (notes) {
-          if (!stillCurrent()) return false;
-          for (var i = 0; i < (notes || []).length; i++) {
-            try { notes[i].close(); } catch (err) { /* best effort */ }
-          }
-          return true;
-        }, function () { return stillCurrent(); });
-      } catch (err) {
-        return Promise.resolve(stillCurrent());
-      }
-    }
-
-    function fail(reason) {
-      return { ok: false, reason: reason };
-    }
-
-    function checkOwner(req) {
-      var ownerKey = webPushOwnerKey(req && req.serverUrl, req && req.account);
-      if (!ownerKey) return fail("Sign in first — push is tied to your account.");
-      return { ownerKey: ownerKey };
-    }
-
-    function probe() {
-      return Promise.resolve({ supported: supported(), permission: permission() });
-    }
-
-    // Shared subscribe + register path. Gate order mirrors
-    // `registerWebPush`: supported → account → connected → VAPID →
-    // permission (prompt only for enable) → intent (recover only) →
-    // retire foreign/incomplete → subscribe → complete keys →
-    // markers → SUBSCRIBE.
-    function register(req, mode) {
-      if (!supported()) return Promise.resolve(fail("This browser does not support push."));
-      var checked = checkOwner(req);
-      if (checked.reason) return Promise.resolve(checked);
-      var ownerKey = checked.ownerKey;
-      if (!socketOpen()) return Promise.resolve(fail("Reconnect first."));
-      var key = vapidBytes(req && req.vapidKey);
-      if (key.kind === "missing") return Promise.resolve(fail("Push is not enabled on this server."));
-      if (key.kind !== "ok") return Promise.resolve(fail("Push is misconfigured on this server."));
-      if (mode === "recover" && markerGet(WEB_PUSH_INTENT_KEY) !== ownerKey) {
-        return Promise.resolve(fail(WEB_PUSH_NO_INTENT));
-      }
-      var permissionP = (mode === "enable")
-        ? requestPermission().then(function (p) { return p; }, function () { return null; })
-        : Promise.resolve(permission());
-      return permissionP.then(function (perm) {
-        if (perm === null || perm === undefined) return fail("Requesting notification permission failed.");
-        if (perm !== "granted") return fail("Notifications are blocked by the browser.");
-        return swReady().then(function (reg) {
-          if (!reg) return fail("Subscribing failed — check site notification settings.");
-          if (!socketOpen()) return fail(WEB_PUSH_SESSION_CHANGED);
-          return reg.pushManager.getSubscription().then(function (sub) {
-            if (!socketOpen()) return fail(WEB_PUSH_SESSION_CHANGED);
-            var marked = markerGet(WEB_PUSH_OWNER_KEY);
-            var created = null;
-            var chain = Promise.resolve(sub);
-            if (marked !== ownerKey) {
-              chain = chain.then(function (existing) {
-                return closeNotifications(reg, socketOpen).then(function (closed) {
-                  if (!closed || !socketOpen()) return Promise.reject({ session: true });
-                  if (existing) {
-                    return unsubscribeQuietly(existing).then(function (retired) {
-                      if (!retired) return Promise.reject({ foreign: true });
-                      return null;
-                    });
-                  }
-                  return null;
-                });
-              }).then(function (cleared) {
-                markerClear(WEB_PUSH_OWNER_KEY, marked);
-                if (!socketOpen()) return Promise.reject({ session: true });
-                return cleared;
-              });
-            }
-            return chain.then(function (kept) {
-              if (kept && !keysOf(kept)) {
-                return unsubscribeQuietly(kept).then(function () {
-                  if (!socketOpen()) return Promise.reject({ session: true });
-                  return null;
-                });
-              }
-              return kept;
-            }).then(function (usable) {
-              var next = usable
-                ? Promise.resolve({ sub: usable, created: null })
-                : reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key.bytes }).then(
-                    function (fresh) { return { sub: fresh, created: fresh }; },
-                    function () { return Promise.reject({ subscribe: true }); });
-              return next;
-            }).then(function (pair) {
-              created = pair.created;
-              if (!socketOpen()) {
-                return rollBack(ownerKey, created).then(function () { return fail(WEB_PUSH_SESSION_CHANGED); });
-              }
-              var keys = keysOf(pair.sub);
-              if (!keys) {
-                return rollBack(ownerKey, created || pair.sub).then(function () {
-                  return fail("The browser returned an incomplete subscription.");
-                });
-              }
-              if (!markerSet(WEB_PUSH_OWNER_KEY, ownerKey) || !markerSet(WEB_PUSH_INTENT_KEY, ownerKey)) {
-                markerClear(WEB_PUSH_OWNER_KEY, ownerKey);
-                markerClear(WEB_PUSH_INTENT_KEY, ownerKey);
-                return discard(pair.sub, created).then(function () {
-                  return fail("This browser could not bind push to the current account.");
-                });
-              }
-              if (!sendLine("WEBPUSH SUBSCRIBE " + keys.endpoint + " " + keys.p256dh + " " + keys.auth)) {
-                return rollBack(ownerKey, created).then(function () {
-                  return fail("The connection closed before push could be registered. Reconnect and try again.");
-                });
-              }
-              return { ok: true };
-            }).catch(function (err) {
-              if (err && err.session) return fail(WEB_PUSH_SESSION_CHANGED);
-              if (err && err.foreign) {
-                return fail("This browser could not retire another account's push subscription.");
-              }
-              return rollBack(ownerKey, null).then(function () {
-                return fail("Subscribing failed — check site notification settings.");
-              });
-            });
-          });
-        });
-      });
-    }
-
-    function rollBack(ownerKey, created) {
-      markerClear(WEB_PUSH_OWNER_KEY, ownerKey);
-      if (!created) return Promise.resolve(null);
-      try {
-        var result = created.unsubscribe();
-        if (result && typeof result.then === "function") return result.catch(function () { return null; });
-        return Promise.resolve(null);
-      } catch (err) {
-        return Promise.resolve(null);
-      }
-    }
-
-    function discard(sub, created) {
-      return rollBack("never-matches-any-owner", created || sub);
-    }
-
-    function enable(req) {
-      return register(req, "enable");
-    }
-
-    function recover(req) {
-      return register(req, "recover");
-    }
-
-    function disable(req) {
-      if (!supported()) return Promise.resolve(fail("This browser does not support push."));
-      var ownerKey = (req && req.serverUrl && req.account) ? webPushOwnerKey(req.serverUrl, req.account) : null;
-      var marked = markerGet(WEB_PUSH_OWNER_KEY);
-      var scopeCurrent = function () {
-        var nowOwner = (req && req.serverUrl && req.account) ? webPushOwnerKey(req.serverUrl, req.account) : null;
-        return nowOwner === ownerKey && markerGet(WEB_PUSH_OWNER_KEY) === marked;
-      };
-      return swReady().then(function (reg) {
-        if (!reg) return fail("Turning off push failed. Try again.");
-        if (!scopeCurrent()) return fail(WEB_PUSH_SESSION_CHANGED);
-        return closeNotifications(reg, scopeCurrent).then(function (closed) {
-          if (!closed || !scopeCurrent()) return fail(WEB_PUSH_SESSION_CHANGED);
-          return reg.pushManager.getSubscription().then(function (sub) {
-            if (!scopeCurrent()) return fail(WEB_PUSH_SESSION_CHANGED);
-            if (!sub) {
-              markerClear(WEB_PUSH_OWNER_KEY, marked);
-              if (ownerKey) markerClear(WEB_PUSH_INTENT_KEY, ownerKey);
-              return { ok: true };
-            }
-            return unsubscribeQuietly(sub).then(function (retired) {
-              if (!retired) return fail("The browser could not remove its push subscription.");
-              markerClear(WEB_PUSH_OWNER_KEY, marked);
-              if (ownerKey) markerClear(WEB_PUSH_INTENT_KEY, ownerKey);
-              // Never unregister through a replacement session; the
-              // local revoke already leaves this browser truthfully off.
-              // The captured owner/marker pair decides (not a marker
-              // re-read — the claim was just cleared above).
-              if (ownerKey && marked === ownerKey && socketOpen()) {
-                try { sendLine("WEBPUSH UNSUBSCRIBE " + sub.endpoint); } catch (err) { /* already off */ }
-              }
-              return { ok: true };
-            });
-          });
-        });
-      }).catch(function () { return fail("Turning off push failed. Try again."); });
-    }
-
-    // True when this browser holds the current account's subscription.
-    // Foreign endpoints are retired locally before answering; a missing
-    // subscription clears the ownership claim but keeps intent so
-    // recovery can re-bind.
-    function checkActive(req) {
-      if (!supported()) return Promise.resolve({ active: false, intentDesired: false });
-      var ownerKey = (req && req.serverUrl && req.account) ? webPushOwnerKey(req.serverUrl, req.account) : null;
-      var intentDesired = !!ownerKey && markerGet(WEB_PUSH_INTENT_KEY) === ownerKey;
-      return swReady().then(function (reg) {
-        if (!reg) return { active: false, intentDesired: intentDesired };
-        return reg.pushManager.getSubscription().then(function (sub) {
-          var marked = markerGet(WEB_PUSH_OWNER_KEY);
-          var scopeCurrent = function () {
-            var nowOwner = (req && req.serverUrl && req.account) ? webPushOwnerKey(req.serverUrl, req.account) : null;
-            return nowOwner === ownerKey && markerGet(WEB_PUSH_OWNER_KEY) === marked;
-          };
-          if (!sub) {
-            if (scopeCurrent()) {
-              return closeNotifications(reg, scopeCurrent).then(function (closed) {
-                if (closed && scopeCurrent() && (!ownerKey || marked !== ownerKey)) markerClear(WEB_PUSH_OWNER_KEY, marked);
-                return { active: false, intentDesired: intentDesired };
-              });
-            }
-            return { active: false, intentDesired: intentDesired };
-          }
-          if (ownerKey && marked === ownerKey && scopeCurrent()) return { active: true, intentDesired: intentDesired };
-          if (!scopeCurrent()) return { active: false, intentDesired: intentDesired };
-          return closeNotifications(reg, scopeCurrent).then(function (closed) {
-            if (!closed || !scopeCurrent()) return { active: false, intentDesired: intentDesired };
-            return unsubscribeQuietly(sub).then(function (retired) {
-              if (retired) markerClear(WEB_PUSH_OWNER_KEY, marked);
-              return { active: false, intentDesired: intentDesired };
-            });
-          });
-        });
-      }).catch(function () { return { active: false, intentDesired: intentDesired }; });
-    }
-
-    return {
-      probe: probe,
-      enable: enable,
-      recover: recover,
-      disable: disable,
-      checkActive: checkActive
-    };
-  }
-
-  function wireWebPush(app, push) {
-    if (app.ports.webPushProbe) {
-      app.ports.webPushProbe.subscribe(function () {
-        push.probe().then(function (probed) {
-          app.ports.webPushProbed.send(probed);
-        }).catch(function () {
-          app.ports.webPushProbed.send({ supported: false, permission: "default" });
-        });
-      });
-    }
-    if (app.ports.webPushEnable) {
-      app.ports.webPushEnable.subscribe(function (req) {
-        push.enable(req || {}).then(function (reply) {
-          app.ports.webPushEnabled.send(reply);
-        }).catch(function () {
-          app.ports.webPushEnabled.send({ ok: false, reason: "Subscribing failed — check site notification settings." });
-        });
-      });
-    }
-    if (app.ports.webPushRecover) {
-      app.ports.webPushRecover.subscribe(function (req) {
-        push.recover(req || {}).then(function (reply) {
-          app.ports.webPushRecovered.send(reply);
-        }).catch(function () {
-          app.ports.webPushRecovered.send({ ok: false, reason: "Subscribing failed — check site notification settings." });
-        });
-      });
-    }
-    if (app.ports.webPushDisable) {
-      app.ports.webPushDisable.subscribe(function (req) {
-        push.disable(req || {}).then(function (reply) {
-          app.ports.webPushDisabled.send(reply);
-        }).catch(function () {
-          app.ports.webPushDisabled.send({ ok: false, reason: "Turning off push failed. Try again." });
-        });
-      });
-    }
-    if (app.ports.webPushCheckActive) {
-      app.ports.webPushCheckActive.subscribe(function (req) {
-        push.checkActive(req || {}).then(function (reply) {
-          app.ports.webPushActiveState.send(reply);
-        }).catch(function () {
-          app.ports.webPushActiveState.send({ active: false, intentDesired: false });
-        });
-      });
-    }
-    try {
-      if (typeof navigator !== "undefined" && navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
-        navigator.serviceWorker.addEventListener("controllerchange", function () {
-          try {
-            if (app.ports.webPushRecoveryHint) app.ports.webPushRecoveryHint.send(null);
-          } catch (err) { /* hint is best-effort */ }
-        });
-      }
-    } catch (err) { /* no service-worker events here */ }
-  }
-
-  /* ── OGW1 group-welcome open + epoch-key install ─────────────────────
-     Ports-side half of the welcome slice: ECDH (P-256) + HKDF-SHA256 +
-     AES-GCM open of a target-specific welcome against our `dm-v1`
-     private key, the plaintext binding checks, the OGCMT2 epoch-key
-     commitment check, and installation into the ephemeral room keyring
-     — in one call, so the epoch key never crosses into Elm and every
-     intermediate copy is zeroed. Mirrors `src/lib/e2ee/groupWelcome.ts`
-     (`decodeGroupWelcome`, `buildGroupWelcomeContext`, `openGroupWelcome`
-     binding checks) and `src/lib/e2ee/groupCommit.ts`
-     (`computeGroupEpochKeyCommitment`); the recipient-vs-local binding
-     is enforced by Elm before requesting. `prepareWelcome` mirrors
-     `prepareGroupWelcome` so node can smoke-test the full
-     prepare→open→install→seal interop. */
-
-  var GROUP_WELCOME_MAGIC = [0x4f, 0x47, 0x57, 0x31]; // "OGW1"
-  var GROUP_WELCOME_VERSION = 1;
-  var GROUP_WELCOME_EPHEMERAL_BYTES = 65;
-  var GROUP_WELCOME_COMMIT_ID_BYTES = 32;
-  var GROUP_WELCOME_PLAINTEXT_MAGIC = [0x4f, 0x47, 0x57, 0x50, 0x31]; // "OGWP1"
-  var GROUP_WELCOME_PLAINTEXT_BYTES = 109;
-  var GROUP_WELCOME_MAX_BYTES = 207;
-  var GROUP_WELCOME_CONTEXT_DOMAIN = "ONYX-GROUP-WELCOME-CONTEXT-v1";
-  var GROUP_WELCOME_HKDF_INFO = "ONYX-GROUP-WELCOME-v1";
-  var GROUP_COMMIT_KEY_DOMAIN = "ONYX-OGCMT2-EPOCH-KEY-v1";
-  var GROUP_WELCOME_ACCOUNT_RE = /^[A-Za-z0-9_.@-]{1,64}$/;
-  var GROUP_WELCOME_DEVICE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
-
-  function groupWelcomeBytesEqual(a, b) {
-    if (a.length !== b.length) return false;
-    var diff = 0;
-    for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-    return diff === 0;
-  }
-
-  function groupWelcomeNonZero(bytes) {
-    var v = 0;
-    for (var i = 0; i < bytes.length; i++) v |= bytes[i];
-    return v !== 0;
-  }
-
-  function groupWelcomeNormRoom(room, TextEnc) {
-    var norm = String(room).trim().toLowerCase();
-    if (!norm || new TextEnc().encode(norm).length > 256) return null;
-    return norm;
-  }
-
-  function createGroupWelcome(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-    var devicePrivateKey = deps.devicePrivateKey || null;
-    var roomProvision = deps.roomProvision || null;
-    var rand = deps.random || function (n) {
-      var bytes = new Uint8Array(n);
-      global.crypto.getRandomValues(bytes);
-      return bytes;
-    };
-
-    function usable() {
-      return !!subtle && !!TextEnc;
-    }
-
-    function writeU64be(out, offset, epoch) {
-      var hi = Math.floor(epoch / 4294967296);
-      var lo = epoch >>> 0;
-      out[offset] = (hi >>> 24) & 0xff;
-      out[offset + 1] = (hi >>> 16) & 0xff;
-      out[offset + 2] = (hi >>> 8) & 0xff;
-      out[offset + 3] = hi & 0xff;
-      out[offset + 4] = (lo >>> 24) & 0xff;
-      out[offset + 5] = (lo >>> 16) & 0xff;
-      out[offset + 6] = (lo >>> 8) & 0xff;
-      out[offset + 7] = lo & 0xff;
-    }
-
-    function buildContext(input) {
-      if (!usable()) return null;
-      var room = groupWelcomeNormRoom(input.room, TextEnc);
-      var fromAccount = String(input.fromAccount).trim().toLowerCase();
-      var toAccount = String(input.toAccount).trim().toLowerCase();
-      var epoch = input.epoch;
-      var commitId = input.commitId;
-      if (!room || !GROUP_WELCOME_ACCOUNT_RE.test(fromAccount) || !GROUP_WELCOME_ACCOUNT_RE.test(toAccount)) return null;
-      if (!GROUP_WELCOME_DEVICE_RE.test(String(input.fromDevice)) || !GROUP_WELCOME_DEVICE_RE.test(String(input.toDevice))) return null;
-      if (!Number.isInteger(epoch) || epoch < 0 || epoch > 0xffffffff) return null;
-      if (!(commitId instanceof Uint8Array) || commitId.length !== GROUP_WELCOME_COMMIT_ID_BYTES || !groupWelcomeNonZero(commitId)) return null;
-      var enc = new TextEnc();
-      var fields = [enc.encode(room), enc.encode(fromAccount), enc.encode(String(input.fromDevice)), enc.encode(toAccount), enc.encode(String(input.toDevice))];
-      var domain = enc.encode(GROUP_WELCOME_CONTEXT_DOMAIN);
-      var total = domain.length + 1;
-      for (var i = 0; i < fields.length; i++) total += 2 + fields[i].length;
-      total += 8 + GROUP_WELCOME_COMMIT_ID_BYTES;
-      var out = new Uint8Array(total);
-      var offset = 0;
-      out.set(domain, offset); offset += domain.length;
-      out[offset++] = 0;
-      for (var j = 0; j < fields.length; j++) {
-        out[offset++] = (fields[j].length >>> 8) & 0xff;
-        out[offset++] = fields[j].length & 0xff;
-        out.set(fields[j], offset); offset += fields[j].length;
-      }
-      writeU64be(out, offset, epoch); offset += 8;
-      out.set(commitId, offset);
-      return out;
-    }
-
-    function decodeEnvelope(wire) {
-      var raw = e2eeFromB64url(String(wire));
-      if (!raw || raw.length !== GROUP_WELCOME_MAX_BYTES) return null;
-      if (e2eeToB64url(raw) !== String(wire)) return null;
-      for (var i = 0; i < 4; i++) {
-        if (raw[i] !== GROUP_WELCOME_MAGIC[i]) return null;
-      }
-      if (raw[4] !== GROUP_WELCOME_VERSION) return null;
-      var ephemeral = raw.slice(5, 70);
-      if (ephemeral.length !== GROUP_WELCOME_EPHEMERAL_BYTES || ephemeral[0] !== 0x04) return null;
-      return { ephemeral: ephemeral, nonce: raw.slice(70, 82), ciphertext: raw.slice(82) };
-    }
-
-    function decodePlaintext(raw) {
-      if (!(raw instanceof Uint8Array) || raw.length !== GROUP_WELCOME_PLAINTEXT_BYTES) return null;
-      for (var i = 0; i < 5; i++) {
-        if (raw[i] !== GROUP_WELCOME_PLAINTEXT_MAGIC[i]) return null;
-      }
-      var epoch = 0;
-      for (var j = 5; j < 13; j++) epoch = epoch * 256 + raw[j];
-      if (!Number.isSafeInteger(epoch)) return null;
-      var commitId = raw.slice(13, 45);
-      var membership = raw.slice(45, 77);
-      var epochKey = raw.slice(77, 109);
-      if (!groupWelcomeNonZero(commitId) || !groupWelcomeNonZero(membership) || !groupWelcomeNonZero(epochKey)) return null;
-      return { epoch: epoch, commitId: commitId, membershipDigest: membership, epochKey: epochKey };
-    }
-
-    function deriveWelcomeKey(sharedBits, context) {
-      return subtle.digest("SHA-256", context).then(function (saltBuf) {
-        var salt = new Uint8Array(saltBuf);
-        return subtle.importKey("raw", sharedBits, "HKDF", false, ["deriveKey"]).then(function (hkdf) {
-          var prefix = new TextEnc().encode(GROUP_WELCOME_HKDF_INFO + "\u0000");
-          var info = new Uint8Array(prefix.length + context.length);
-          info.set(prefix, 0);
-          info.set(context, prefix.length);
-          var p = subtle.deriveKey(
-            { name: "HKDF", hash: "SHA-256", salt: salt, info: info },
-            hkdf,
-            { name: "AES-GCM", length: 256 },
-            false,
-            ["encrypt", "decrypt"]
-          );
-          salt.fill(0);
-          info.fill(0);
-          return p;
-        });
-      });
-    }
-
-    function computeCommitment(room, epoch, commitId, membership, epochKey) {
-      var norm = groupWelcomeNormRoom(room, TextEnc);
-      if (!norm) return Promise.resolve(null);
-      var domain = new TextEnc().encode(GROUP_COMMIT_KEY_DOMAIN);
-      var roomBytes = new TextEnc().encode(norm);
-      var material = new Uint8Array(domain.length + 1 + roomBytes.length + 8 + 32 + 32 + 32);
-      var offset = 0;
-      material.set(domain, offset); offset += domain.length;
-      material[offset++] = 0;
-      material.set(roomBytes, offset); offset += roomBytes.length;
-      writeU64be(material, offset, epoch); offset += 8;
-      material.set(commitId, offset); offset += 32;
-      material.set(membership, offset); offset += 32;
-      material.set(epochKey, offset);
-      return subtle.digest("SHA-256", material).then(function (digest) {
-        material.fill(0);
-        return new Uint8Array(digest);
-      }).catch(function () {
-        material.fill(0);
-        return null;
-      });
-    }
-
-    function recipientWrapBytes(wrapB64) {
-      var raw = e2eeFromB64url(String(wrapB64).trim());
-      if (!raw) return null;
-      if (raw.length === 102
-        && raw[0] === 0x4f && raw[1] === 0x44 && raw[2] === 0x44 && raw[3] === 0x31
-        && raw[4] === 0x01) {
-        var enc = raw.slice(37, 102);
-        return (enc.length === 65 && enc[0] === 0x04) ? enc : null;
-      }
-      if (raw.length === 65 && raw[0] === 0x04 && e2eeToB64url(raw) === String(wrapB64).trim()) return raw;
-      return null;
-    }
-
-    function fixedBytes(b64, length) {
-      if (typeof b64 !== "string") return null;
-      var raw = e2eeFromB64url(b64.trim());
-      if (!raw || raw.length !== length || e2eeToB64url(raw) !== b64.trim()) return null;
-      return raw;
-    }
-
-    function prepareWelcome(input) {
-      if (!usable()) return Promise.resolve({ ok: false, reason: "unavailable" });
-      var commitId = fixedBytes(input.commitIdB64, 32);
-      var membership = fixedBytes(input.membershipB64, 32);
-      var epochKey = fixedBytes(input.epochKeyB64, 32);
-      var recipient = recipientWrapBytes(input.recipientWrapB64 || "");
-      var context = null;
-      if (!commitId || !membership || !epochKey || !recipient
-        || !groupWelcomeNonZero(commitId) || !groupWelcomeNonZero(membership) || !groupWelcomeNonZero(epochKey)) {
-        return Promise.resolve({ ok: false, reason: "invalid-commit" });
-      }
-      context = buildContext({ room: input.room, fromAccount: input.fromAccount, fromDevice: input.fromDevice, toAccount: input.toAccount, toDevice: input.toDevice, epoch: input.epoch, commitId: commitId });
-      if (!context) return Promise.resolve({ ok: false, reason: "invalid-commit" });
-      var pt = new Uint8Array(GROUP_WELCOME_PLAINTEXT_BYTES);
-      pt.set(GROUP_WELCOME_PLAINTEXT_MAGIC, 0);
-      writeU64be(pt, 5, input.epoch);
-      pt.set(commitId, 13);
-      pt.set(membership, 45);
-      pt.set(epochKey, 77);
-      return subtle.importKey("raw", recipient, { name: "ECDH", namedCurve: "P-256" }, false, []).then(function (recipientKey) {
-        return subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]).then(function (ephemeralPair) {
-          return subtle.exportKey("raw", ephemeralPair.publicKey).then(function (ephemRaw) {
-            var ephem = new Uint8Array(ephemRaw);
-            if (ephem.length !== 65 || ephem[0] !== 0x04) {
-              context.fill(0);
-              pt.fill(0);
-              return { ok: false, reason: "unavailable" };
-            }
-            return subtle.deriveBits({ name: "ECDH", public: recipientKey }, ephemeralPair.privateKey, 256).then(function (sharedBits) {
-              return deriveWelcomeKey(sharedBits, context).then(function (key) {
-                new Uint8Array(sharedBits).fill(0);
-                var nonce = rand(12);
-                return subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: context }, key, pt).then(function (ct) {
-                  var envelope = new Uint8Array(GROUP_WELCOME_MAX_BYTES);
-                  envelope.set(GROUP_WELCOME_MAGIC, 0);
-                  envelope[4] = GROUP_WELCOME_VERSION;
-                  envelope.set(ephem, 5);
-                  envelope.set(nonce, 70);
-                  envelope.set(new Uint8Array(ct), 82);
-                  var wireOut = e2eeToB64url(envelope);
-                  context.fill(0);
-                  pt.fill(0);
-                  envelope.fill(0);
-                  return { ok: true, wire: wireOut };
-                });
-              });
-            });
-          });
-        });
-      }).catch(function () {
-        if (context) context.fill(0);
-        pt.fill(0);
-        return { ok: false, reason: "unavailable" };
-      });
-    }
-
-    function validRecipientKey(key) {
-      return !!key && typeof CryptoKey !== "undefined" && (key instanceof CryptoKey)
-        && key.type === "private" && !key.extractable
-        && key.algorithm.name === "ECDH" && key.usages.indexOf("deriveBits") !== -1;
-    }
-
-    function openAndInstall(input) {
-      var room = typeof input.room === "string" ? input.room : "";
-      var epoch = input.epoch;
-      if (!usable()) return Promise.resolve({ ok: false, room: room, epoch: epoch, reason: "unavailable" });
-      var envelope = decodeEnvelope(input.welcomeB64 || "");
-      var commitId = fixedBytes(input.commitIdB64, 32);
-      var membership = fixedBytes(input.membershipB64, 32);
-      var commitment = fixedBytes(input.commitmentB64, 32);
-      if (!envelope) return Promise.resolve({ ok: false, room: room, epoch: epoch, reason: "invalid-welcome" });
-      if (!commitId || !membership || !commitment
-        || !groupWelcomeNonZero(commitId) || !groupWelcomeNonZero(membership) || !groupWelcomeNonZero(commitment)) {
-        return Promise.resolve({ ok: false, room: room, epoch: epoch, reason: "invalid-commit" });
-      }
-      var context = buildContext({ room: room, fromAccount: input.fromAccount, fromDevice: input.fromDevice, toAccount: input.toAccount, toDevice: input.toDevice, epoch: epoch, commitId: commitId });
-      if (!context) return Promise.resolve({ ok: false, room: room, epoch: epoch, reason: "invalid-commit" });
-      var keyP = devicePrivateKey ? devicePrivateKey() : Promise.resolve(null);
-      return keyP.then(function (priv) {
-        if (!validRecipientKey(priv)) {
-          context.fill(0);
-          return { ok: false, room: room, epoch: epoch, reason: "recipient-key-unavailable" };
-        }
-        return subtle.importKey("raw", envelope.ephemeral, { name: "ECDH", namedCurve: "P-256" }, false, []).then(function (ephemeralKey) {
-          return subtle.deriveBits({ name: "ECDH", public: ephemeralKey }, priv, 256).then(function (sharedBits) {
-            return deriveWelcomeKey(sharedBits, context).then(function (key) {
-              new Uint8Array(sharedBits).fill(0);
-              return subtle.decrypt({ name: "AES-GCM", iv: envelope.nonce, additionalData: context }, key, envelope.ciphertext).then(function (ptBuf) {
-                var opened = decodePlaintext(new Uint8Array(ptBuf));
-                var fail = null;
-                if (!opened) fail = "welcome-open-failed";
-                else if (opened.epoch !== epoch) fail = "welcome-open-failed";
-                else if (!groupWelcomeBytesEqual(opened.commitId, commitId)) fail = "welcome-open-failed";
-                else if (!groupWelcomeBytesEqual(opened.membershipDigest, membership)) fail = "welcome-open-failed";
-                if (fail) {
-                  context.fill(0);
-                  return { ok: false, room: room, epoch: epoch, reason: fail };
-                }
-                return computeCommitment(room, epoch, opened.commitId, opened.membershipDigest, opened.epochKey).then(function (expected) {
-                  if (!expected || !groupWelcomeBytesEqual(expected, commitment)) {
-                    opened.epochKey.fill(0);
-                    context.fill(0);
-                    return { ok: false, room: room, epoch: epoch, reason: "commitment-mismatch" };
-                  }
-                  var installP = roomProvision
-                    ? roomProvision(room, epoch, opened.epochKey)
-                    : Promise.resolve(false);
-                  return installP.then(function (installed) {
-                    opened.epochKey.fill(0);
-                    context.fill(0);
-                    if (!installed) return { ok: false, room: room, epoch: epoch, reason: "install-failed" };
-                    return { ok: true, room: room, epoch: epoch };
-                  });
-                });
-              }).catch(function () {
-                context.fill(0);
-                return { ok: false, room: room, epoch: epoch, reason: "welcome-open-failed" };
-              });
-            });
-          });
-        }).catch(function () {
-          context.fill(0);
-          return { ok: false, room: room, epoch: epoch, reason: "welcome-open-failed" };
-        });
-      }).catch(function () {
-        context.fill(0);
-        return { ok: false, room: room, epoch: epoch, reason: "recipient-key-unavailable" };
-      });
-    }
-
-    return {
-      buildContext: buildContext,
-      decodeEnvelope: decodeEnvelope,
-      prepareWelcome: prepareWelcome,
-      openAndInstall: openAndInstall,
-      computeCommitment: computeCommitment
-    };
-  }
-
-  function wireGroupWelcome(app, welcome, runtime) {
+  /* Group control plane: the runtime's private ingress owns verification,
+     installation, publisher identity and room keys. Every request here is
+     answered with a closed verdict so Elm never waits on a dead bridge. */
+  function wireGroupWelcome(app) {
     if (app.ports.groupWelcomeOpen) {
       app.ports.groupWelcomeOpen.subscribe(function (req) {
-        if (runtime) {
-          /* The scoped provider owns verification and installation. Never
-             install a second copy into the legacy in-memory room keyring. */
-          app.ports.groupWelcomeOpened.send({ key: req && req.key || "", room: req && req.room || "", epoch: req && req.epoch || 0, ok: false, reason: "private-runtime-required" });
-          return;
-        }
-        welcome.openAndInstall(req).then(function (outcome) {
-          if (outcome.ok) {
-            app.ports.groupWelcomeOpened.send({ room: outcome.room, epoch: outcome.epoch, ok: true, reason: "" });
-          } else {
-            app.ports.groupWelcomeOpened.send({ room: outcome.room, epoch: outcome.epoch, ok: false, reason: outcome.reason });
-          }
-        }).catch(function () {
-          app.ports.groupWelcomeOpened.send({ room: req.room, epoch: req.epoch, ok: false, reason: "unavailable" });
-        });
+        app.ports.groupWelcomeOpened.send({ key: req && req.key || "", room: req && req.room || "", epoch: req && req.epoch || 0, ok: false, reason: "private-runtime-required" });
       });
     }
   }
 
-  function wireGroupPublisher(app, publisher, runtime) {
+  function wireGroupPublisher(app) {
     if (app.ports.groupPublisherProject) {
       app.ports.groupPublisherProject.subscribe(function () {
-        if (runtime) { app.ports.groupPublisherIdentity.send(null); return; }
-        publisher.project().then(function (identity) {
-          app.ports.groupPublisherIdentity.send(identity);
-        }).catch(function () {
-          app.ports.groupPublisherIdentity.send(null);
-        });
-      });
-    }
-    if (app.ports.groupPublisherScheduleRetry) {
-      app.ports.groupPublisherScheduleRetry.subscribe(function () {
-        if (runtime) return;
-        setTimeout(function () {
-          app.ports.groupPublisherRetryDue.send(null);
-        }, GROUP_PUBLISH_RETRY_MS);
+        app.ports.groupPublisherIdentity.send(null);
       });
     }
   }
 
-  /* ── Group-room crypto (AES-GCM under epoch keys + AAD) ─────────────
-     Ports-side half of the room seal/open slice: ephemeral per-room
-     epoch keys (never persisted — a reload re-provisions through the
-     E2EEGROUP control plane, still planned), canonical
-     `ONYXROOM1|<room>|<epoch>` AAD, and the version/epoch/nonce pack.
-     Pure envelope structure lives in Elm (`GroupEnvelope`); key
-     provisioning arrives with the control plane — until then rooms
-     stay session-not-provisioned (locked), never plaintext. */
-
-  var GROUP_ENVELOPE_PREFIX = "ONYXROOM1 ";
-  var GROUP_VERSION = 1;
-  var GROUP_NONCE_BYTES = 12;
-  var GROUP_HEADER_BYTES = 5;
-  var GROUP_TAG_BYTES = 16;
-  var GROUP_MAX_PLAINTEXT_BYTES = 3031;
-  var GROUP_MAX_CIPHERTEXT_BYTES = GROUP_MAX_PLAINTEXT_BYTES + GROUP_TAG_BYTES;
-  var GROUP_MAX_WIRE_BYTES = 4096;
-  var GROUP_MAX_ROOM_BYTES = 256;
-  /* Epoch-key retention per room, mirroring `MAX_ROOM_EPOCHS` in
-     `src/lib/e2ee/groupKeyring.ts` (lowest-evicts past the cap). */
-  var GROUP_MAX_ROOM_EPOCHS = 8;
-
-  function groupNormalizeRoom(room, TextEnc) {
-    var norm = String(room).trim().toLowerCase();
-    if (!norm) return null;
-    if (new TextEnc().encode(norm).length > GROUP_MAX_ROOM_BYTES) return null;
-    return norm;
-  }
-
-  function groupAad(normRoom, epoch, TextEnc) {
-    return new TextEnc().encode(
-      GROUP_ENVELOPE_PREFIX.trim() + "|" + normRoom + "|" + (epoch >>> 0)
-    );
-  }
-
-  function groupParseEnvelope(text) {
-    if (text.indexOf(GROUP_ENVELOPE_PREFIX) !== 0) return null;
-    var raw = e2eeFromB64url(text.slice(GROUP_ENVELOPE_PREFIX.length));
-    var minBody = GROUP_HEADER_BYTES + GROUP_NONCE_BYTES + GROUP_TAG_BYTES;
-    var maxBody = GROUP_HEADER_BYTES + GROUP_NONCE_BYTES + GROUP_MAX_CIPHERTEXT_BYTES;
-    if (!raw || raw.length < minBody || raw.length > maxBody) return null;
-    if (raw[0] !== GROUP_VERSION) return null;
-    var epoch = ((raw[1] * 16777216) + (raw[2] << 16) + (raw[3] << 8) + raw[4]) >>> 0;
-    var nonce = raw.slice(GROUP_HEADER_BYTES, GROUP_HEADER_BYTES + GROUP_NONCE_BYTES);
-    var ct = raw.slice(GROUP_HEADER_BYTES + GROUP_NONCE_BYTES);
-    if (ct.length < GROUP_TAG_BYTES) return null;
-    return { epoch: epoch, nonce: nonce, ct: ct };
-  }
-
-  function groupPackEnvelope(epoch, nonce, ct) {
-    if (!Number.isInteger(epoch) || epoch < 0 || epoch > 0xffffffff) return null;
-    if (nonce.length !== GROUP_NONCE_BYTES) return null;
-    if (ct.length < GROUP_TAG_BYTES || ct.length > GROUP_MAX_CIPHERTEXT_BYTES) return null;
-    var body = new Uint8Array(GROUP_HEADER_BYTES + GROUP_NONCE_BYTES + ct.length);
-    body[0] = GROUP_VERSION;
-    body[1] = (epoch >>> 24) & 0xff;
-    body[2] = (epoch >>> 16) & 0xff;
-    body[3] = (epoch >>> 8) & 0xff;
-    body[4] = epoch & 0xff;
-    body.set(nonce, GROUP_HEADER_BYTES);
-    body.set(ct, GROUP_HEADER_BYTES + GROUP_NONCE_BYTES);
-    var wire = GROUP_ENVELOPE_PREFIX + e2eeToB64url(body);
-    return wire.length <= GROUP_MAX_WIRE_BYTES ? wire : null;
-  }
-
-  function createRoomCrypto(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-    var TextDec = deps.TextDecoder || global.TextDecoder;
-    var rand = deps.random || function (n) {
-      var bytes = new Uint8Array(n);
-      global.crypto.getRandomValues(bytes);
-      return bytes;
-    };
-    /* roomKey -> Map(epoch -> CryptoKey). Ephemeral: never persisted,
-       re-provisioned per session by the control plane. */
-    var rooms = new Map();
-
-    function usable() {
-      return !!subtle && !!TextEnc && !!TextDec;
-    }
-
-    function roomMap(normRoom) {
-      var entry = rooms.get(normRoom);
-      if (!entry) {
-        entry = { keys: new Map(), active: -1 };
-        rooms.set(normRoom, entry);
-      }
-      return entry;
-    }
-
-    /* Test/control-plane hook: install one epoch key (32 raw bytes).
-       The newest provisioned epoch seals; opens address any known epoch. */
-    function provisionRoomKey(room, epoch, rawBytes) {
-      if (!usable()) return Promise.resolve(false);
-      var norm = groupNormalizeRoom(room, TextEnc);
-      if (!norm) return Promise.resolve(false);
-      if (!Number.isInteger(epoch) || epoch < 0 || epoch > 0xffffffff) return Promise.resolve(false);
-      if (!(rawBytes instanceof Uint8Array) || rawBytes.length !== 32) return Promise.resolve(false);
-      return subtle.importKey("raw", rawBytes, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]).then(function (key) {
-        var entry = roomMap(norm);
-        entry.keys.set(epoch >>> 0, key);
-        while (entry.keys.size > GROUP_MAX_ROOM_EPOCHS) {
-          var lowest = null;
-          entry.keys.forEach(function (_, e) {
-            if (lowest === null || e < lowest) lowest = e;
-          });
-          if (lowest === null) break;
-          entry.keys.delete(lowest);
-        }
-        // Promote active when a newer epoch lands; re-point to the
-        // highest retained epoch when eviction dropped the active one.
-        if ((epoch >>> 0) > entry.active && entry.keys.has(epoch >>> 0)) {
-          entry.active = epoch >>> 0;
-        } else if (!entry.keys.has(entry.active)) {
-          var highest = -1;
-          entry.keys.forEach(function (_, e) {
-            if (e > highest) highest = e;
-          });
-          entry.active = highest;
-        }
-        return true;
-      }).catch(function () { return false; });
-    }
-
-    function sealRoomMessage(room, plaintext) {
-      if (!usable()) return Promise.resolve({ ok: false, reason: "session-not-provisioned" });
-      var norm = groupNormalizeRoom(room, TextEnc);
-      if (!norm) return Promise.resolve({ ok: false, reason: "session-not-provisioned" });
-      var entry = rooms.get(norm);
-      if (!entry || entry.active < 0 || !entry.keys.has(entry.active)) {
-        return Promise.resolve({ ok: false, reason: "session-not-provisioned" });
-      }
-      var epoch = entry.active;
-      var key = entry.keys.get(epoch);
-      var aad = groupAad(norm, epoch, TextEnc);
-      var encoded = new TextEnc().encode(plaintext);
-      if (encoded.length === 0 || encoded.length > GROUP_MAX_PLAINTEXT_BYTES) {
-        return Promise.resolve({ ok: false, reason: "unavailable" });
-      }
-      var nonce = rand(GROUP_NONCE_BYTES);
-      return subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, encoded).then(function (ct) {
-        var envelope = groupPackEnvelope(epoch, nonce, new Uint8Array(ct));
-        if (!envelope) return { ok: false, reason: "unavailable" };
-        return { ok: true, envelope: envelope };
-      }).catch(function () { return { ok: false, reason: "unavailable" }; });
-    }
-
-    function openRoomMessage(room, envelope) {
-      if (!usable()) return Promise.resolve({ ok: false, reason: "session-not-provisioned" });
-      var norm = groupNormalizeRoom(room, TextEnc);
-      var parts = groupParseEnvelope(envelope);
-      if (!norm || !parts) return Promise.resolve({ ok: false, reason: "undecryptable" });
-      var entry = rooms.get(norm);
-      var key = entry && entry.keys.get(parts.epoch);
-      if (!key) return Promise.resolve({ ok: false, reason: "session-not-provisioned" });
-      var aad = groupAad(norm, parts.epoch, TextEnc);
-      return subtle.decrypt({ name: "AES-GCM", iv: parts.nonce, additionalData: aad }, key, parts.ct).then(function (pt) {
-        return { ok: true, plaintext: new TextDec().decode(pt) };
-      }).catch(function () { return { ok: false, reason: "undecryptable" }; });
-    }
-
-    return {
-      provisionRoomKey: provisionRoomKey,
-      sealRoomMessage: sealRoomMessage,
-      openRoomMessage: openRoomMessage
-    };
-  }
-
-  function wireRoom(app, roomCrypto, runtime) {
+  /* Room envelopes (`ONYXROOM1 `) seal and open only inside the runtime,
+     under its owner-scoped epoch keys; this side forwards opens with the
+     current owner stamp and refuses seals, so a room never downgrades to
+     plaintext. */
+  function wireRoom(app, runtime) {
     app.ports.roomSealRequest.subscribe(function (req) {
-      if (runtime) {
-        app.ports.roomSealFailed.send({ room: req && req.room || "", recoveryRequired: true, notProvisioned: true });
-        return;
-      }
-      roomCrypto.sealRoomMessage(req.room, req.plaintext).then(function (outcome) {
-        // Unprovisioned rooms and seal failures yield no ciphertext:
-        // the App drops the pending seal instead of downgrading. A room
-        // with no session at all carries the no-bridge copy downstream.
-        if (outcome.ok) {
-          app.ports.roomSealed.send({ room: req.room, envelope: outcome.envelope });
-        } else {
-          app.ports.roomSealFailed.send({
-            room: req.room,
-            recoveryRequired: outcome.reason === "recovery-required",
-            notProvisioned: outcome.reason === "session-not-provisioned"
-          });
-        }
-      });
+      app.ports.roomSealFailed.send({ room: req && req.room || "", recoveryRequired: true, notProvisioned: true });
     });
 
     app.ports.roomOpenRequest.subscribe(function (req) {
-      if (runtime) {
-        var fail = function () { app.ports.roomOpenFailed.send({ room: req && req.room || "", messageId: req && req.messageId || "", envelope: req && req.envelope || "" }); };
-        var owner = null; try { owner = runtime.ownerSnapshot(); } catch (_e) { owner = null; }
-        if (!owner || !req || typeof req.room !== "string" || typeof req.envelope !== "string" || typeof runtime.openRoomFromCurrentEpoch !== "function") { fail(); return; }
-        var bytes = new Uint8Array(18); crypto.getRandomValues(bytes);
-        var requestId = Array.from(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("").slice(0, 32);
-        Promise.resolve(runtime.openRoomFromCurrentEpoch({ owner: owner, conversationId: req.room, envelope: req.envelope, requestId: requestId })).then(function (plaintext) {
-          var current = null; try { current = runtime.ownerSnapshot(); } catch (_e) { current = null; }
-          if (!current || current.ownerRef !== owner.ownerRef || current.connectionGeneration !== owner.connectionGeneration || current.accountGeneration !== owner.accountGeneration) return;
-          if (typeof plaintext === "string") app.ports.roomOpened.send({ room: req.room, messageId: req.messageId, envelope: req.envelope, plaintext: plaintext });
-          else fail();
-        }, fail);
-        return;
-      }
-      roomCrypto.openRoomMessage(req.room, req.envelope).then(function (outcome) {
-        if (outcome.ok) {
-          app.ports.roomOpened.send({
-            room: req.room,
-            messageId: req.messageId,
-            envelope: req.envelope,
-            plaintext: outcome.plaintext
-          });
-        } else {
-          app.ports.roomOpenFailed.send({ room: req.room, messageId: req.messageId, envelope: req.envelope });
-        }
-      });
+      var fail = function () { app.ports.roomOpenFailed.send({ room: req && req.room || "", messageId: req && req.messageId || "", envelope: req && req.envelope || "" }); };
+      var owner = null; try { owner = runtime ? runtime.ownerSnapshot() : null; } catch (_e) { owner = null; }
+      if (!owner || !req || typeof req.room !== "string" || typeof req.envelope !== "string" || typeof runtime.openRoomFromCurrentEpoch !== "function") { fail(); return; }
+      var bytes = new Uint8Array(18); crypto.getRandomValues(bytes);
+      var requestId = Array.from(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("").slice(0, 32);
+      Promise.resolve(runtime.openRoomFromCurrentEpoch({ owner: owner, conversationId: req.room, envelope: req.envelope, requestId: requestId })).then(function (plaintext) {
+        var current = null; try { current = runtime.ownerSnapshot(); } catch (_e) { current = null; }
+        if (!current || current.ownerRef !== owner.ownerRef || current.connectionGeneration !== owner.connectionGeneration || current.accountGeneration !== owner.accountGeneration) return;
+        if (typeof plaintext === "string") app.ports.roomOpened.send({ room: req.room, messageId: req.messageId, envelope: req.envelope, plaintext: plaintext });
+        else fail();
+      }, fail);
     });
   }
 
-  /* ── ODD1 group device-directory derivation ──────────────────────────
-     Strict structural re-decode (canonical base64url, magic, suite,
-     nonzero signer, full P-256 curve equation via BigInt — self-contained
-     like the oracle, never trusting a WebCrypto import to reject a bad
-     point) plus the SHA-256 `ogc1-…` device-id derivation. A row is
-     trusted only when the derived id equals the advertised device id.
-     Every request resolves; failures are per-row closed verdicts. */
-  var GROUP_DIR_MAGIC = [0x4f, 0x44, 0x44, 0x31]; // "ODD1"
-  var GROUP_DIR_SUITE = 1;
-  var GROUP_DIR_ID_DOMAIN = "ONYX-OGC1-DEVICE-ID-v1";
-  var GROUP_DIR_MAX_ROWS = 64;
-  var P256_P = BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
-  var P256_B = BigInt("0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
-
-  function createGroupDirectory(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-
-    function bytesToBigInt(bytes) {
-      var hex = "";
-      for (var i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, "0");
-      return BigInt("0x" + hex);
-    }
-
-    function modP256(value) {
-      var reduced = value % P256_P;
-      return reduced < 0n ? reduced + P256_P : reduced;
-    }
-
-    function isValidP256(point) {
-      if (!(point instanceof Uint8Array) || point.length !== 65 || point[0] !== 0x04) return false;
-      var x = bytesToBigInt(point.slice(1, 33));
-      var y = bytesToBigInt(point.slice(33, 65));
-      if (x >= P256_P || y >= P256_P) return false;
-      return modP256(y * y) === modP256(x * x * x - 3n * x + P256_B);
-    }
-
-    function decodeOdd1(publicKeyB64) {
-      if (typeof publicKeyB64 !== "string" || publicKeyB64.length === 0) return null;
-      var raw = e2eeFromB64url(publicKeyB64);
-      if (!raw || e2eeToB64url(raw) !== publicKeyB64 || raw.length !== 102) return null;
-      for (var m = 0; m < 4; m++) {
-        if (raw[m] !== GROUP_DIR_MAGIC[m]) return null;
-      }
-      if (raw[4] !== GROUP_DIR_SUITE) return null;
-      var signerPub = raw.slice(5, 37);
-      var nonzero = false;
-      for (var s = 0; s < signerPub.length; s++) nonzero = nonzero || signerPub[s] !== 0;
-      if (!nonzero) return null;
-      var encryptionPub = raw.slice(37, 102);
-      if (!isValidP256(encryptionPub)) return null;
-      return { signerPub: signerPub, encryptionPub: encryptionPub, raw: raw };
-    }
-
-    function deriveDeviceId(raw) {
-      if (!subtle || !TextEnc) return Promise.resolve(null);
-      try {
-        var domain = new TextEnc().encode(GROUP_DIR_ID_DOMAIN);
-        var material = new Uint8Array(domain.length + 1 + raw.length);
-        material.set(domain, 0);
-        material[domain.length] = 0;
-        material.set(raw, domain.length + 1);
-        return subtle.digest("SHA-256", material.slice().buffer).then(function (digest) {
-          return "ogc1-" + e2eeToB64url(new Uint8Array(digest)).slice(0, 22);
-        }).catch(function () { return null; });
-      } catch (err) {
-        return Promise.resolve(null);
-      }
-    }
-
-    function deriveRow(row) {
-      var deviceId = row && typeof row.deviceId === "string" ? row.deviceId : "";
-      var decoded = decodeOdd1(row && row.publicKey);
-      if (!decoded) {
-        return Promise.resolve({ deviceId: deviceId, directoryKey: null, derivedId: null, trusted: false });
-      }
-      var directoryKey = e2eeToB64url(decoded.signerPub);
-      return deriveDeviceId(decoded.raw).then(function (derivedId) {
-        return {
-          deviceId: deviceId,
-          directoryKey: directoryKey,
-          derivedId: derivedId,
-          trusted: derivedId !== null && derivedId === deviceId
-        };
-      });
-    }
-
-    function deriveSnapshot(req) {
-      var account = req && typeof req.account === "string" ? req.account : "";
-      var rows = req && Array.isArray(req.rows) ? req.rows.slice(0, GROUP_DIR_MAX_ROWS + 1) : [];
-      if (rows.length > GROUP_DIR_MAX_ROWS) {
-        return Promise.resolve({ account: account, rows: [] });
-      }
-      var out = [];
-      var chain = Promise.resolve();
-      rows.forEach(function (row) {
-        chain = chain.then(function () {
-          return deriveRow(row).then(function (verdict) { out.push(verdict); });
-        });
-      });
-      return chain.then(function () {
-        return { account: account, rows: out };
-      }).catch(function () {
-        return { account: account, rows: [] };
-      });
-    }
-
-    return {
-      isValidP256: isValidP256,
-      decodeOdd1: decodeOdd1,
-      deriveDeviceId: deriveDeviceId,
-      deriveSnapshot: deriveSnapshot
-    };
-  }
-
-  function wireGroupDirectory(app, directory, runtime) {
+  function wireGroupDirectory(app) {
     app.ports.groupDirectoryDerive.subscribe(function (req) {
-      if (runtime) {
-        app.ports.groupDirectoryDerived.send({ account: req && req.account || "", rows: [] });
-        return;
-      }
-      directory.deriveSnapshot(req).then(function (verdicts) {
-        app.ports.groupDirectoryDerived.send(verdicts);
-      });
+      app.ports.groupDirectoryDerived.send({ account: req && req.account || "", rows: [] });
     });
   }
 
-  /* ── OGC1 control-record signature verification (Ed25519) ──────────
-     Elm owns parsing, routing policy, and room projection; this factory
-     only checks the cryptographic binding: structural OGC1 parse, exact
-     transcript rebuild, Ed25519 verify. Legacy v1 envelopes never verify.
-     Every request yields exactly one verdict; failures are closed. */
-  var GROUP_CONTROL_MAGIC = [0x4f, 0x47, 0x43, 0x31]; // "OGC1"
-  var GROUP_CONTROL_VERSION = 2;
-  var GROUP_CONTROL_DOMAIN = "ONYX-GROUP-CONTROL-v2";
-  var GROUP_CONTROL_MAX_WIRE = 4096;
-  var GROUP_CONTROL_MAX_BODY = 2048;
-  var GROUP_CONTROL_KINDS = { "key-package": 1, "welcome": 2, "commit": 3 };
-
-  /* First-use signer pins, mirroring trustedGroupSignerStore: scoped
-     IDB rows with deletion tombstones, serialized per owner so
-     concurrent first-use writes cannot race. Pins are only ever read
-     or written after a valid signature (anti-poisoning). */
-  var GROUP_SIGNER_PINS_DB = "onyx-trusted-group-signers";
-  var GROUP_SIGNER_PINS_STORE = "pins";
-
-  function createSignerPins(deps) {
-    deps = deps || {};
-    var store = deps.pinStore || idbKV(GROUP_SIGNER_PINS_DB, GROUP_SIGNER_PINS_STORE);
-    var lanes = {};
-
-    function ownerKey(endpoint, localAccount, account, deviceId) {
-      return [endpoint, localAccount, account, deviceId].join("\u0000");
-    }
-
-    function canonicalSigner(value) {
-      if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) return null;
-      var raw = e2eeFromB64url(value);
-      return raw && raw.length === 32 && e2eeToB64url(raw) === value ? value : null;
-    }
-
-    function withLane(owner, work) {
-      var previous = lanes[owner] || Promise.resolve();
-      var release;
-      var gate = new Promise(function (resolve) { release = resolve; });
-      var current = previous.then(function () { return gate; }, function () { return gate; });
-      lanes[owner] = current;
-      return previous.catch(function () {}).then(work).then(function (result) {
-        release();
-        if (lanes[owner] === current) delete lanes[owner];
-        return result;
-      }, function (err) {
-        release();
-        if (lanes[owner] === current) delete lanes[owner];
-        throw err;
-      });
-    }
-
-    function readPin(owner) {
-      return store.get(owner).then(function (raw) {
-        if (raw === null || raw === undefined) return null;
-        var row = typeof raw === "string" ? null : raw;
-        if (!row || row.v !== 1 || typeof row.deleted !== "boolean") return "corrupt";
-        if (row.deleted) return { deleted: true };
-        if (typeof row.signer !== "string" || canonicalSigner(row.signer) !== row.signer) return "corrupt";
-        return { deleted: false, signer: row.signer };
-      });
-    }
-
-    /* Resolve after a VERIFIED signature. Never called otherwise. */
-    function resolveTrust(scope, account, deviceId, signerB64) {
-      var endpoint = typeof scope.endpoint === "string" ? scope.endpoint : "";
-      var localAccount = typeof scope.localAccount === "string" ? scope.localAccount.trim().toLowerCase() : "";
-      if (!localAccount) return Promise.resolve("store-unavailable");
-      var owner = ownerKey(endpoint, localAccount, account, deviceId);
-      return withLane(owner, function () {
-        return readPin(owner).then(function (pin) {
-          if (pin === "corrupt") return "store-unavailable";
-          if (pin && pin.deleted) return "device-absent";
-          if (pin) {
-            return pin.signer === signerB64 ? "pinned" : "key-changed";
-          }
-          return store.set(owner, { v: 1, signer: signerB64, deleted: false }).then(function (ok) {
-            return ok === false ? "store-unavailable" : "first-use";
-          }).catch(function () { return "store-unavailable"; });
-        }).catch(function () { return "store-unavailable"; });
-      });
-    }
-
-    function forgetSigner(scope, account, deviceId) {
-      var endpoint = scope && typeof scope.endpoint === "string" ? scope.endpoint : "";
-      var localAccount = scope && typeof scope.localAccount === "string" ? scope.localAccount.trim().toLowerCase() : "";
-      if (!localAccount) return Promise.resolve(false);
-      var owner = ownerKey(endpoint, localAccount, account, deviceId);
-      return withLane(owner, function () {
-        return readPin(owner).then(function (pin) {
-          var signer = pin && pin !== "corrupt" && !pin.deleted ? pin.signer : "";
-          return store.set(owner, { v: 1, signer: signer, deleted: true }).then(function (ok) { return ok !== false; });
-        });
-      }).catch(function () { return false; });
-    }
-
-    return {
-      resolveTrust: resolveTrust,
-      forgetSigner: forgetSigner
-    };
-  }
-
-  function createGroupControlVerify(deps) {
-    deps = deps || {};
-    var subtle = deps.subtle || (global.crypto && global.crypto.subtle) || null;
-    var TextEnc = deps.TextEncoder || global.TextEncoder;
-    var pins = createSignerPins(deps);
-
-    function usable() {
-      return !!subtle && !!TextEnc;
-    }
-
-    function parseOgc1(payloadB64) {
-      if (typeof payloadB64 !== "string" || payloadB64.length === 0 || payloadB64.length > GROUP_CONTROL_MAX_WIRE) return null;
-      var raw = e2eeFromB64url(payloadB64);
-      if (!raw || e2eeToB64url(raw) !== payloadB64) return null;
-      if (raw.length < 108) return null;
-      for (var m = 0; m < 4; m++) {
-        if (raw[m] !== GROUP_CONTROL_MAGIC[m]) return null;
-      }
-      if (raw[4] !== GROUP_CONTROL_VERSION) return null;
-      var kind = raw[5];
-      if (kind !== 1 && kind !== 2 && kind !== 3) return null;
-      var epoch = ((raw[6] * 256 + raw[7]) * 256 + raw[8]) * 256 + raw[9];
-      var bodyLen = raw[10] * 256 + raw[11];
-      if (bodyLen === 0 || bodyLen > GROUP_CONTROL_MAX_BODY) return null;
-      if (raw.length !== 108 + bodyLen) return null;
-      return {
-        kind: kind,
-        epoch: epoch >>> 0,
-        body: raw.slice(12, 12 + bodyLen),
-        signerPub: raw.slice(12 + bodyLen, 12 + bodyLen + 32),
-        signature: raw.slice(12 + bodyLen + 32, 12 + bodyLen + 32 + 64)
-      };
-    }
-
-    function utf8Bytes(text) {
-      return new TextEnc().encode(text);
-    }
-
-    /* Exact mirror of GroupControl.buildGroupControlTranscript. */
-    function transcriptBytes(routing, parts) {
-      var domain = utf8Bytes(GROUP_CONTROL_DOMAIN);
-      var channel = utf8Bytes(routing.channel);
-      var fromAccount = utf8Bytes(routing.fromAccount);
-      var fromDevice = utf8Bytes(routing.fromDevice);
-      var toAccount = utf8Bytes(routing.toAccount);
-      var toDevice = utf8Bytes(routing.toDevice);
-      var fields = [channel, fromAccount, fromDevice, toAccount, toDevice];
-      for (var i = 0; i < fields.length; i++) {
-        if (fields[i].length > 255) return null;
-      }
-      var out = new Uint8Array(
-        domain.length + 1 + 1 + fromAccount.length + 1 + channel.length + 1 +
-        1 + fromDevice.length + 1 + toAccount.length + 1 + toDevice.length +
-        1 + 4 + 2 + parts.body.length + parts.signerPub.length
-      );
-      var o = 0;
-      out.set(domain, o); o += domain.length;
-      out[o++] = 0;
-      out[o++] = fromAccount.length; out.set(fromAccount, o); o += fromAccount.length;
-      out[o++] = channel.length; out.set(channel, o); o += channel.length;
-      out[o++] = parts.kind;
-      out[o++] = fromDevice.length; out.set(fromDevice, o); o += fromDevice.length;
-      out[o++] = toAccount.length; out.set(toAccount, o); o += toAccount.length;
-      out[o++] = toDevice.length; out.set(toDevice, o); o += toDevice.length;
-      out[o++] = GROUP_CONTROL_VERSION;
-      out[o++] = (parts.epoch >>> 24) & 0xff; out[o++] = (parts.epoch >>> 16) & 0xff;
-      out[o++] = (parts.epoch >>> 8) & 0xff; out[o++] = parts.epoch & 0xff;
-      out[o++] = (parts.body.length >>> 8) & 0xff; out[o++] = parts.body.length & 0xff;
-      out.set(parts.body, o); o += parts.body.length;
-      out.set(parts.signerPub, o);
-      return out;
-    }
-
-    function closed(req) {
-      return {
-        channel: req.channel,
-        epoch: req.epoch,
-        signerB64: req.signerB64,
-        fromAccount: req.fromAccount,
-        fromDevice: req.fromDevice,
-        toAccount: req.toAccount == null ? null : String(req.toAccount),
-        toDevice: req.toDevice == null ? null : String(req.toDevice),
-        kind: req.kind,
-        payload: req.payload,
-        signatureValid: false,
-        trust: "unverified"
-      };
-    }
-
-    function verifyDelivery(req) {
-      if (!usable()) return Promise.resolve(closed(req));
-      var parts = parseOgc1(req.payload);
-      if (!parts) return Promise.resolve(closed(req));
-      if (GROUP_CONTROL_KINDS[req.kind] !== parts.kind) return Promise.resolve(closed(req));
-      if ((req.epoch >>> 0) !== parts.epoch) return Promise.resolve(closed(req));
-      var signerB64 = e2eeToB64url(parts.signerPub);
-      if (signerB64 !== req.signerB64) return Promise.resolve(closed(req));
-      var transcript = transcriptBytes({
-        channel: String(req.channel).trim().toLowerCase(),
-        fromAccount: String(req.fromAccount).trim().toLowerCase(),
-        fromDevice: String(req.fromDevice),
-        toAccount: req.toAccount == null ? "" : String(req.toAccount),
-        toDevice: req.toDevice == null ? "" : String(req.toDevice)
-      }, parts);
-      if (!transcript) return Promise.resolve(closed(req));
-      var response = {
-        channel: req.channel,
-        epoch: req.epoch,
-        signerB64: signerB64,
-        fromAccount: req.fromAccount,
-        fromDevice: req.fromDevice,
-        toAccount: req.toAccount == null ? null : String(req.toAccount),
-        toDevice: req.toDevice == null ? null : String(req.toDevice),
-        kind: req.kind,
-        payload: req.payload,
-        signatureValid: false,
-        trust: "unverified"
-      };
-      return subtle.importKey("raw", parts.signerPub, { name: "Ed25519" }, false, ["verify"]).then(function (key) {
-        return subtle.verify({ name: "Ed25519" }, key, parts.signature, transcript);
-      }).then(function (ok) {
-        if (ok !== true) return response;
-        response.signatureValid = true;
-        // Pins resolve only after a valid signature, so a forged
-        // record can never poison first use.
-        return pins.resolveTrust(
-          { endpoint: req.endpoint, localAccount: req.localAccount },
-          String(req.fromAccount).trim().toLowerCase(),
-          String(req.fromDevice),
-          signerB64
-        ).then(function (trust) {
-          response.trust = trust;
-          return response;
-        }).catch(function () {
-          response.trust = "store-unavailable";
-          return response;
-        });
-      }).catch(function () { return response; });
-    }
-
-    return {
-      parseOgc1: parseOgc1,
-      verifyDelivery: verifyDelivery,
-      resolveTrust: pins.resolveTrust,
-      forgetSigner: pins.forgetSigner
-    };
-  }
-
-  function wireGroupControl(app, groupControl, runtime) {
+  function wireGroupControl(app) {
     app.ports.groupControlInstall.subscribe(function (req) {
-      if (runtime) {
-        /* Metadata-only verification cannot install accepted state. The
-           runtime's private ingress owns original signed records and pins. */
-        app.ports.groupControlVerified.send({
-          channel: req && req.channel || "", epoch: req && req.epoch || 0,
-          signerB64: req && req.signerB64 || "", fromAccount: req && req.fromAccount || "",
-          fromDevice: req && req.fromDevice || "", toAccount: req && req.toAccount || null,
-          toDevice: req && req.toDevice || null, kind: req && req.kind || "",
-          payload: "", signatureValid: false, trust: "private-runtime-required"
-        });
-        return;
-      }
-      groupControl.verifyDelivery(req).then(function (verdict) {
-        app.ports.groupControlVerified.send(verdict);
+      /* Metadata-only verification cannot install accepted state. The
+         runtime's private ingress owns original signed records and pins. */
+      app.ports.groupControlVerified.send({
+        channel: req && req.channel || "", epoch: req && req.epoch || 0,
+        signerB64: req && req.signerB64 || "", fromAccount: req && req.fromAccount || "",
+        fromDevice: req && req.fromDevice || "", toAccount: req && req.toAccount || null,
+        toDevice: req && req.toDevice || null, kind: req && req.kind || "",
+        payload: "", signatureValid: false, trust: "private-runtime-required"
       });
     });
   }
 
-  function wireE2ee(app, e2ee, sendLine, runtime) {
+  /* DM envelopes (`ONYXDM1 `) seal inside the runtime's send path and open
+     only through `runtime.openDmFromCurrentPeer` under the current owner
+     stamp. A seal request here always fails closed (never plaintext). */
+  function wireE2ee(app, runtime) {
     app.ports.dmSealRequest.subscribe(function (req) {
-      if (runtime) {
-        app.ports.dmSealFailed.send({ target: req && req.target || "", keyChanged: false, schedId: req && req.schedId !== undefined ? req.schedId : null });
-        return;
-      }
-      e2ee.sealToDevices(req.target, req.keys, req.plaintext, req.owner).then(function (outcome) {
-        // A seal-time key change flags the peer with no toast (the App
-        // drops the pending seal like the oracle flag-only path).
-        // Genuine seal failures surface so the App can toast instead of
-        // leaving a silently unsent message.
-        if (outcome.status === "sealed") {
-          app.ports.dmSealed.send({ target: req.target, envelope: outcome.envelope, schedId: req.schedId === undefined ? null : req.schedId });
-        } else {
-          if (app.ports.dmSealFailed) {
-            try { app.ports.dmSealFailed.send({ target: req.target, keyChanged: outcome.status === "key-changed", schedId: req.schedId === undefined ? null : req.schedId }); } catch (err) { /* port gone */ }
-          }
-        }
-      });
+      app.ports.dmSealFailed.send({ target: req && req.target || "", keyChanged: false, schedId: req && req.schedId !== undefined ? req.schedId : null });
     });
 
     app.ports.dmOpenRequest.subscribe(function (req) {
-      if (runtime) {
-        var owner = null;
-        try { owner = typeof runtime.ownerSnapshot === "function" ? runtime.ownerSnapshot() : null; } catch (_error) { owner = null; }
-        var stampMatches = !!(owner && req && req.runtimeOwnerRef === owner.ownerRef
-          && req.accountGeneration === owner.accountGeneration
-          && req.connectionGeneration === owner.connectionGeneration);
-        if (!stampMatches || typeof runtime.openDmFromCurrentPeer !== "function") {
-          app.ports.dmOpenFailed.send({ peer: req && req.peer || "", messageId: req && req.messageId || "", keyChanged: true });
-          return;
-        }
-        var requestId = "";
-        try {
-          var requestBytes = new Uint8Array(16);
-          global.crypto.getRandomValues(requestBytes);
-          requestId = "dmopen-" + Array.prototype.map.call(requestBytes, function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
-          requestBytes.fill(0);
-        } catch (_error) { requestId = ""; }
-        if (!requestId) {
-          app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
-          return;
-        }
-        Promise.resolve(runtime.openDmFromCurrentPeer({ owner: owner, conversationId: req.peer, envelope: req.envelope, requestId: requestId }))
-          .then(function (plaintext) {
-            var current = null;
-            try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
-            if (!current || current.ownerRef !== owner.ownerRef || current.accountGeneration !== owner.accountGeneration
-              || current.connectionGeneration !== owner.connectionGeneration) return;
-            if (typeof plaintext === "string") {
-              app.ports.dmOpened.send({ peer: req.peer, messageId: req.messageId, envelope: req.envelope, plaintext: plaintext });
-            } else {
-              app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
-            }
-          }, function () {
-            var current = null;
-            try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
-            if (current && current.ownerRef === owner.ownerRef && current.accountGeneration === owner.accountGeneration
-              && current.connectionGeneration === owner.connectionGeneration) {
-              app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
-            }
-          });
+      var owner = null;
+      try { owner = runtime && typeof runtime.ownerSnapshot === "function" ? runtime.ownerSnapshot() : null; } catch (_error) { owner = null; }
+      var stampMatches = !!(owner && req && req.runtimeOwnerRef === owner.ownerRef
+        && req.accountGeneration === owner.accountGeneration
+        && req.connectionGeneration === owner.connectionGeneration);
+      if (!stampMatches || typeof runtime.openDmFromCurrentPeer !== "function") {
+        app.ports.dmOpenFailed.send({ peer: req && req.peer || "", messageId: req && req.messageId || "", keyChanged: true });
         return;
       }
-      // The presented key travels with the request from Elm's live
-      // directory. Trust is still verified against the pin store
-      // inside openFrom, so a rotated key fails locked, never open.
-      if (!req.presentedKey) return;
-      e2ee.openFrom(req.peer, req.presentedKey, req.envelope, req.owner).then(function (outcome) {
-        if (outcome.status === "opened") {
-          app.ports.dmOpened.send({
-            peer: req.peer,
-            messageId: req.messageId,
-            envelope: req.envelope,
-            plaintext: outcome.plaintext
-          });
-        } else {
-          app.ports.dmOpenFailed.send({
-            peer: req.peer,
-            messageId: req.messageId,
-            keyChanged: outcome.reason === "key-changed"
-          });
-        }
-      });
+      var requestId = "";
+      try {
+        var requestBytes = new Uint8Array(16);
+        global.crypto.getRandomValues(requestBytes);
+        requestId = "dmopen-" + Array.prototype.map.call(requestBytes, function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
+        requestBytes.fill(0);
+      } catch (_error) { requestId = ""; }
+      if (!requestId) {
+        app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
+        return;
+      }
+      Promise.resolve(runtime.openDmFromCurrentPeer({ owner: owner, conversationId: req.peer, envelope: req.envelope, requestId: requestId }))
+        .then(function (plaintext) {
+          var current = null;
+          try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
+          if (!current || current.ownerRef !== owner.ownerRef || current.accountGeneration !== owner.accountGeneration
+            || current.connectionGeneration !== owner.connectionGeneration) return;
+          if (typeof plaintext === "string") {
+            app.ports.dmOpened.send({ peer: req.peer, messageId: req.messageId, envelope: req.envelope, plaintext: plaintext });
+          } else {
+            app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
+          }
+        }, function () {
+          var current = null;
+          try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
+          if (current && current.ownerRef === owner.ownerRef && current.accountGeneration === owner.accountGeneration
+            && current.connectionGeneration === owner.connectionGeneration) {
+            app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
+          }
+        });
     });
 
-    app.ports.dmPublishKey.subscribe(function () {
-      if (runtime) return;
-      e2ee.publishKeys(sendLine);
-    });
-    /* Manual "publish this device key" (Account panel): resolve the
-       registry id + public point for `E2EEKEY ADD`. Any failure
-       (unreadable store, missing crypto, bad key) reports empty legs
-       and Elm stays silent — mirroring `publishThisDeviceKey`. */
+    /* The runtime publishes device keys itself (`dmPublishKey` is not
+       wired), and the Account panel's manual publish gets empty legs, so
+       Elm stays silent rather than advertising a key this side never has. */
     if (app.ports.e2eeDeviceIdentityRequest) {
       app.ports.e2eeDeviceIdentityRequest.subscribe(function () {
-        if (runtime) {
-          try { app.ports.e2eeDeviceIdentity.send({ deviceId: "", publicKey: "" }); } catch (err) { /* port gone */ }
-          return;
-        }
-        function failed() {
-          try { app.ports.e2eeDeviceIdentity.send({ deviceId: "", publicKey: "" }); } catch (err) { /* port gone */ }
-        }
-        try {
-          e2ee.devicePublicB64().then(function (pub) {
-            if (!pub) { failed(); return; }
-            e2ee.registryId(pub).then(function (id) {
-              if (!id) { failed(); return; }
-              try { app.ports.e2eeDeviceIdentity.send({ deviceId: id, publicKey: pub }); } catch (err) { /* port gone */ }
-            }).catch(failed);
-          }).catch(failed);
-        } catch (err) { failed(); }
+        try { app.ports.e2eeDeviceIdentity.send({ deviceId: "", publicKey: "" }); } catch (err) { /* port gone */ }
       });
     }
   }
 
   global.OnyxPorts = {
-    vaultStore: {
-      put: vaultPut,
-      get: vaultGet,
-      getAround: vaultGetAround,
-      search: vaultSearch,
-      searchMode: vaultSearchMode,
-      searchRows: vaultSearchRows,
-      searchRowsSemantic: vaultSearchRowsSemantic,
-      searchRowsHybrid: vaultSearchRowsHybrid,
-      tokenize: vaultTokenize,
-      embed: vaultEmbed,
-      cosine: vaultCosine,
-      rankBySimilarity: vaultRankBySimilarity,
-      reciprocalRankFusion: vaultReciprocalRankFusion,
-      boostedScore: vaultBoostedScore,
-      hitAgeMs: vaultHitAgeMs,
-      embeddingDim: EMBEDDING_DIM,
-      rrfK: RRF_K,
-      vaultBoosts: VAULT_BOOSTS,
-      exportAll: vaultExportAll,
-      aroundWindow: vaultAroundWindow,
-      classifyDmRows: classifyVaultDmRows,
-      dmPrivacyRowEncrypted: vaultDmPrivacyRowEncrypted,
-      dmPrivacyInvalidate: vaultDmPrivacyInvalidate,
-      exportSnapshot: vaultExportSnapshot,
-      plainRow: vaultPlainRow,
-      retentionPolicy: readRetentionPolicy,
-      sanitizeRetentionPolicy: sanitizeRetentionPolicy,
-      retentionEffectiveKeep: retentionEffectiveKeep,
-      selectPruneIds: selectPruneIds,
-      retentionPolicyKey: RETENTION_POLICY_KEY,
-      retentionMaxKeep: RETENTION_MAX_KEEP,
-      retentionMaxAgeDays: RETENTION_MAX_AGE_DAYS,
-      vaultKeep: VAULT_KEEP
-    },
-    outboxStore: {
-      isOutboxTarget: isOutboxTarget,
-      plainEntry: outboxPlainEntry,
-      flushPlan: outboxFlushPlan,
-      flush: outboxFlush,
-      maxEntries: OUTBOX_MAX_ENTRIES,
-      maxAgeMs: OUTBOX_MAX_AGE_MS
-    },
     pingKeepalive: {
       create: createPingKeepalive,
       idleMs: PING_IDLE_MS,
@@ -9106,7 +5562,9 @@ function fetchPublicFeed(url) {
     uploadBridge: {
       send: uploadSendFile,
       preview: previewGet,
-      maxBytes: UPLOAD_BRIDGE_MAX_BYTES
+      maxBytes: UPLOAD_BRIDGE_MAX_BYTES,
+      previewTimeoutMs: PREVIEW_TIMEOUT_MS,
+      uploadTimeoutMs: UPLOAD_TIMEOUT_MS
     },
     publicFeed: {
       fetch: fetchPublicFeed,
@@ -9117,17 +5575,6 @@ function fetchPublicFeed(url) {
       copy: copyTextToClipboard,
       legacyCopy: legacyCopyText
     },
-    sasl: {
-      setCredentials: sasl.setCredentials,
-      clearCredentials: sasl.clearCredentials,
-      plainPayload: sasl.plainPayload,
-      scramFirst: sasl.scramFirst,
-      scramNext: sasl.scramNext,
-      scramFinal: sasl.scramFinal,
-      scramVerify: sasl.scramVerify,
-      equal: scramEqual,
-      timeoutMs: SASL_TIMEOUT_MS,
-    },
     savedSearches: savedSearches,
     voiceFeed: {
       blank: voiceFeedBlank,
@@ -9135,29 +5582,33 @@ function fetchPublicFeed(url) {
     },
     wire: wire,
     VAULT_KEEP: VAULT_KEEP,
-    createE2ee: createE2ee,
-    wireE2ee: wireE2ee,
-    createRoomCrypto: createRoomCrypto,
-    wireRoom: wireRoom,
-    createGroupControlVerify: createGroupControlVerify,
-    wireGroupControl: wireGroupControl,
-    createGroupDirectory: createGroupDirectory,
-    wireGroupDirectory: wireGroupDirectory,
-    createGroupPublisherIdentity: createGroupPublisherIdentity,
-    wireGroupPublisher: wireGroupPublisher,
     createAttributionIdentity: createAttributionIdentity,
     wireAttribution: wireAttribution,
-    createWebPush: createWebPush,
-    wireWebPush: wireWebPush,
-    createMediaBinary: createMediaBinary,
-    wireMediaBinary: wireMediaBinary,
-    mediaReceiveRaw: mediaReceiveRaw,
-    mediaMaxBinaryBytes: MEDIA_MAX_BINARY_BYTES,
     normalizeRuntimeLine: normalizeRuntimeLine,
-    createGroupWelcome: createGroupWelcome,
-    wireGroupWelcome: wireGroupWelcome,
     memKV: memKV
   };
+  /* The SASL holder keeps the typed password for the exchange. It is never
+     published on the page global (any main-world script could call
+     `plainPayload`). Only a window-less loader (the node smokes) gets a
+     test handle; a browser always has `window` when this classic script runs. */
+  if (typeof window === "undefined" && typeof document === "undefined") {
+    var sasl = createSaslHolder();
+    Object.defineProperty(global.OnyxPorts, "__saslForTest", {
+      enumerable: false,
+      value: {
+        createHolder: createSaslHolder,
+        setCredentials: sasl.setCredentials,
+        clearCredentials: sasl.clearCredentials,
+        plainPayload: sasl.plainPayload,
+        scramFirst: sasl.scramFirst,
+        scramNext: sasl.scramNext,
+        scramFinal: sasl.scramFinal,
+        scramVerify: sasl.scramVerify,
+        equal: scramEqual,
+        timeoutMs: SASL_TIMEOUT_MS,
+      },
+    });
+  }
   if (typeof module !== "undefined" && module.exports) {
     module.exports.OnyxPorts = global.OnyxPorts;
   }

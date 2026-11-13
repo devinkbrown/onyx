@@ -17,7 +17,7 @@ const { wire } = globalThis.OnyxPorts;
 
 const stub = () => ({ subscribe() {}, send() {} });
 
-function harness({ translator, storedTarget } = {}) {
+function harness({ translator, storedTarget, detector } = {}) {
   const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", { url: "https://example.test/", pretendToBeVisual: true });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -25,6 +25,11 @@ function harness({ translator, storedTarget } = {}) {
     delete dom.window.Translator;
   } else if (translator) {
     dom.window.Translator = translator;
+  }
+  if (detector === null) {
+    delete dom.window.LanguageDetector;
+  } else {
+    dom.window.LanguageDetector = detector || fakeDetector({});
   }
   if (storedTarget !== undefined) {
     dom.window.localStorage.setItem("onyx:translation-target", storedTarget);
@@ -74,12 +79,31 @@ function tick() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-const fakeTranslator = (map) => ({
-  create: async (options) => ({
-    options,
-    translate: async (text) => map[text] ?? `${text}::${options.targetLanguage}`,
-  }),
+/* Mirrors the Translator API contract: sourceLanguage and targetLanguage
+   are both required members of TranslatorCreateOptions. */
+const fakeTranslator = (map, log = { created: [], destroyed: [], availability: [] }, availability = "available") => ({
+  log,
+  availability: async (options) => { log.availability.push(options); return availability; },
+  create: async (options) => {
+    if (!options || typeof options.sourceLanguage !== "string" || typeof options.targetLanguage !== "string") {
+      throw new TypeError("Translator.create: sourceLanguage and targetLanguage are required");
+    }
+    log.created.push(`${options.sourceLanguage}>${options.targetLanguage}`);
+    return {
+      options,
+      translate: async (text) => map[text] ?? `${text}::${options.targetLanguage}`,
+      destroy: () => { log.destroyed.push(`${options.sourceLanguage}>${options.targetLanguage}`); },
+    };
+  },
 });
+
+function fakeDetector(byText, fallback = "es") {
+  return {
+    create: async () => ({
+      detect: async (text) => [{ detectedLanguage: byText[text] ?? fallback, confidence: 0.9 }],
+    }),
+  };
+}
 
 test("config reports availability, stored target, and browser fallback", async () => {
   const h = harness({ translator: fakeTranslator({}), storedTarget: "pt-BR" });
@@ -104,7 +128,8 @@ test("absent API reports unavailable", async () => {
 });
 
 test("requests translate through the browser API and echo the request", async () => {
-  const h = harness({ translator: fakeTranslator({ hola: "hello" }) });
+  const translator = fakeTranslator({ hola: "hello" });
+  const h = harness({ translator, detector: fakeDetector({ hola: "es" }) });
   try {
     let result = null;
     h.onResult((payload) => { result = payload; });
@@ -117,8 +142,77 @@ test("requests translate through the browser API and echo the request", async ()
     assert.equal(result.msgid, "m1");
     assert.equal(result.lang, "en");
     assert.equal(result.source, "hola");
+    assert.deepEqual(translator.log.created, ["es>en"], "create receives the detected source and the target");
+    assert.deepEqual(translator.log.availability, [{ sourceLanguage: "es", targetLanguage: "en" }]);
   } finally {
     cleanup(h);
+  }
+});
+
+test("translators are cached per language pair and destroyed on eviction", async () => {
+  const translator = fakeTranslator({});
+  const langs = { a: "es", b: "fr", c: "de", d: "it", e: "ja" };
+  const h = harness({ translator, detector: fakeDetector(langs) });
+  try {
+    const results = [];
+    h.onResult((payload) => results.push(payload));
+    const ask = async (text, i) => {
+      h.requests[0]({ msgid: `m${i}`, lang: "en", source: text, text, targetLang: "en" });
+      for (let k = 0; k < 6; k += 1) await tick();
+    };
+    await ask("a", 1);
+    await ask("a", 2);
+    assert.deepEqual(translator.log.created, ["es>en"], "a repeat pair reuses one instance");
+    await ask("b", 3);
+    await ask("c", 4);
+    await ask("d", 5);
+    assert.deepEqual(translator.log.destroyed, []);
+    await ask("e", 6);
+    assert.deepEqual(translator.log.destroyed, ["es>en"], "the least recently used pair is destroyed");
+    assert.ok(results.every((r) => r.ok === true));
+    assert.equal(results.length, 6);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("no detector, unavailable pairs and same-language text are handled", async () => {
+  const noDetector = harness({ translator: fakeTranslator({}), detector: null });
+  try {
+    let result = null;
+    noDetector.onResult((payload) => { result = payload; });
+    noDetector.requests[0]({ msgid: "x1", lang: "en", source: "hola", text: "hola", targetLang: "en" });
+    for (let k = 0; k < 6; k += 1) await tick();
+    assert.equal(result.ok, false);
+  } finally {
+    cleanup(noDetector);
+  }
+
+  const unavailable = fakeTranslator({}, undefined, "unavailable");
+  const h2 = harness({ translator: unavailable, detector: fakeDetector({}, "es") });
+  try {
+    let result = null;
+    h2.onResult((payload) => { result = payload; });
+    h2.requests[0]({ msgid: "x2", lang: "en", source: "hola", text: "hola", targetLang: "en" });
+    for (let k = 0; k < 6; k += 1) await tick();
+    assert.equal(result.ok, false);
+    assert.deepEqual(unavailable.log.created, [], "never creates an unavailable pair");
+  } finally {
+    cleanup(h2);
+  }
+
+  const same = fakeTranslator({});
+  const h3 = harness({ translator: same, detector: fakeDetector({}, "en-US") });
+  try {
+    let result = null;
+    h3.onResult((payload) => { result = payload; });
+    h3.requests[0]({ msgid: "x3", lang: "en", source: "hello", text: "hello", targetLang: "en" });
+    for (let k = 0; k < 6; k += 1) await tick();
+    assert.equal(result.ok, true);
+    assert.equal(result.text, "hello");
+    assert.deepEqual(same.log.created, [], "same-language text needs no model");
+  } finally {
+    cleanup(h3);
   }
 });
 

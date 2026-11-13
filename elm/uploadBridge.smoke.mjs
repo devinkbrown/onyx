@@ -120,3 +120,124 @@ test("preview refuses cross-origin endpoints", async () => {
   );
   assert.equal(outcome.ok, false);
 });
+
+test("preview settles as a failure when the backend stalls", async () => {
+  assert.equal(uploadBridge.previewTimeoutMs, 10000);
+  let seenSignal = null;
+  const stalled = (_url, init) => {
+    seenSignal = init && init.signal;
+    return new Promise(() => {});
+  };
+  const started = Date.now();
+  const outcome = await uploadBridge.preview("/linkpreview", "https://example.test/a", stalled, "http://127.0.0.1:9", 30);
+  assert.deepEqual(outcome, { ok: false, status: 0, body: "" });
+  assert.ok(Date.now() - started < 2000, "settles at the timeout, not never");
+  assert.ok(seenSignal, "the fetch receives an abort signal");
+  assert.equal(seenSignal.aborted, true, "the stalled request is aborted");
+});
+
+test("a fast preview is not cut short by the timeout", async () => {
+  const quick = () => Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, text: () => Promise.resolve("{}") });
+  const outcome = await uploadBridge.preview("/linkpreview", "https://example.test/a", quick, "http://127.0.0.1:9", 5000);
+  assert.deepEqual(outcome, { ok: true, status: 200, body: "{}" });
+});
+
+/* Wired upload path: fake picker + fake XHR, so the timeout and the
+   held-File release are observed through the real ports. */
+function uploadHarness() {
+  const handlers = {};
+  const done = [];
+  const xhrs = [];
+  const stub = () => ({ subscribe() {}, send() {} });
+  const ports = {
+    wsConnect: stub(), wsSend: stub(), wsClose: stub(), vaultPut: stub(), vaultGet: stub(),
+    passkeyCreate: stub(), passkeyGet: stub(), passkeySettleRequest: stub(),
+    dmSealRequest: stub(), dmOpenRequest: stub(), dmPublishKey: stub(),
+    roomSealRequest: stub(), roomOpenRequest: stub(), groupControlInstall: stub(), groupDirectoryDerive: stub(),
+    guidesProgressRequest: stub(), guidesProgressStore: stub(), blocklistsSave: stub(), transcriptDownload: stub(),
+    uploadPick: { subscribe(fn) { handlers.pick = fn; } },
+    uploadPicked: { send() {} },
+    uploadSend: { subscribe(fn) { handlers.send = fn; } },
+    uploadProgress: { send() {} },
+    uploadDone: { send(v) { done.push(v); } },
+  };
+  const files = [{ name: "a.png", size: 3, type: "image/png" }, { name: "b.png", size: 4, type: "image/png" }];
+  globalThis.window = { addEventListener() {} };
+  globalThis.document = {
+    querySelector: () => null,
+    createElement() {
+      const picker = { click() { picker.files = files; picker.onchange(); } };
+      return picker;
+    },
+    body: { appendChild() {} },
+  };
+  globalThis.FormData = class { append() {} };
+  globalThis.XMLHttpRequest = class {
+    constructor() { this.upload = {}; this.status = 0; this.responseText = ""; xhrs.push(this); }
+    open(method, url) { this.method = method; this.url = url; }
+    getResponseHeader() { return "application/json"; }
+    send(form) { this.sent = form; }
+  };
+  globalThis.OnyxPorts.wire({ ports });
+  return { handlers, done, xhrs, files };
+}
+
+function uploadCleanup() {
+  delete globalThis.window;
+  delete globalThis.document;
+  delete globalThis.XMLHttpRequest;
+}
+
+test("XHR uploads carry a timeout that settles as a failure", async () => {
+  const h = uploadHarness();
+  try {
+    h.handlers.pick({ key: "k1", multiple: true });
+    h.handlers.send({ key: "k1", endpoint: "/upload", fieldName: "file", index: 0 });
+    assert.equal(h.xhrs.length, 1);
+    assert.equal(h.xhrs[0].timeout, uploadBridge.uploadTimeoutMs);
+    assert.equal(uploadBridge.uploadTimeoutMs, 120000);
+    assert.equal(typeof h.xhrs[0].ontimeout, "function");
+    h.xhrs[0].ontimeout();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(h.done.length, 1);
+    assert.equal(h.done[0].ok, false);
+    assert.equal(h.done[0].status, 0);
+  } finally {
+    uploadCleanup();
+  }
+});
+
+test("held Files are released on every settle, success or failure", async () => {
+  const h = uploadHarness();
+  try {
+    h.handlers.pick({ key: "k2", multiple: true });
+    const finish = async (index, status) => {
+      const count = h.xhrs.length;
+      h.handlers.send({ key: "k2", endpoint: "/upload", fieldName: "file", index });
+      assert.equal(h.xhrs.length, count + 1, `index ${index} still has a held File to post`);
+      const xhr = h.xhrs[h.xhrs.length - 1];
+      xhr.status = status;
+      xhr.responseText = status === 200 ? '{"url":"/u/x"}' : "";
+      xhr.onload();
+      await new Promise((r) => setTimeout(r, 0));
+      return xhr;
+    };
+    const strayFails = async (index) => {
+      const before = h.xhrs.length;
+      h.handlers.send({ key: "k2", endpoint: "/upload", fieldName: "file", index });
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(h.xhrs.length, before, `no request once index ${index} is released`);
+      assert.equal(h.done[h.done.length - 1].ok, false);
+    };
+    // Index 1 fails: Elm has no resend from a failed attachment, so the
+    // File is released at once and a stray resend never reaches the network.
+    await finish(1, 500);
+    await strayFails(1);
+    // Index 0 uploads and is released too.
+    await finish(0, 200);
+    await strayFails(0);
+    assert.deepEqual(h.done.map((d) => [d.index, d.ok]), [[1, false], [1, false], [0, true], [0, false]]);
+  } finally {
+    uploadCleanup();
+  }
+});

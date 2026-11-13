@@ -303,3 +303,58 @@ test("sync messages are metadata-only and echo-safe", async () => {
   a.close();
   b.close();
 });
+
+test("one chatty source never evicts its own high-water mark", async () => {
+  const seen = [];
+  const busy = savedSearches.createSync(() => {}, "source-BUSYBUSY");
+  const listener = savedSearches.createSync((change) => seen.push(change), "source-LISTENER");
+  // MAX_TRACKED_SOURCES is 32: send 33 increasing revisions from one tab.
+  for (let revision = 1; revision <= 33; revision += 1) {
+    busy.publish({ revision, reason: "save", count: 1 });
+  }
+  await tick(40);
+  assert.equal(seen.length, 33);
+  // A replayed old revision from the same tab must stay ignored.
+  busy.publish({ revision: 1, reason: "save", count: 1 });
+  busy.publish({ revision: 20, reason: "save", count: 1 });
+  await tick(20);
+  assert.equal(seen.length, 33, "replayed revisions do not trigger reloads");
+  busy.close();
+  listener.close();
+});
+
+test("the least recently updated source is the one evicted", async () => {
+  const seen = [];
+  const listener = savedSearches.createSync((change) => seen.push(change), "source-LISTEN02");
+  // An integer-like source id must not jump the eviction order.
+  const early = savedSearches.createSync(() => {}, "12345678");
+  early.publish({ revision: 1, reason: "save", count: 1 });
+  await tick(20);
+  const others = [];
+  const addOther = async (i) => {
+    const src = savedSearches.createSync(() => {}, `source-OTHER${String(i).padStart(3, "0")}`);
+    others.push(src);
+    src.publish({ revision: 1, reason: "save", count: 1 });
+    await tick(5);
+  };
+  for (let i = 0; i < 31; i += 1) await addOther(i);
+  // The early source refreshes after 31 others, so it is now recent ...
+  early.publish({ revision: 2, reason: "save", count: 1 });
+  await tick(20);
+  // ... and one more new source pushes the map past MAX_TRACKED_SOURCES (32).
+  await addOther(31);
+  await tick(20);
+  assert.equal(seen.length, 34);
+  // A FIFO of insertions would evict the early source here; LRU evicts
+  // OTHER000 instead, so the early source's replay stays deduplicated.
+  early.publish({ revision: 2, reason: "save", count: 1 });
+  others[31].publish({ revision: 1, reason: "save", count: 1 });
+  await tick(20);
+  assert.equal(seen.length, 34, "a refreshed source keeps its high-water mark");
+  others[0].publish({ revision: 1, reason: "save", count: 1 });
+  await tick(20);
+  assert.equal(seen.length, 35, "only the least recently updated source is re-admitted");
+  early.close();
+  listener.close();
+  for (const src of others) src.close();
+});

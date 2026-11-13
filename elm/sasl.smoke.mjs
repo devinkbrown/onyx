@@ -11,7 +11,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 require("./ports.js");
-const { sasl } = globalThis.OnyxPorts;
+/* Test-only handle: published only when no window/document exists. */
+const sasl = globalThis.OnyxPorts.__saslForTest;
 
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 const ub64 = (str) => Buffer.from(str, "utf8").toString("base64");
@@ -144,4 +145,141 @@ test("constant-time compare is length-strict", () => {
   assert.equal(sasl.equal("abc", "abc"), true);
   assert.equal(sasl.equal("abc", "abd"), false);
   assert.equal(sasl.equal("abc", "ab"), false);
+});
+
+test("the SASL holder is not published on the page global", () => {
+  assert.equal(globalThis.OnyxPorts.sasl, undefined);
+  assert.ok(!Object.keys(globalThis.OnyxPorts).includes("__saslForTest"), "test handle must be non-enumerable");
+  assert.equal(typeof sasl.plainPayload, "function");
+});
+
+test("no enumerable path from window.OnyxPorts reaches the held password", () => {
+  sasl.setCredentials("alice", "hunter2", false);
+  const seen = new Set();
+  const leaks = [];
+  const walk = (value, path, depth) => {
+    if (!value || (typeof value !== "object" && typeof value !== "function") || seen.has(value) || depth > 4) return;
+    seen.add(value);
+    for (const key of Object.keys(value)) {
+      let child;
+      try { child = value[key]; } catch (_err) { continue; }
+      if (child === sasl.plainPayload || key === "plainPayload") leaks.push(`${path}.${key}`);
+      walk(child, `${path}.${key}`, depth + 1);
+    }
+  };
+  walk(globalThis.OnyxPorts, "OnyxPorts", 0);
+  assert.deepEqual(leaks, []);
+  sasl.clearCredentials();
+});
+
+/* ports-2: a second `wire()` call (reachable from any main-world script
+   through OnyxPorts.wire) must get its own empty holder, never the
+   password the first wired app stored. */
+function fakeApp() {
+  const handlers = {};
+  const sent = {};
+  const ports = {};
+  /* The ports wire() subscribes to unconditionally, plus the SASL trio. */
+  const names = ["wsConnect", "wsSend", "wsClose", "vaultPut", "vaultGet", "passkeyCreate", "passkeyGet",
+    "passkeySettleRequest", "dmSealRequest", "dmOpenRequest", "roomSealRequest", "roomOpenRequest",
+    "groupControlInstall", "groupDirectoryDerive", "saslStoreCredentials", "saslRespond", "saslFailed"];
+  for (const name of names) {
+    ports[name] = {
+      subscribe: (fn) => { handlers[name] = fn; },
+      send: (v) => { (sent[name] ||= []).push(v); },
+    };
+  }
+  return { app: { ports }, handlers, sent };
+}
+function fakeRuntime(payloads) {
+  const ctx = {};
+  const base = {
+    captureSaslContext: () => ctx,
+    isSaslContextCurrent: () => true,
+    sendSaslPayload: (p) => { payloads.push(p); return { kind: "transport-admitted" }; },
+    clearSaslContext: () => {},
+  };
+  return new Proxy(base, { get: (t, k) => (k in t ? t[k] : () => null) });
+}
+
+test("a second wire() cannot drive SASL with the first app's password", () => {
+  const savedDoc = globalThis.document;
+  const input = { value: "hunter2" };
+  globalThis.document = { getElementById: (id) => (id === "sasl-password" ? input : null) };
+  try {
+    const first = fakeApp();
+    const firstPayloads = [];
+    globalThis.OnyxPorts.wire(first.app, { runtime: fakeRuntime(firstPayloads) });
+    first.handlers.saslStoreCredentials({ account: "alice", hasClientCert: false });
+    assert.equal(input.value, "", "the DOM field is cleared once read");
+    first.handlers.saslRespond({ mech: "PLAIN", nick: "alice", param: "+" });
+    assert.deepEqual(firstPayloads, [ub64("\0alice\0hunter2")], "the first app holds the password");
+
+    const second = fakeApp();
+    const stolen = [];
+    globalThis.OnyxPorts.wire(second.app, { runtime: fakeRuntime(stolen) });
+    second.handlers.saslRespond({ mech: "PLAIN", nick: "x", param: "+" });
+    assert.deepEqual(stolen, [], "sendSaslPayload is never called for the rewired app");
+    assert.deepEqual(second.sent.saslFailed, [{ reason: "SASL authentication failed: no password held" }]);
+  } finally {
+    if (savedDoc === undefined) delete globalThis.document; else globalThis.document = savedDoc;
+  }
+});
+
+test("each SASL holder starts empty", () => {
+  sasl.setCredentials("alice", "hunter2", false);
+  const fresh = sasl.createHolder();
+  assert.equal(fresh.plainPayload("alice"), null);
+  sasl.clearCredentials();
+});
+
+async function serverFirstFails(serverFirstFor, reason) {
+  sasl.setCredentials("user", "pencil", false);
+  const first = sasl.scramFirst("user");
+  const nonce = first.bare.split("r=")[1];
+  const out = await sasl.scramNext(ub64(serverFirstFor(nonce)));
+  assert.equal(out.kind, "fail", `expected fail for ${serverFirstFor(nonce)}`);
+  if (reason) assert.match(out.reason, reason);
+  /* The exchange is retired: a follow-up challenge has nothing in flight. */
+  const after = await sasl.scramNext(ub64(serverFirstFor(nonce)));
+  assert.equal(after.kind, "fail");
+  assert.match(after.reason, /no SCRAM exchange in flight/);
+}
+
+test("SCRAM refuses missing or out-of-range iteration counts", async () => {
+  const salt = b64(crypto.randomBytes(16));
+  await serverFirstFails((n) => `r=${n}srv,s=${salt}`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=0`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=1`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=4095`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=1000000000`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=600001`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=04096`, /iteration count/);
+  await serverFirstFails((n) => `r=${n}srv,s=${salt},i=4096x`, /iteration count/);
+});
+
+test("SCRAM refuses an echoed nonce, an m= extension and an empty salt", async () => {
+  const salt = b64(crypto.randomBytes(16));
+  await serverFirstFails((n) => `r=${n},s=${salt},i=4096`, /server nonce mismatch/);
+  await serverFirstFails((n) => `m=ext,r=${n}srv,s=${salt},i=4096`, /mandatory extension/);
+  await serverFirstFails((n) => `r=${n}srv,s=,i=4096`, /invalid salt/);
+  await serverFirstFails((n) => `r=${n}srv,i=4096`, /invalid salt/);
+});
+
+test("SCRAM accepts the RFC 7677 floor and the ceiling", async () => {
+  sasl.setCredentials("user", "pencil", false);
+  const first = sasl.scramFirst("user");
+  const nonce = first.bare.split("r=")[1];
+  const serverFirst = `r=${nonce}srv,s=${b64(crypto.randomBytes(16))},i=600000`;
+  const want = independentFinal({ password: "pencil", clientBare: first.bare, serverFirst });
+  const out = await sasl.scramNext(ub64(serverFirst));
+  assert.equal(out.kind, "send");
+  assert.equal(Buffer.from(out.payload, "base64").toString("utf8"), want.final);
+  sasl.clearCredentials();
+});
+
+test("SCRAM client-first escapes '=' and ',' in the saslname", () => {
+  const first = sasl.scramFirst("a=b,c", "NONCE");
+  assert.equal(first.bare, "n=a=3Db=2Cc,r=NONCE");
+  sasl.clearCredentials();
 });
