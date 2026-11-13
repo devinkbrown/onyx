@@ -9,7 +9,14 @@ const pushRoomLine = (wire: Wire, from: string, body: string, msgid: string) =>
   wire.push(`@time=${new Date().toISOString()};msgid=${msgid} :${from}!${from.slice(0, 4)}@onyx.test PRIVMSG #root :${body}`);
 
 async function postBigImage(page: Page, wire: Wire) {
-  const url = new URL('/marketing/dm-phone-2x.jpg', page.url()).href;
+  // Only same-origin /uploads/ media renders inline (render-2 gate); serve
+  // the large marketing fixture from there.
+  const fixture = new URL('/marketing/dm-phone-2x.jpg', page.url()).href;
+  await page.route('**/uploads/ui-claude-big.jpg', async route => {
+    const response = await route.fetch({ url: fixture });
+    await route.fulfill({ response });
+  });
+  const url = new URL('/uploads/ui-claude-big.jpg', page.url()).href;
   pushRoomLine(wire, 'nova', `[file: big.jpg] 120 KB ${url}`, 'ui-claude-big-image');
   const img = page.locator('.onyx-message .shell-msg-media-img').last();
   await expect(img).toBeVisible({ timeout: 10_000 });
