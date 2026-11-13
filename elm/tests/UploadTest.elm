@@ -255,6 +255,20 @@ suite =
                         , \_ -> Expect.equal True (isPreviewableUrl "https://example.test/a" previewSsrfOnly)
                         ]
                         ()
+            , test "refuses percent-encoded, full-width and IPv4-translated loopback hosts" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal False (isPreviewableUrl "https://127%2e0%2e0%2e1/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://0x7f%2e1/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://\u{FF11}\u{FF12}\u{FF17}.\u{FF10}.\u{FF10}.\u{FF11}/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://127\u{3002}0\u{3002}0\u{3002}1/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://loc%61lhost/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://[::ffff:0:7f00:1]/" previewSsrfOnly)
+                        , \_ -> Expect.equal False (isPreviewableUrl "https://intr%61net.corp/x" { linkPreviews = True, httpsOnly = True, blockedHosts = [ "intranet.corp" ] })
+                        , \_ -> Expect.equal True (isPreviewableUrl "https://cdn-1.example.test/a.png" previewSsrfOnly)
+                        , \_ -> Expect.equal True (isPreviewableUrl "https://[2001:db8::1]/a.png" previewSsrfOnly)
+                        ]
+                        ()
             , test "honors httpsOnly and blocked hosts" <|
                 \_ ->
                     Expect.all
@@ -262,6 +276,100 @@ suite =
                         , \_ -> Expect.equal False (isPreviewableUrl "https://intranet.corp/x" { linkPreviews = True, httpsOnly = True, blockedHosts = [ "intranet.corp" ] })
                         , \_ -> Expect.equal False (isPreviewableUrl "https://sub.intranet.corp/x" { linkPreviews = True, httpsOnly = True, blockedHosts = [ "intranet.corp" ] })
                         ]
+                        ()
+            ]
+        , describe "security gates"
+            [ test "receipt names cannot promote non-upload URLs to inline media" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal KindFile (classifyAttachmentKind "/linkpreview?url=x" (Just "a.png"))
+                        , \_ -> Expect.equal KindFile (classifyAttachmentKind "/linkpreview?u=1&x=.png" Nothing)
+                        , \_ -> Expect.equal KindFile (classifyAttachmentKind "https://eshmaki.me/linkpreview?url=https%3A%2F%2Fa.example%2Fb" (Just "a.png"))
+                        , \_ -> Expect.equal KindFile (classifyAttachmentKind "https://cdn.example.test/blob" (Just "a.png"))
+                        , \_ -> Expect.equal KindImage (classifyAttachmentKind "/uploads/abc.png" Nothing)
+                        , \_ -> Expect.equal KindImage (classifyAttachmentKind "https://cdn.example.test/a.png" Nothing)
+                        , \_ -> Expect.equal KindImage (classifyAttachmentKind "/uploads/abc" (Just "a.png"))
+                        , \_ ->
+                            Expect.equal (Just KindFile)
+                                (parseAttachmentLine "[file: a.png] 4 KB https://eshmaki.me/linkpreview?url=x" |> Maybe.map .kind)
+                        ]
+                        ()
+            , test "only same-origin upload-store paths count as first-party uploads" <|
+                \_ ->
+                    let
+                        origin =
+                            "https://app.example.test"
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True (isFirstPartyUploadUrl origin "/uploads/a.png")
+                        , \_ -> Expect.equal True (isFirstPartyUploadUrl origin "https://app.example.test/uploads/a.png?v=1")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "/linkpreview?url=x&x=.png")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "https://app.example.test/linkpreview?u=/uploads/a.png")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "/uploads/../linkpreview")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "/uploads/%2E%2E/linkpreview")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "/uploads/a%2F..%2Fb")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "https://cdn.example.test/uploads/a.png")
+                        , \_ -> Expect.equal False (isFirstPartyUploadUrl origin "//cdn.example.test/uploads/a.png")
+                        ]
+                        ()
+            , test "bidi controls are stripped from file names" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal (Just "invoicefdp.exe") (sanitizeFileName (Just "invoice\u{202E}fdp.exe"))
+                        , \_ -> Expect.equal (Just "ab") (sanitizeFileName (Just "\u{2066}a\u{200F}\u{061C}b\u{2069}"))
+                        , \_ -> Expect.equal Nothing (sanitizeFileName (Just "\u{202E}"))
+                        , \_ -> Expect.equal "日本語 файл" (stripBidiControls "日本語 файл")
+                        , \_ ->
+                            Expect.equal (Just (Just "invoicefdp.exe"))
+                                (parseAttachmentLine "[file: invoice\u{202E}fdp.exe] 12 KB https://evil.example/x.exe" |> Maybe.map .name)
+                        ]
+                        ()
+            , test "non-canonical IPv4 hosts are not previewable" <|
+                \_ ->
+                    Expect.all
+                        (List.map
+                            (\href -> \_ -> Expect.equal ( href, False ) ( href, isPreviewableUrl href previewSsrfOnly ))
+                            [ "https://127.1/a.png"
+                            , "https://2130706433/"
+                            , "https://0x7f000001/"
+                            , "https://0x7f.1/"
+                            , "https://3232235777/"
+                            , "https://0177.0.0.1/"
+                            , "https://127.0.0.1./"
+                            , "https://1.2.3.4.5/"
+                            ]
+                        )
+                        ()
+            , test "non-canonical private IPv6 hosts are not previewable" <|
+                \_ ->
+                    Expect.all
+                        (List.map
+                            (\href -> \_ -> Expect.equal ( href, False ) ( href, isPreviewableUrl href previewSsrfOnly ))
+                            [ "https://[0:0:0:0:0:0:0:1]/"
+                            , "https://[::ffff:7f00:1]/"
+                            , "https://[::127.0.0.1]/"
+                            , "https://[0::1]/"
+                            , "https://[fc00::1]/"
+                            , "https://[fe80::1]/"
+                            , "https://[64:ff9b::a00:1]/"
+                            , "https://[::1%25eth0]/"
+                            , "https://[not:an:ip]/"
+                            ]
+                        )
+                        ()
+            , test "public hosts stay previewable, including hex-looking names" <|
+                \_ ->
+                    Expect.all
+                        (List.map
+                            (\href -> \_ -> Expect.equal ( href, True ) ( href, isPreviewableUrl href previewSsrfOnly ))
+                            [ "https://8.8.8.8/a.png"
+                            , "https://cafe.cc/a.png"
+                            , "https://dead.beef.example/x"
+                            , "https://[2001:db8::1]/"
+                            , "https://[::ffff:808:808]/"
+                            , "https://example.test/0x10"
+                            ]
+                        )
                         ()
             ]
         , describe "exif"

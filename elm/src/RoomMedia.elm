@@ -17,7 +17,7 @@ fetch, no dest unfurl, no gallery write).
 
 Narrowings: rows arrive as narrow `MediaRow` records (the App maps
 live rows onto them); times are millisecond stamps, not `Date`s;
-`linkDomain` hand-parses the authority (no `URL` in Elm) — garbage
+`linkDomain` reuses `Upload.parseAbsoluteUrl` (no `URL` in Elm) — garbage
 without a scheme falls back to the href where the oracle would report
 its base hostname, unreachable through `extractHttpUrls`; Elm rows
 never carry the `action` type, so the indexable set matches it only
@@ -113,83 +113,22 @@ readableMessageBody row =
         Just row.body
 
 
-{-| Display host of an absolute http(s) href (mirrors `linkDomain`:
-real hostname, port stripped; unparseable input falls back to the
-href). -}
+{-| Display host of an absolute http(s) href: the real hostname, port
+stripped. Uses `Upload.parseAbsoluteUrl` (the one URL parser), which
+refuses userinfo (`@`) and backslashes in the authority, so
+`https://evil.com\\@trusted.com/` can never be labelled "trusted.com";
+anything unparseable falls back to the raw href.
+-}
 linkDomain : String -> String
 linkDomain href =
-    case String.split "://" href of
-        _ :: remainder ->
-            case remainder of
-                [] ->
-                    href
+    Upload.stripBidiControls
+        (case Upload.parseAbsoluteUrl href of
+            Just parsed ->
+                parsed.host
 
-                _ ->
-                    case linkHost (String.join "://" remainder) of
-                        Just host ->
-                            host
-
-                        Nothing ->
-                            href
-
-        [] ->
-            href
-
-
-linkHost : String -> Maybe String
-linkHost afterScheme =
-    let
-        authority =
-            takeUntilAny [ '/', '?', '#' ] afterScheme
-
-        withoutUserinfo =
-            case List.reverse (String.split "@" authority) of
-                bare :: _ ->
-                    bare
-
-                [] ->
-                    authority
-
-        host =
-            if String.startsWith "[" withoutUserinfo then
-                case String.split "]" withoutUserinfo of
-                    first :: _ ->
-                        first ++ "]"
-
-                    [] ->
-                        withoutUserinfo
-
-            else
-                case String.split ":" withoutUserinfo of
-                    first :: _ ->
-                        first
-
-                    [] ->
-                        withoutUserinfo
-    in
-    if String.isEmpty host then
-        Nothing
-
-    else
-        Just host
-
-
-takeUntilAny : List Char -> String -> String
-takeUntilAny stops value =
-    let
-        go chars acc =
-            case chars of
-                [] ->
-                    acc
-
-                char :: rest ->
-                    if List.member char stops then
-                        acc
-
-                    else
-                        go rest (acc ++ String.fromChar char)
-    in
-    go (String.toList value) ""
+            Nothing ->
+                href
+        )
 
 
 {-| Merge vault rows under live rows: live wins per id, oldest first

@@ -35,28 +35,42 @@ encode bytes =
 
 encodeGroups : List Int -> String
 encodeGroups bytes =
+    encodeGroupsGo bytes []
+
+
+{-| Tail-recursive: the accumulator holds encoded groups in reverse so a
+large byte list cannot overflow the JS stack.
+-}
+encodeGroupsGo : List Int -> List String -> String
+encodeGroupsGo bytes acc =
     case bytes of
         [] ->
-            ""
+            String.concat (List.reverse acc)
 
         [ b0 ] ->
-            sextetsToString [ Bitwise.shiftRightBy 2 b0, Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0) ]
+            encodeGroupsGo []
+                (sextetsToString [ Bitwise.shiftRightBy 2 b0, Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0) ] :: acc)
 
         [ b0, b1 ] ->
-            sextetsToString
-                [ Bitwise.shiftRightBy 2 b0
-                , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0)) (Bitwise.shiftRightBy 4 b1)
-                , Bitwise.shiftLeftBy 2 (Bitwise.and 0x0F b1)
-                ]
+            encodeGroupsGo []
+                (sextetsToString
+                    [ Bitwise.shiftRightBy 2 b0
+                    , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0)) (Bitwise.shiftRightBy 4 b1)
+                    , Bitwise.shiftLeftBy 2 (Bitwise.and 0x0F b1)
+                    ]
+                    :: acc
+                )
 
         b0 :: b1 :: b2 :: rest ->
-            sextetsToString
-                [ Bitwise.shiftRightBy 2 b0
-                , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0)) (Bitwise.shiftRightBy 4 b1)
-                , Bitwise.or (Bitwise.shiftLeftBy 2 (Bitwise.and 0x0F b1)) (Bitwise.shiftRightBy 6 b2)
-                , Bitwise.and 0x3F b2
-                ]
-                ++ encodeGroups rest
+            encodeGroupsGo rest
+                (sextetsToString
+                    [ Bitwise.shiftRightBy 2 b0
+                    , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x03 b0)) (Bitwise.shiftRightBy 4 b1)
+                    , Bitwise.or (Bitwise.shiftLeftBy 2 (Bitwise.and 0x0F b1)) (Bitwise.shiftRightBy 6 b2)
+                    , Bitwise.and 0x3F b2
+                    ]
+                    :: acc
+                )
 
 
 sextetsToString : List Int -> String
@@ -134,50 +148,45 @@ sextetValue c =
 
 combineSextets : List (Maybe Int) -> Maybe (List Int)
 combineSextets vals =
+    combineSextetsGo vals []
+
+
+{-| Tail-recursive: decoded bytes accumulate in reverse and flip once at
+the end, so a long (hostile) input cannot overflow the JS stack.
+-}
+combineSextetsGo : List (Maybe Int) -> List Int -> Maybe (List Int)
+combineSextetsGo vals acc =
     case vals of
         [] ->
-            Just []
+            Just (List.reverse acc)
 
         [ _ ] ->
             -- Unreachable: length % 4 == 1 is rejected above, so a lone
             -- sextet can never start a group. Kept total for the compiler.
             Nothing
 
-        [ m0, m1 ] ->
-            Maybe.map2
-                (\s0 s1 ->
-                    [ Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1) ]
-                )
-                m0
-                m1
+        [ Just s0, Just s1 ] ->
+            Just (List.reverse (Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1) :: acc))
 
-        [ m0, m1, m2 ] ->
-            Maybe.map3
-                (\s0 s1 s2 ->
-                    [ Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1)
-                    , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x0F s1)) (Bitwise.shiftRightBy 2 s2)
-                    ]
-                )
-                m0
-                m1
-                m2
-
-        m0 :: m1 :: m2 :: m3 :: rest ->
-            Maybe.map4
-                (\s0 s1 s2 s3 ->
-                    [ Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1)
-                    , Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x0F s1)) (Bitwise.shiftRightBy 2 s2)
-                    , Bitwise.or (Bitwise.shiftLeftBy 6 (Bitwise.and 0x03 s2)) s3
-                    ]
-                )
-                m0
-                m1
-                m2
-                m3
-                |> Maybe.andThen
-                    (\first ->
-                        Maybe.map (\tail -> first ++ tail) (combineSextets rest)
+        [ Just s0, Just s1, Just s2 ] ->
+            Just
+                (List.reverse
+                    (Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x0F s1)) (Bitwise.shiftRightBy 2 s2)
+                        :: Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1)
+                        :: acc
                     )
+                )
+
+        (Just s0) :: (Just s1) :: (Just s2) :: (Just s3) :: rest ->
+            combineSextetsGo rest
+                (Bitwise.or (Bitwise.shiftLeftBy 6 (Bitwise.and 0x03 s2)) s3
+                    :: Bitwise.or (Bitwise.shiftLeftBy 4 (Bitwise.and 0x0F s1)) (Bitwise.shiftRightBy 2 s2)
+                    :: Bitwise.or (Bitwise.shiftLeftBy 2 s0) (Bitwise.shiftRightBy 4 s1)
+                    :: acc
+                )
+
+        _ ->
+            Nothing
 
 
 {-| UTF-8 byte length of a string (mirrors `TextEncoder().encode(s).length`).

@@ -310,26 +310,29 @@ dropLeadingSpace value =
             value
 
 
+{-| Leading ASCII digits, bounded. The input is server-controlled and only
+capped by the 512 KiB line limit, so take a short prefix first: any value
+longer than `maxAccessTimeoutSeconds` has digits refuses anyway, and the
+13th digit keeps an over-long run from being read as a valid prefix.
+-}
 prefixDigits : String -> String
 prefixDigits text =
-    text
-        |> String.toList
-        |> takeDigits
+    takeDigits (String.toList (String.left 13 text)) []
         |> String.fromList
 
 
-takeDigits : List Char -> List Char
-takeDigits chars =
+takeDigits : List Char -> List Char -> List Char
+takeDigits chars acc =
     case chars of
         c :: rest ->
             if Char.isDigit c then
-                c :: takeDigits rest
+                takeDigits rest (c :: acc)
 
             else
-                []
+                List.reverse acc
 
         [] ->
-            []
+            List.reverse acc
 
 
 type alias AccessEntry =

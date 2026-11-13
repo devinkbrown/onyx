@@ -11,6 +11,7 @@ module Passkey exposing
     , foldPasskeyReply
     , maxCredentialIdLength
     , maxCredentials
+    , maxChallengeB64Chars
     , maxLabelLength
     , minChallengeBytes
     , settleAuth
@@ -53,6 +54,15 @@ import Wire
 minChallengeBytes : Int
 minChallengeBytes =
     16
+
+
+{-| Base64url length of a 1024-byte challenge. Server-supplied challenges
+are length-checked before decoding so a hostile value cannot make the
+decoder walk the whole 512 KiB line.
+-}
+maxChallengeB64Chars : Int
+maxChallengeB64Chars =
+    1366
 
 
 maxCredentialIdLength : Int
@@ -146,6 +156,15 @@ fail-closed before any device prompt.
 -}
 validateChallenge : String -> Maybe (List Int)
 validateChallenge challengeB64url =
+    if String.length challengeB64url > maxChallengeB64Chars then
+        Nothing
+
+    else
+        validateChallengeBytes challengeB64url
+
+
+validateChallengeBytes : String -> Maybe (List Int)
+validateChallengeBytes challengeB64url =
     case Base64Url.decode challengeB64url of
         Nothing ->
             Nothing

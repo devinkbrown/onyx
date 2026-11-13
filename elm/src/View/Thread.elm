@@ -2476,7 +2476,7 @@ mediaUnfurl model row privacy attached href =
                 Nothing
 
             kind ->
-                if Upload.isSameOriginHttpUrl model.origin href || Upload.isPreviewableUrl href privacy then
+                if Upload.isFirstPartyUploadUrl model.origin href || Upload.isPreviewableUrl href privacy then
                     Just (mediaElement model row kind (mediaNameFromUrl href) href)
 
                 else
@@ -2494,7 +2494,7 @@ mediaElement model row kind name href =
         [ if Set.member href model.previewMediaFailed then
             mediaFallback kind href
 
-          else if Upload.isSameOriginHttpUrl model.origin href || Set.member (App.previewConsentKey row href) model.previewImagesAllowed then
+          else if Upload.isFirstPartyUploadUrl model.origin href || Set.member (App.previewConsentKey row href) model.previewImagesAllowed then
             mediaPlayer kind name href
 
           else
@@ -2564,7 +2564,7 @@ boundedMediaName : String -> Maybe String
 boundedMediaName raw =
     let
         clean =
-            String.trim raw
+            String.trim (Upload.stripBidiControls raw)
     in
     if String.isEmpty clean then
         Nothing
@@ -2762,7 +2762,7 @@ previewCard model row body =
                 case Dict.get url model.linkPreviews of
                     Just (Just card) ->
                         if previewSafe model card then
-                            linkPreviewCard model row card
+                            linkPreviewCard model row url card
 
                         else
                             text ""
@@ -2791,43 +2791,71 @@ previewSafe model card =
         || Upload.isPreviewableUrl card.url (App.liveUnfurlPrivacy model)
 
 
-linkPreviewCard : Model -> App.ChatMessage -> Upload.LinkPreview -> Html Msg
-linkPreviewCard model row card =
+linkPreviewCard : Model -> App.ChatMessage -> String -> Upload.LinkPreview -> Html Msg
+linkPreviewCard model row fetchedUrl card =
     let
+        privacy =
+            App.liveUnfurlPrivacy model
+
+        -- The thumbnail obeys the live privacy settings (https-only,
+        -- blocked hosts), not just the SSRF floor: an image that fails
+        -- them gets neither an <img> nor a consent button.
+        imageAllowed =
+            not (String.isEmpty card.image)
+                && (Upload.isFirstPartyUploadUrl model.origin card.image
+                        || Upload.isPreviewableUrl card.image privacy
+                   )
+
         thumbnail =
-            if String.isEmpty card.image then
+            if not imageAllowed then
                 Nothing
 
             else if
-                Upload.isSameOriginHttpUrl model.origin card.image
+                Upload.isFirstPartyUploadUrl model.origin card.image
                     || Set.member (App.previewConsentKey row card.image) model.previewImagesAllowed
             then
-                if Upload.isSameOriginHttpUrl model.origin card.image || Upload.isPreviewableUrl card.image Upload.previewSsrfOnly then
-                    Just card.image
-
-                else
-                    Nothing
+                Just card.image
 
             else
                 Nothing
 
         consentNeeded =
-            not (String.isEmpty card.image) && thumbnail == Nothing
+            imageAllowed && thumbnail == Nothing
+
+        -- The card opens the URL that was actually in the message (and
+        -- fetched), never the page-supplied canonical, and always shows
+        -- that destination's real host next to the page-supplied name.
+        destination =
+            fetchedUrl
+
+        destinationHost =
+            previewHost destination
+
+        siteLabel =
+            if String.isEmpty card.site then
+                destinationHost
+
+            else if String.toLower (String.trim card.site) == destinationHost then
+                card.site
+
+            else
+                card.site ++ " · " ++ destinationHost
     in
     span [ class "shell-msg-preview" ]
         [ a
-            [ href card.url
+            [ href destination
             , class "shell-msg-preview-link"
             , target "_blank"
             , rel "noopener noreferrer"
-            , attribute "aria-label" ("Link preview: " ++ (if String.isEmpty card.title then card.url else card.title))
+            , attribute "title" destination
+            , attribute "aria-label" ("Link preview: " ++ (if String.isEmpty card.title then destination else card.title) ++ " (" ++ destinationHost ++ ")")
             ]
             [ span [ class "shell-msg-preview-body" ]
-                ([ if String.isEmpty card.site then
+                ([ if String.isEmpty siteLabel then
                     text ""
 
                    else
-                    span [ class "shell-msg-preview-site" ] [ text card.site ]
+                    span [ class "shell-msg-preview-site" ] [ text siteLabel ]
                  , if String.isEmpty card.title then
                     text ""
 
@@ -2863,7 +2891,7 @@ linkPreviewCard model row card =
                         , attribute "aria-label" ("Load external preview image from " ++ previewHost card.image)
                         , onClick (PreviewImageAllow (App.previewConsentKey row card.image))
                         ]
-                        [ text "Load image" ]
+                        [ text ("Load image from " ++ previewHost card.image) ]
 
                 else
                     text ""
@@ -2874,7 +2902,9 @@ previewHost : String -> String
 previewHost url =
     case Upload.parseAbsoluteUrl url of
         Just parsed ->
-            parsed.host
+            -- parseAbsoluteUrl does not restrict host characters; an RLO
+            -- inside the host would reverse the label itself.
+            Upload.stripBidiControls parsed.host
 
         Nothing ->
             "external host"
@@ -2906,10 +2936,10 @@ attachmentCard model row attachment =
                 mediaElement model row kind (attachmentMediaName attachment) attachment.url
 
             else
-                fileChip attachment
+                fileChip model attachment
 
         Nothing ->
-            fileChip attachment
+            fileChip model attachment
 
 
 attachmentCanUnfurl : Model -> String -> Bool
@@ -2918,26 +2948,44 @@ attachmentCanUnfurl model url =
         privacy =
             App.liveUnfurlPrivacy model
     in
-    (Upload.isSameOriginHttpUrl model.origin url || Upload.isPreviewableUrl url privacy)
-        && (Upload.isSameOriginHttpUrl model.origin url || privacy.linkPreviews)
+    (Upload.isFirstPartyUploadUrl model.origin url || Upload.isPreviewableUrl url privacy)
+        && (Upload.isFirstPartyUploadUrl model.origin url || privacy.linkPreviews)
 
 
 {-| Download chip (mirrors `FileChip`): name plus an optional size,
-linked with `target=_blank`. -}
-fileChip : Upload.ParsedAttachment -> Html Msg
-fileChip attachment =
+linked with `target=_blank`. The name is sender-chosen, so a chip that
+does not point at this origin also shows the real destination host and
+carries the full URL as its title. -}
+fileChip : Model -> Upload.ParsedAttachment -> Html Msg
+fileChip model attachment =
+    let
+        external =
+            not (Upload.isSameOriginHttpUrl model.origin attachment.url)
+    in
     a
-        [ href attachment.url
-        , target "_blank"
-        , rel "noopener noreferrer"
-        , class "shell-msg-file"
-        ]
+        ([ href attachment.url
+         , target "_blank"
+         , rel "noopener noreferrer"
+         , class "shell-msg-file"
+         ]
+            ++ (if external then
+                    [ attribute "title" attachment.url ]
+
+                else
+                    []
+               )
+        )
         [ span [ class "shell-msg-file-name" ]
-            [ text (Maybe.withDefault "File" attachment.name) ]
+            [ text (Maybe.withDefault "File" (Maybe.map Upload.stripBidiControls attachment.name)) ]
         , case attachment.sizeLabel of
             Just size ->
                 span [ class "shell-msg-file-size" ] [ text size ]
 
             Nothing ->
                 text ""
+        , if external then
+            span [ class "shell-msg-file-size shell-msg-file-host" ] [ text (previewHost attachment.url) ]
+
+          else
+            text ""
         ]

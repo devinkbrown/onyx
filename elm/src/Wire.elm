@@ -1,16 +1,11 @@
 module Wire exposing
-    ( AccountInfoFields
-    , EncodeError(..)
+    ( EncodeError(..)
     , IrcMessage
-    , MonitorKind(..)
-    , MonitorNumeric
     , SaslMechanism(..)
     , SessionCredential
     , StandardReply
     , StandardReplyKind(..)
-    , buildSessionResumeLine
     , checkedUtf8ByteLength
-    , chunkSaslPayload
     , escapeTagValue
     , encodeIrcLine
     , encodeIrcLineWithTrailing
@@ -32,10 +27,8 @@ module Wire exposing
     , maxStandardReplyTokenLength
     , maxWireFrameLines
     , normalizeCase
-    , parseAccountInfo
     , parseChanLimit
     , parseIrcMessage
-    , parseMonitorNumeric
     , parseNamesPrefix
     , parsePrefix
     , parseSaslMechanisms
@@ -43,7 +36,6 @@ module Wire exposing
     , parseSessionMeshTokenNotice
     , parseSessionTokenNotice
     , parseStandardReply
-    , saslChunkBytes
     , saslMechanismName
     , selectSaslMechanism
     , splitWireFrame
@@ -166,30 +158,6 @@ type alias PrefixPart =
     , nick : Maybe String
     , host : Maybe String
     , afterPrefix : String
-    }
-
-
-type MonitorKind
-    = Online
-    | Offline
-    | Full
-
-
-type alias MonitorNumeric =
-    { kind : MonitorKind
-    , targets : List String
-    , limit : Maybe Int
-    , description : Maybe String
-    }
-
-
-type alias AccountInfoFields =
-    { account : Maybe String
-    , flags : Maybe Int
-    , email : Maybe String
-    , secure : Maybe Bool
-    , enforce : Maybe Bool
-    , registered : Maybe String
     }
 
 
@@ -368,151 +336,168 @@ parseIrcMessage raw =
             , raw = line
             }
     in
-    if not (withinUtf8ByteLimit raw maxInboundLineBytes) || not (validInboundLine line) then
+    -- One pass: each bound is checked on the part it governs as the line is
+    -- split, instead of a separate validation walk that re-splits the line.
+    if not (withinUtf8ByteLimit raw maxInboundLineBytes) then
+        emptyMessage
+
+    else if String.any (\c -> c == nul || c == '\r' || c == '\n') line then
+        emptyMessage
+
+    else if not (validTagBounds line) then
         emptyMessage
 
     else
         let
             ( tags, afterTags ) =
                 parseTags line
-
-            { prefix, nick, host, afterPrefix } =
-                parsePrefixPart afterTags
-
-            ( command, afterCommand ) =
-                parseCommand afterPrefix
-
-            params =
-                parseParams afterCommand
         in
-        { tags = tags
-        , prefix = prefix
-        , nick = nick
-        , host = host
-        , command = command
-        , params = params
-        , raw = line
-        }
+        if not (withinUtf8ByteLimit (rawPrefixOf afterTags) maxIrcPrefixLength) then
+            emptyMessage
+
+        else
+            let
+                { prefix, nick, host, afterPrefix } =
+                    parsePrefixPart afterTags
+
+                ( command, afterCommand ) =
+                    parseCommand afterPrefix
+            in
+            case parseParams afterCommand of
+                Nothing ->
+                    emptyMessage
+
+                Just params ->
+                    { tags = tags
+                    , prefix = prefix
+                    , nick = nick
+                    , host = host
+                    , command = command
+                    , params = params
+                    , raw = line
+                    }
 
 
-validInboundLine : String -> Bool
-validInboundLine line =
-    if String.length line > maxInboundLineBytes then
-        False
+{-| The raw `:prefix` token (without the colon) of a tag-stripped line, or
+"" when the line has no prefix.
+-}
+rawPrefixOf : String -> String
+rawPrefixOf withoutTags =
+    case String.uncons withoutTags of
+        Just ( ':', rest ) ->
+            case indexOf " " rest of
+                Just space ->
+                    String.left space rest
 
-    else if not (withinUtf8ByteLimit line maxInboundLineBytes) then
-        False
+                Nothing ->
+                    rest
 
-    else if String.any (\c -> c == nul || c == '\r' || c == '\n') line then
-        False
-
-    else
-        validInboundLineParts line
-
-
-validInboundLineParts : String -> Bool
-validInboundLineParts line =
-    let
-        withoutTags =
-            case String.uncons line of
-                Just ( '@', _ ) ->
-                    case indexOf " " line of
-                        Just space -> String.dropLeft (space + 1) line
-                        Nothing -> ""
-
-                _ ->
-                    line
-
-        rawPrefix =
-            case String.uncons withoutTags of
-                Just ( ':', _ ) ->
-                    let rest = String.dropLeft 1 withoutTags
-                    in
-                    case indexOf " " rest of
-                        Just space -> String.left space rest
-                        Nothing -> rest
-
-                _ ->
-                    ""
-
-        afterPrefix =
-            parsePrefixPart withoutTags |> .afterPrefix
-
-        afterCommand =
-            parseCommand afterPrefix |> Tuple.second
-    in
-    validTagBounds line
-        && withinUtf8ByteLimit rawPrefix maxIrcPrefixLength
-        && not (hasTooManyParams afterCommand)
+        _ ->
+            ""
 
 
 withinUtf8ByteLimit : String -> Int -> Bool
 withinUtf8ByteLimit value limit =
-    String.length value <= limit
-        && (checkedUtf8ByteLength value
-                |> Maybe.map (\count -> count <= limit)
-                |> Maybe.withDefault False
+    String.length value
+        <= limit
+        && (let
+                count =
+                    utf8ByteLengthOrNegative value
+            in
+            count >= 0 && count <= limit
            )
 
 
 checkedUtf8ByteLength : String -> Maybe Int
 checkedUtf8ByteLength value =
-    String.foldr
-        (\char tail -> Maybe.map2 (+) (utf8CodePointByteLength char) tail)
-        (Just 0)
+    let
+        count =
+            utf8ByteLengthOrNegative value
+    in
+    if count < 0 then
+        Nothing
+
+    else
+        Just count
+
+
+{-| UTF-8 byte length as a strict fold over an Int; -1 when the string holds
+a lone surrogate (not encodable). No per-character allocation.
+-}
+utf8ByteLengthOrNegative : String -> Int
+utf8ByteLengthOrNegative value =
+    String.foldl
+        (\char acc ->
+            if acc < 0 then
+                acc
+
+            else
+                let
+                    bytes =
+                        utf8CodePointByteLength char
+                in
+                if bytes < 0 then
+                    -1
+
+                else
+                    acc + bytes
+        )
+        0
         value
 
 
-utf8CodePointByteLength : Char -> Maybe Int
+utf8CodePointByteLength : Char -> Int
 utf8CodePointByteLength char =
     let
-        code = Char.toCode char
-        units = String.length (String.fromChar char)
-        surrogate = code >= 0xD800 && code <= 0xDFFF
+        code =
+            Char.toCode char
     in
-    if units == 1 && code >= 0 && code < 0x80 && not surrogate then
-        Just 1
+    if code < 0 then
+        -1
 
-    else if units == 1 && code >= 0x80 && code < 0x800 && not surrogate then
-        Just 2
+    else if code < 0x80 then
+        1
 
-    else if units == 1 && code >= 0x800 && code < 0x10000 && not surrogate then
-        Just 3
+    else if code < 0x0800 then
+        2
 
-    else if units == 2 && code >= 0x10000 && code <= 0x10FFFF then
-        Just 4
+    else if code < 0x2400 then
+        -- Below the smallest value a mis-paired surrogate can decode to
+        -- (0x10000 - 0xDC00), so this is always a single BMP unit.
+        3
 
     else
-        Nothing
+        -- Elm's String.foldl glues a high surrogate to whatever unit
+        -- follows it, so check the unit count (lone surrogates) and that
+        -- the second unit is a real low surrogate (mis-paired ones).
+        -- TextEncoder would emit U+FFFD for either.
+        let
+            units =
+                String.length (String.fromChar char)
 
+            secondIsLow =
+                case String.uncons (String.dropLeft 1 (String.fromChar char)) of
+                    Just ( lo, "" ) ->
+                        Char.toCode lo >= 0xDC00 && Char.toCode lo <= 0xDFFF
 
-hasTooManyParams : String -> Bool
-hasTooManyParams line =
-    let
-        go remaining count =
-            let
-                rest = String.trimLeft remaining
-            in
-            case String.uncons rest of
-                Nothing ->
-                    False
+                    _ ->
+                        False
+        in
+        if units == 1 then
+            if code >= 0xD800 && code <= 0xDFFF then
+                -1
 
-                Just ( ':', _ ) ->
-                    count >= maxIrcMessageParams
+            else if code < 0x00010000 then
+                3
 
-                Just _ ->
-                    if count >= maxIrcMessageParams then
-                        True
+            else
+                -1
 
-                    else
-                        case indexOf " " rest of
-                            Nothing ->
-                                False
+        else if units == 2 && secondIsLow && code >= 0x00010000 && code <= 0x0010FFFF then
+            4
 
-                            Just space ->
-                                go (String.dropLeft (space + 1) rest) (count + 1)
-    in
-    go line 0
+        else
+            -1
 
 
 validTagBounds : String -> Bool
@@ -703,21 +688,13 @@ hostOfPrefix prefix =
 parseCommand : String -> ( String, String )
 parseCommand line =
     let
-        rawCommand =
+        ( rawCommand, after ) =
             case indexOf " " line of
                 Just i ->
-                    String.slice 0 i line
+                    ( String.slice 0 i line, String.dropLeft (i + 1) line )
 
                 Nothing ->
-                    line
-
-        after =
-            case indexOf " " line of
-                Just i ->
-                    String.dropLeft (i + 1) line
-
-                Nothing ->
-                    ""
+                    ( line, "" )
     in
     if
         String.length rawCommand
@@ -731,68 +708,58 @@ parseCommand line =
         ( "", after )
 
 
-parseParams : String -> List String
+{-| Split the parameter section once (native split) and walk the pieces.
+Only ASCII SPACE separates parameters: empty pieces are runs of spaces, and
+any other leading whitespace (NBSP, U+3000, TAB) stays part of the param,
+exactly as the server reads it. `Nothing` when the line carries more than
+`maxIrcMessageParams` params, so the whole line refuses.
+-}
+parseParams : String -> Maybe (List String)
 parseParams line =
-    parseParamsHelp (String.trimLeft line) []
+    collectParams (String.split " " line) 0 []
 
 
-parseParamsHelp : String -> List String -> List String
-parseParamsHelp line acc =
-    if List.length acc >= maxIrcMessageParams then
-        List.reverse acc
+collectParams : List String -> Int -> List String -> Maybe (List String)
+collectParams pieces count acc =
+    case pieces of
+        [] ->
+            Just (List.reverse acc)
 
-    else
-        case String.uncons (String.trimLeft line) of
-            Nothing ->
-                List.reverse acc
+        "" :: rest ->
+            collectParams rest count acc
 
-            Just ( ':', _ ) ->
-                List.reverse (String.dropLeft 1 (String.trimLeft line) :: acc)
+        piece :: rest ->
+            if count >= maxIrcMessageParams then
+                Nothing
 
-            Just _ ->
-                let
-                    rest =
-                        String.trimLeft line
-                in
-                case indexOf " " rest of
-                    Nothing ->
-                        List.reverse (rest :: acc)
+            else if String.startsWith ":" piece then
+                Just (List.reverse (String.join " " (String.dropLeft 1 piece :: rest) :: acc))
 
-                    Just i ->
-                        parseParamsHelp
-                            (String.dropLeft (i + 1) rest)
-                            (String.slice 0 i rest :: acc)
+            else
+                collectParams rest (count + 1) (piece :: acc)
 
 
+{-| First index (UTF-16 units, like `String.slice`) of `needle`, using the
+native split rather than a per-position slice loop.
+-}
 indexOf : String -> String -> Maybe Int
 indexOf needle haystack =
-    indexOfFrom needle 0 haystack
+    if String.isEmpty needle then
+        Just 0
+
+    else
+        case String.split needle haystack of
+            first :: _ :: _ ->
+                Just (String.length first)
+
+            _ ->
+                Nothing
 
 
 indexOfFrom : String -> Int -> String -> Maybe Int
 indexOfFrom needle from haystack =
-    let
-        len =
-            String.length needle
-
-        total =
-            String.length haystack
-
-        go i =
-            if i + len > total then
-                Nothing
-
-            else if String.slice i (i + len) haystack == needle then
-                Just i
-
-            else
-                go (i + 1)
-    in
-    if len == 0 then
-        Just from
-
-    else
-        go from
+    indexOf needle (String.dropLeft from haystack)
+        |> Maybe.map (\i -> i + from)
 
 
 splitOnce : String -> String -> Maybe ( String, String )
@@ -1459,39 +1426,6 @@ parseSaslMechanisms value =
         (String.split "," value)
 
 
-{-| Oracle `SASL_CHUNK_BYTES`: one `AUTHENTICATE` parameter carries 400 bytes. -}
-saslChunkBytes : Int
-saslChunkBytes =
-    400
-
-
-{-| Split a SASL payload into 400-byte `AUTHENTICATE` chunks, mirroring
-`_sendAuthenticatePayload`: an empty payload or an exact-multiple
-final chunk needs a trailing `+` so the server can tell "finished"
-from "more chunks follow". Base64 is ASCII, so `String.slice` is
-byte-exact here. -}
-chunkSaslPayload : String -> List String
-chunkSaslPayload payload =
-    let
-        chunks =
-            chunkSaslPayloadFrom 0 payload
-    in
-    if String.isEmpty payload || modBy saslChunkBytes (String.length payload) == 0 then
-        chunks ++ [ "+" ]
-
-    else
-        chunks
-
-
-chunkSaslPayloadFrom : Int -> String -> List String
-chunkSaslPayloadFrom offset payload =
-    if offset >= String.length payload then
-        []
-
-    else
-        String.slice offset (offset + saslChunkBytes) payload :: chunkSaslPayloadFrom (offset + saslChunkBytes) payload
-
-
 {-| Parse source-supported FAIL / WARN standard replies. Fail-closed on bounds. -}
 parseStandardReply : IrcMessage -> Maybe StandardReply
 parseStandardReply msg =
@@ -1666,322 +1600,6 @@ parseSessionTokenNotice msg =
 parseSessionMeshTokenNotice : IrcMessage -> Maybe SessionCredential
 parseSessionMeshTokenNotice msg =
     parseSessionCredential msg "MTOKEN"
-
-
-buildSessionResumeLine : String -> String
-buildSessionResumeLine token =
-    formatIrcLine "SESSION" [ "RESUME", token ]
-
-
-maxMonitorNumericTargets : Int
-maxMonitorNumericTargets =
-    256
-
-
-maxMonitorNumericTargetLength : Int
-maxMonitorNumericTargetLength =
-    512
-
-
-parseMonitorTargets : String -> List String
-parseMonitorTargets value =
-    if String.isEmpty value then
-        []
-
-    else if not (withinUtf8ByteLimit value (maxMonitorNumericTargets * (maxMonitorNumericTargetLength + 1))) then
-        []
-
-    else
-        let
-            rawTargets =
-                String.split "," value
-        in
-        if List.length rawTargets > maxMonitorNumericTargets then
-            []
-
-        else
-            parseMonitorTargetsHelp rawTargets [] Set.empty
-
-
-parseMonitorTargetsHelp : List String -> List String -> Set String -> List String
-parseMonitorTargetsHelp raws acc seen =
-    case raws of
-        [] ->
-            List.reverse acc
-
-        raw :: rest ->
-            let
-                target =
-                    String.trim raw
-            in
-            if
-                String.isEmpty target
-                    || not (withinUtf8ByteLimit target maxMonitorNumericTargetLength)
-                    || String.any (\c -> c == ',' || isWireBad c) target
-            then
-                []
-
-            else
-                let
-                    key =
-                        String.toLower target
-                in
-                if Set.member key seen then
-                    parseMonitorTargetsHelp rest acc seen
-
-                else
-                    parseMonitorTargetsHelp rest (target :: acc) (Set.insert key seen)
-
-
-{-| Note: an invalid target poisons the whole list (returns `[]`), matching
-the TypeScript fail-closed behavior of returning no partial results.
--}
-parseMonitorNumeric : IrcMessage -> Maybe MonitorNumeric
-parseMonitorNumeric msg =
-    if msg.command == "730" || msg.command == "731" then
-        let
-            second =
-                msg.params |> List.drop 1 |> List.head
-
-            first =
-                msg.params |> List.head |> Maybe.withDefault ""
-        in
-        Just
-            { kind =
-                if msg.command == "730" then
-                    Online
-
-                else
-                    Offline
-            , targets = parseMonitorTargets (Maybe.withDefault first second)
-            , limit = Nothing
-            , description = Nothing
-            }
-
-    else if msg.command == "734" then
-        let
-            rawLimit =
-                msg.params |> List.drop 1 |> List.head |> Maybe.withDefault ""
-
-            limit =
-                if Regex.contains (regex "^(?:0|[1-9][0-9]*)$") rawLimit then
-                    case String.toInt rawLimit of
-                        Just n ->
-                            if n <= 1000000 then
-                                Just n
-
-                            else
-                                Nothing
-
-                        Nothing ->
-                            Nothing
-
-                else
-                    Nothing
-
-            targetParam =
-                if List.length msg.params >= 4 then
-                    msg.params |> List.drop 2 |> List.head |> Maybe.withDefault ""
-
-                else
-                    ""
-
-            description =
-                msg.params |> List.reverse |> List.head |> Maybe.withDefault "" |> String.left 1024
-        in
-        Just
-            { kind = Full
-            , targets = parseMonitorTargets targetParam
-            , limit = limit
-            , description = Just description
-            }
-
-    else
-        Nothing
-
-
-maxAccountInfoTextLength : Int
-maxAccountInfoTextLength =
-    4 * 1024
-
-
-validAccountInfoToken : String -> Int -> Bool
-validAccountInfoToken value maxLength =
-    not (String.isEmpty value)
-        && withinUtf8ByteLimit value maxLength
-        && not (String.any (\c -> c == ',' || isWireBad c) value)
-
-
-parseBoolToken : String -> Maybe Bool
-parseBoolToken value =
-    case String.toLower (String.trim value) of
-        "on" ->
-            Just True
-
-        "true" ->
-            Just True
-
-        "yes" ->
-            Just True
-
-        "1" ->
-            Just True
-
-        "off" ->
-            Just False
-
-        "false" ->
-            Just False
-
-        "no" ->
-            Just False
-
-        "0" ->
-            Just False
-
-        _ ->
-            Nothing
-
-
-{-| Parse an ACCOUNTINFO body. Null when no recognised pair is found. -}
-parseAccountInfo : String -> Maybe AccountInfoFields
-parseAccountInfo text =
-    if String.isEmpty text || not (withinUtf8ByteLimit text maxAccountInfoTextLength) then
-        Nothing
-
-    else
-        case
-            Regex.find (regex "(\\w+)=([^\\s]+)") text
-                |> List.foldl
-                    (\m acc ->
-                        case acc of
-                            Nothing ->
-                                Nothing
-
-                            Just st ->
-                                if st.pairs >= 64 then
-                                    Nothing
-
-                                else
-                                    case m.submatches of
-                                        [ Just rawKey, Just value ] ->
-                                            addAccountField (String.toLower rawKey) value
-                                                { st | pairs = st.pairs + 1 }
-
-                                        _ ->
-                                            Just st
-                    )
-                    (Just
-                        { pairs = 0
-                        , matched = False
-                        , fields =
-                            { account = Nothing
-                            , flags = Nothing
-                            , email = Nothing
-                            , secure = Nothing
-                            , enforce = Nothing
-                            , registered = Nothing
-                            }
-                        , seen = Set.empty
-                        }
-                    )
-        of
-            Just st ->
-                if st.matched then
-                    Just st.fields
-
-                else
-                    Nothing
-
-            Nothing ->
-                Nothing
-
-
-type alias AccountAcc =
-    { pairs : Int
-    , matched : Bool
-    , fields : AccountInfoFields
-    , seen : Set String
-    }
-
-
-addAccountField : String -> String -> AccountAcc -> Maybe AccountAcc
-addAccountField key value st =
-    let
-        known =
-            List.member key [ "account", "flags", "email", "secure", "enforce", "registered" ]
-    in
-    if known && Set.member key st.seen then
-        Nothing
-
-    else
-        let
-            seen =
-                if known then
-                    Set.insert key st.seen
-
-                else
-                    st.seen
-
-            with f =
-                Just { st | matched = True, seen = seen, fields = f st.fields }
-        in
-        case key of
-            "account" ->
-                if validAccountInfoToken value 128 then
-                    with (\f -> { f | account = Just value })
-
-                else
-                    Nothing
-
-            "flags" ->
-                if Regex.contains (regex "^(?:0|[1-9][0-9]*)$") value then
-                    case String.toInt value of
-                        Just n ->
-                            if n <= 0xFFFFFFFF then
-                                with (\f -> { f | flags = Just n })
-
-                            else
-                                Nothing
-
-                        Nothing ->
-                            Nothing
-
-                else
-                    Nothing
-
-            "email" ->
-                if validAccountInfoToken value 320 then
-                    with (\f -> { f | email = Just value })
-
-                else
-                    Nothing
-
-            "secure" ->
-                case parseBoolToken value of
-                    Just b ->
-                        with (\f -> { f | secure = Just b })
-
-                    Nothing ->
-                        Nothing
-
-            "enforce" ->
-                case parseBoolToken value of
-                    Just b ->
-                        with (\f -> { f | enforce = Just b })
-
-                    Nothing ->
-                        Nothing
-
-            "registered" ->
-                if validAccountInfoToken value 64 then
-                    with (\f -> { f | registered = Just value })
-
-                else
-                    Nothing
-
-            _ ->
-                Just st
 
 
 {-| Byte bound for the IRCv3 `time` message tag — mirrors the oracle's

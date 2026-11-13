@@ -75,6 +75,14 @@ suite =
                         , \_ -> Expect.equal Nothing (parseAccessDuration (Just "+"))
                         ]
                         ()
+            , test "a 600k-digit duration refuses without overflowing the stack" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal Nothing (parseAccessDuration (Just (String.repeat 600000 "1")))
+                        , \_ -> Expect.equal Nothing (parseAccessDuration (Just ("+" ++ String.repeat 600000 "9")))
+                        , \_ -> Expect.equal (Just 2592000) (parseAccessDuration (Just "2592000"))
+                        ]
+                        ()
             , test "entries need a valid level and mask" <|
                 \_ ->
                     Expect.all

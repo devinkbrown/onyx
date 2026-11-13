@@ -184,6 +184,35 @@ suite =
                     , \_ -> Expect.equal Dict.empty removedLimits.chanlimits
                     ]
                     ()
+        , test "removing an absent or unknown token skips the replay and keeps projections" <|
+            \_ ->
+                let
+                    advertised =
+                        applyIsupportLine defaultSupport
+                            (line005 "PREFIX=(ov)@+ CHANLIMIT=#&:12 MAXCHANNELS=30 UNKNOWN=x")
+
+                    absentRemoved =
+                        applyIsupportLine advertised (line005 "-FOO -BAR")
+
+                    unknownRemoved =
+                        applyIsupportLine advertised (line005 "-UNKNOWN")
+
+                    burst =
+                        List.foldl
+                            (\_ acc -> applyIsupportLine acc ("alice" :: List.map (\n -> "-Z" ++ String.fromInt n) (List.range 1 200)))
+                            advertised
+                            (List.range 1 50)
+                in
+                Expect.all
+                    [ \_ -> Expect.equal advertised absentRemoved
+                    , \_ -> Expect.equal advertised burst
+                    , \_ -> Expect.equal Nothing (Dict.get "UNKNOWN" unknownRemoved.tokens)
+                    , \_ -> Expect.equal (List.filter ((/=) "UNKNOWN") advertised.tokenOrder) unknownRemoved.tokenOrder
+                    , \_ -> Expect.equal advertised.maxchannels unknownRemoved.maxchannels
+                    , \_ -> Expect.equal advertised.modeToPrefix unknownRemoved.modeToPrefix
+                    , \_ -> Expect.equal defaultSupport.modeToPrefix (applyIsupportLine advertised (line005 "-PREFIX")).modeToPrefix
+                    ]
+                    ()
         , test "repeated token updates retain last-arrival precedence after unrelated removal" <|
             \_ ->
                 let

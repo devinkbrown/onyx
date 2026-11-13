@@ -104,6 +104,22 @@ suite =
                     , \_ -> Expect.equal "cdn.example" (RoomMedia.linkDomain "https://cdn.example/a.png")
                     ]
                     ()
+        , test "link domains never trust the text after a backslash or userinfo" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Expect.notEqual "trusted.com" (RoomMedia.linkDomain "https://evil.com\\@trusted.com/")
+                    , \_ -> Expect.equal "https://u@host/" (RoomMedia.linkDomain "https://u@host/")
+                    , \_ -> Expect.equal "[2001:db8::1]" (RoomMedia.linkDomain "https://[2001:db8::1]:8443/x")
+                    , \_ -> Expect.equal False (String.contains "\u{202E}" (RoomMedia.linkDomain "https://evil.\u{202E}elpmaxe/x"))
+                    , \_ ->
+                        Expect.notEqual
+                            (Just "trusted.com")
+                            ((RoomMedia.indexRoomMedia [ row "u" "see https://evil.com\\@trusted.com/ now" ]).links
+                                |> List.head
+                                |> Maybe.andThen .domain
+                            )
+                    ]
+                    ()
         , test "does not index locked E2EE bodies but indexes opened plaintext" <|
             \_ ->
                 let
