@@ -10,10 +10,18 @@ const LEGACY_CACHE_PREFIX = 'onyx-shell-';
 const BUILD_ID = BUILD_CONFIG?.buildId;
 const CACHE_NAME = `${CACHE_PREFIX}${BUILD_ID || 'invalid'}`;
 const MAX_HANDSHAKE_MS = 1800;
+/* Build-independent shell header policy; equals SHELL_HEADER_CSP in
+   tools/shell-csp.mjs and the nginx $onyx_shell_csp (tools/shell-csp.test.mjs
+   pins all three). The script policy is the <meta> inside each shell document. */
+const SHELL_HEADER_CSP = "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const SHELL_CONTENT_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
+});
 const clientStates = new Map();
 const jobs = new Map();
-const allowedByPath = new Map();
-const activatedClientBuilds = new Map();
 const STORAGE_SCHEMAS = Object.freeze({ vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 });
 
 function validStorageSchemas(value) {
@@ -87,20 +95,55 @@ async function reportClientState(client, targetBuildId, requestId) {
   } finally { channel.port1.close(); channel.port2.close(); }
 }
 
+// Which windows take part in activation. A window that answers STATE_REQUEST
+// with a valid CLIENT_STATE is an Onyx shell wherever it is (the SPA can push
+// paths such as /onyxos, and the 404 document boots the shell at any path), so
+// its state always counts. A window that does not answer counts as blocking
+// only when it could still be a shell that has not spoken yet: a public
+// navigation path (the SPA pushes `/app`, the document is `/app/`) or a window
+// that has spoken the worker protocol. Other same-origin pages (status pages,
+// co-hosted apps) never answer and must not block every update.
+function shellWindow(client) {
+  if (!client || client.type !== 'window' || typeof client.url !== 'string') return false;
+  if (clientStates.has(client.id)) return true;
+  try {
+    const url = new URL(client.url);
+    if (url.origin !== self.location.origin) return false;
+    const path = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+    return BUILD_CONFIG.publicNavigationPaths.includes(url.pathname) || BUILD_CONFIG.publicNavigationPaths.includes(path);
+  } catch { return false; }
+}
+
+async function sameOriginWindows() {
+  return (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((client) => {
+    try { return new URL(client.url).origin === self.location.origin; } catch { return false; }
+  });
+}
+
 async function inspectClients(targetBuildId, requestId) {
-  const first = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const all = await sameOriginWindows();
   const states = new Map();
   const blocked = [];
-  await Promise.all(first.map(async (client) => {
+  const participants = [];
+  await Promise.all(all.map(async (client) => {
     const state = await reportClientState(client, targetBuildId, requestId);
-    if (!state) { blocked.push(client.id); return; }
+    if (!state) {
+      if (shellWindow(client)) { participants.push(client); blocked.push(client.id); }
+      return;
+    }
+    participants.push(client);
     states.set(client.id, state);
     if (state.hasUnsavedDraft || state.activeCall || state.pendingPrivateMutation || !state.canActivate || state.leaseValidUntil <= Date.now()) blocked.push(client.id);
   }));
-  const second = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const ids = new Set(second.map((client) => client.id));
-  const changed = first.some((client) => !ids.has(client.id)) || second.some((client) => !states.has(client.id));
-  return { first, second, states, blocked, changed };
+  const allIds = new Set(all.map((client) => client.id));
+  const now = await sameOriginWindows();
+  const nowIds = new Set(now.map((client) => client.id));
+  // Any window that appeared during the handshake was never asked, so it
+  // might be a shell: treat the set as changed. A participant that vanished
+  // also changes it. Non-participants may come and go freely.
+  const second = now.filter((client) => !allIds.has(client.id) || participants.some((p) => p.id === client.id));
+  const changed = participants.some((client) => !nowIds.has(client.id)) || now.some((client) => !allIds.has(client.id));
+  return { first: participants, second, states, blocked, changed };
 }
 
 async function activateWhenSafe(requestId, targetBuildId, replyPort, requesterId) {
@@ -138,7 +181,7 @@ async function activateWhenSafe(requestId, targetBuildId, replyPort, requesterId
     return;
   }
   const leaseIds = [];
-  for (const [clientId, state] of final.states) { activatedClientBuilds.set(clientId, state.buildId); leaseIds.push(state.leaseId); }
+  for (const state of final.states.values()) leaseIds.push(state.leaseId);
   if ([...final.states.values()].some((state) => state.leaseValidUntil <= Date.now())) {
     postStatus(replyPort, requestId, targetBuildId, 'blocked-by-clients', 'unknown-clients', 1, leaseIds);
     await broadcastStatus('blocked-by-clients', requestId, targetBuildId, leaseIds);
@@ -161,8 +204,11 @@ async function activateWhenSafe(requestId, targetBuildId, replyPort, requesterId
   finally { jobs.delete(jobKey); }
 }
 
+// Status carries no secrets and every Onyx window validates its source, so
+// it goes to every same-origin window: a shell at a non-navigation path (for
+// example /onyxos) must still hear 'ready' to release its activation lease.
 async function broadcastStatus(status, requestId, targetBuildId, leaseIds = []) {
-  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const clients = await sameOriginWindows();
   for (const client of clients) client.postMessage({ schemaVersion: SCHEMA, type: 'STATUS', status, buildId: BUILD_ID, requestId, targetBuildId, leaseIds });
 }
 
@@ -194,7 +240,6 @@ self.addEventListener('install', (event) => {
       const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
       if (hex !== asset.sha256.toLowerCase()) throw new Error(`Shell asset hash mismatch: ${asset.path}`);
       await cache.put(url.href, response);
-      allowedByPath.set(url.pathname, asset.path);
     }
     const metadataUrl = new URL('/runtime-build.json', self.location.origin);
     const metadataResponse = await fetch(metadataUrl.href, { cache: 'no-store', credentials: 'same-origin' });
@@ -204,9 +249,6 @@ self.addEventListener('install', (event) => {
     if (metadataBytes.byteLength !== expectedMetadata.byteLength
       || !expectedMetadata.every((byte, index) => new Uint8Array(metadataBytes)[index] === byte)) throw new Error('Runtime metadata mismatch');
     await cache.put(metadataUrl.href, metadataResponse);
-    for (const path of BUILD_CONFIG.publicNavigationPaths) {
-      if (!allowedByPath.has(path)) throw new Error(`Navigation path is not a staged shell asset: ${path}`);
-    }
     // One-time migration: the pre-November worker cached every same-origin
     // GET cache-first under `onyx-shell-*` and has no activation protocol,
     // so returning visitors stayed on that old site forever. When its cache
@@ -226,20 +268,12 @@ self.addEventListener('activate', (event) => {
       const pages = await self.clients.matchAll({ type: 'window' });
       for (const page of pages) { try { await page.navigate(page.url); } catch { /* page closed */ } }
     }
-    const live = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const retainedBuilds = new Set([BUILD_ID]);
-    for (const client of live) {
-      const buildId = activatedClientBuilds.get(client.id);
-      if (buildId) retainedBuilds.add(buildId);
-      else {
-        // Unknown live clients may still need any previous app shell cache.
-        const keys = await caches.keys();
-        for (const key of keys) if (key.startsWith(CACHE_PREFIX)) retainedBuilds.add(key.slice(CACHE_PREFIX.length));
-      }
-    }
+    // The fetch handler only ever reads CACHE_NAME, so an older build's shell
+    // cache has no reader; old pages fall back to the network for anything
+    // this build does not precache (nginx retains hashed /assets/).
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && !retainedBuilds.has(key.slice(CACHE_PREFIX.length))).map((key) => caches.delete(key)));
-    for (const client of live) client.postMessage({ schemaVersion: SCHEMA, type: 'STATUS', status: 'ready', buildId: BUILD_ID });
+    await Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key)));
+    for (const client of await sameOriginWindows()) client.postMessage({ schemaVersion: SCHEMA, type: 'STATUS', status: 'ready', buildId: BUILD_ID });
   })());
 });
 
@@ -286,14 +320,6 @@ self.addEventListener('message', (event) => {
     }
     return;
   }
-  if (data.type === 'STATE_REQUEST') {
-    if (!exactKeys(data, ['schemaVersion', 'type', 'requestId', 'targetBuildId']) || !port || typeof data.requestId !== 'string' || typeof data.targetBuildId !== 'string' || data.targetBuildId !== BUILD_ID) return;
-    const client = trustedClient(source);
-    const state = client ? clientStates.get(client.id) : null;
-    port.postMessage({ schemaVersion: SCHEMA, type: 'CLIENT_STATE', requestId: data.requestId, state: state ?? null, lease: null });
-    port.close();
-    return;
-  }
   if (data.type === 'CLAIM_NOTIFICATION_ROUTE') {
     const client = trustedApplicationClient(source);
     if (!exactKeys(data, ['schemaVersion', 'type', 'requestId', 'networkId', 'accountId']) || !client || !port
@@ -326,21 +352,79 @@ self.addEventListener('message', (event) => {
   }
 });
 
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Cache Storage is writable by any same-origin script, so a cached shell entry
+// is only trusted when its bytes still match this worker's build envelope.
+// Returns the verified bytes, or null.
+async function shellBytes(response, pathname) {
+  try {
+    const bytes = new Uint8Array(await response.clone().arrayBuffer());
+    if (pathname === '/runtime-build.json') {
+      const expected = new TextEncoder().encode(JSON.stringify(BUILD_ENVELOPE));
+      return bytes.byteLength === expected.byteLength && expected.every((byte, index) => bytes[index] === byte) ? bytes : null;
+    }
+    const asset = BUILD_CONFIG.shellAssets.find((entry) => entry.path === pathname);
+    return asset && await sha256Hex(bytes) === asset.sha256.toLowerCase() ? bytes : null;
+  } catch { return null; }
+}
+
+// After verification the bytes are trusted but the stored Response is not:
+// Cache Storage keeps whatever headers a same-origin script put there (a
+// Refresh redirect, a dropped framing policy, a hostile content-type). Serve a
+// fresh Response whose headers come only from this allowlist.
+function shellResponseFor(bytes, pathname, navigation) {
+  const dot = pathname.lastIndexOf('.');
+  const ext = dot > pathname.lastIndexOf('/') ? pathname.slice(dot).toLowerCase() : '';
+  const type = navigation || pathname.endsWith('/') ? SHELL_CONTENT_TYPES['.html'] : SHELL_CONTENT_TYPES[ext] ?? 'application/octet-stream';
+  const headers = { 'content-type': type, 'x-content-type-options': 'nosniff' };
+  if (type === SHELL_CONTENT_TYPES['.html']) {
+    headers['content-security-policy'] = SHELL_HEADER_CSP;
+    headers['cross-origin-opener-policy'] = 'same-origin';
+    headers['x-frame-options'] = 'DENY';
+    headers['referrer-policy'] = 'same-origin';
+  }
+  return new Response(bytes, { status: 200, headers });
+}
+
+async function verifiedShellResponse(cacheUrl, pathname, navigation = false) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(cacheUrl);
+  if (cached) {
+    const bytes = await shellBytes(cached, pathname);
+    if (bytes) return shellResponseFor(bytes, pathname, navigation);
+    await cache.delete(cacheUrl);
+  }
+  try {
+    const fresh = await fetch(cacheUrl, { cache: 'no-store', credentials: 'same-origin' });
+    const bytes = fresh.ok && fresh.type !== 'opaque' ? await shellBytes(fresh, pathname) : null;
+    if (bytes) {
+      await cache.put(cacheUrl, shellResponseFor(bytes, pathname, navigation));
+      return shellResponseFor(bytes, pathname, navigation);
+    }
+  } catch { /* offline or blocked: fail closed below */ }
+  return new Response('', { status: 503, statusText: 'Shell asset is unavailable' });
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.search || url.hash) return;
+  if (url.origin !== self.location.origin || url.hash) return;
+  // A navigation's query (invite links, ?ws=, ?nick=) is read by the document
+  // itself, so it gets the same cached shell as the bare path; otherwise the
+  // new network document would run against this worker's cached scripts.
+  if (url.search && request.mode !== 'navigate') return;
   if (!validConfig(BUILD_CONFIG)) return;
   const exactAsset = BUILD_CONFIG.shellAssets.some((asset) => asset.path === url.pathname);
   const metadata = url.pathname === '/runtime-build.json' && validBuildEnvelope(BUILD_ENVELOPE);
   const navigation = request.mode === 'navigate' && BUILD_CONFIG.publicNavigationPaths.includes(url.pathname);
   if (!exactAsset && !metadata && !navigation) return;
   const cacheUrl = new URL(url.pathname, self.location.origin).href;
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    return await cache.match(cacheUrl) ?? new Response('', { status: 503, statusText: 'Shell asset is unavailable' });
-  })());
+  event.respondWith(verifiedShellResponse(cacheUrl, url.pathname, navigation));
 });
 
 function validTarget(target, channel) {

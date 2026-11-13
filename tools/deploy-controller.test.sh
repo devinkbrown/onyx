@@ -577,8 +577,7 @@ assert_eq "restore returns OLD asset bytes under collision" "OLD-ASSET-BYTES!" \
 assert_ok "prove_snapshot_restored after collision restore" \
   prove_snapshot_restored "${TMP}/live-cksum/out" "${snap_cksum}"
 # Source guard: restore helper must pass --checksum (not only forward sync).
-if grep -E 'rsync --archive --checksum --delete "\$\{snap\}/' "${DEPLOY}" >/dev/null \
-  || grep -E 'rsync --archive --checksum --delete "\$\{snap\}/"' "${DEPLOY}" >/dev/null; then
+if grep -E "rsync --archive --checksum --delete( --exclude='[^']+')* \"\\\$\{snap\}/" "${DEPLOY}" >/dev/null; then
   echo "  PASS restore_live_out_from_snapshot rsync uses --checksum"
   PASS=$((PASS + 1))
 else
@@ -764,6 +763,81 @@ if id -u http >/dev/null 2>&1; then
     traverse_with_broken_setfacl "http" "${TRAVERSE_TMP}/closed"
 else
   echo "  SKIP http traverse legs (no http user)"
+fi
+
+echo "-- restore leaves the runtime-owned feed alone and proves despite a concurrent rewrite"
+mkdir -p "${TMP}/live-feed/out/onyxOS"
+echo "pre-deploy-index" >"${TMP}/live-feed/out/index.html"
+echo "feed-v1" >"${TMP}/live-feed/out/onyxOS/status.json"
+backup_live_out "${TMP}/live-feed/out" "feed-v" >/dev/null
+snap_feed="$(snapshot_path_for "${TMP}/live-feed/out" "feed-v")"
+# Deploy rewrote the index; the producer atomically replaced the feed.
+rm -f "${TMP}/live-feed/out/index.html" "${TMP}/live-feed/out/onyxOS/status.json"
+echo "broken-new-index" >"${TMP}/live-feed/out/index.html"
+echo "feed-v2" >"${TMP}/live-feed/out/onyxOS/status.json.tmp"
+mv "${TMP}/live-feed/out/onyxOS/status.json.tmp" "${TMP}/live-feed/out/onyxOS/status.json"
+assert_ok "restore from snapshot with a live feed" \
+  restore_live_out_from_snapshot "${TMP}/live-feed/out" "feed-v"
+assert_eq "restore brings the index back" "pre-deploy-index" "$(cat "${TMP}/live-feed/out/index.html")"
+assert_eq "restore keeps the producer's current feed bytes" "feed-v2" \
+  "$(cat "${TMP}/live-feed/out/onyxOS/status.json")"
+# Producer rewrites the feed again between restore and proof.
+echo "feed-v3" >"${TMP}/live-feed/out/onyxOS/status.json.tmp"
+mv "${TMP}/live-feed/out/onyxOS/status.json.tmp" "${TMP}/live-feed/out/onyxOS/status.json"
+assert_ok "prove_snapshot_restored ignores the runtime-owned feed" \
+  prove_snapshot_restored "${TMP}/live-feed/out" "${snap_feed}"
+echo "tampered" >"${TMP}/live-feed/out/index.html"
+assert_fail "prove_snapshot_restored still catches a real difference" \
+  prove_snapshot_restored "${TMP}/live-feed/out" "${snap_feed}"
+
+echo "-- snapshot retention keeps the newest N"
+mkdir -p "${TMP}/live-prune/out"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mkdir -p "${TMP}/live-prune/.onyx-deploy-backups/onyx-out-202611${i}-120000-abc1234"
+done
+mkdir -p "${TMP}/live-prune/.onyx-deploy-backups/unrelated"
+assert_ok "prune_deploy_backups runs" prune_deploy_backups "${TMP}/live-prune/out" 10
+assert_eq "ten snapshots remain" "10" \
+  "$(find "${TMP}/live-prune/.onyx-deploy-backups" -mindepth 1 -maxdepth 1 -name 'onyx-out-*' | wc -l | tr -d ' ')"
+assert_fail "oldest snapshot pruned" test -e "${TMP}/live-prune/.onyx-deploy-backups/onyx-out-20261101-120000-abc1234"
+assert_fail "second-oldest snapshot pruned" test -e "${TMP}/live-prune/.onyx-deploy-backups/onyx-out-20261102-120000-abc1234"
+assert_ok "newest snapshot kept" test -d "${TMP}/live-prune/.onyx-deploy-backups/onyx-out-20261112-120000-abc1234"
+assert_ok "non-snapshot entry untouched" test -d "${TMP}/live-prune/.onyx-deploy-backups/unrelated"
+assert_fail "retention rejects zero" prune_deploy_backups "${TMP}/live-prune/out" 0
+assert_ok "missing backup root is a no-op" prune_deploy_backups "${TMP}/no-such-parent/out" 10
+
+echo "-- live asset retention keeps what retained builds reference"
+envelope() {
+  printf '{"shellRef":"%s","buildCompatibility":{"shellAssets":[{"path":"/index.html","sha256":"x"},{"path":"/assets/%s","sha256":"x"}]}}' \
+    "$(printf 'a%.0s' {1..64})" "$1"
+}
+mkdir -p "${TMP}/live-assets/out/assets/sub" "${TMP}/live-assets/.onyx-deploy-backups/onyx-out-20261101-000000-aaaaaaa"
+envelope "current.js" >"${TMP}/live-assets/out/runtime-build.json"
+envelope "sub/previous.js" >"${TMP}/live-assets/.onyx-deploy-backups/onyx-out-20261101-000000-aaaaaaa/runtime-build.json"
+for name in current.js sub/previous.js orphan-old.js orphan-new.js; do
+  echo "${name}" >"${TMP}/live-assets/out/assets/${name}"
+done
+touch -d '90 days ago' "${TMP}/live-assets/out/assets/current.js" \
+  "${TMP}/live-assets/out/assets/sub/previous.js" "${TMP}/live-assets/out/assets/orphan-old.js"
+assert_ok "prune_live_assets runs" prune_live_assets "${TMP}/live-assets/out" 30
+assert_ok "asset of the live build kept" test -f "${TMP}/live-assets/out/assets/current.js"
+assert_ok "asset of a retained snapshot kept" test -f "${TMP}/live-assets/out/assets/sub/previous.js"
+assert_ok "recent unreferenced asset kept (grace period)" test -f "${TMP}/live-assets/out/assets/orphan-new.js"
+assert_fail "old unreferenced asset pruned" test -e "${TMP}/live-assets/out/assets/orphan-old.js"
+echo "orphan" >"${TMP}/live-assets/out/assets/orphan-old.js"
+touch -d '90 days ago' "${TMP}/live-assets/out/assets/orphan-old.js"
+mkdir -p "${TMP}/live-assets/.onyx-deploy-backups/onyx-out-20260101-000000-legacy0"
+assert_ok "prune_live_assets with an envelope-less snapshot" prune_live_assets "${TMP}/live-assets/out" 30
+assert_ok "nothing pruned while a retained build has no envelope" test -f "${TMP}/live-assets/out/assets/orphan-old.js"
+
+echo "-- retention runs only after the verified cutover in deploy_main"
+prune_line="$(awk -v s="${main_start}" 'NR>=s && /prune_deploy_backups / {print NR; exit}' "${DEPLOY}")"
+if [[ -n "${prune_line}" && "${prune_line}" -gt "${sync_line}" ]]; then
+  echo "  PASS retention ordered after sync_live_with_rollback (${sync_line}<${prune_line})"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL retention must follow sync_live_with_rollback (sync=${sync_line} prune=${prune_line})"
+  FAIL=$((FAIL + 1))
 fi
 
 echo "-- production out untouched"

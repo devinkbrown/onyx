@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { build as viteBuild } from 'vite';
 import { minifyElmScript } from './minify-elm-script.mjs';
+import { injectShellCspMeta, nginxCspProblems } from './shell-csp.mjs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -100,6 +101,19 @@ async function stampServiceWorker(outDir, mediaAssetPaths) {
   const token = '__ONYX_SW_BUILD_CONFIG__';
   if (sw.split(token).length !== 2) fail('service worker build config token must appear exactly once');
   await writeFile(swPath, sw.replace(token, JSON.stringify(shellEnvelope)));
+}
+
+// The shell's CSP allows its inline scripts by hash. Inject it as a <meta>
+// before anything hashes or copies index.html (route documents and 404.html
+// are materialised from it), and refuse to build when the nginx header policy
+// in ops/ is not the build-independent one (a hash-bearing header would block
+// rollbacks and any build that is not this one).
+export async function stampShellCsp(outDir, nginxConfPath = resolve(ROOT, 'ops/nginx/eshmaki-server.conf')) {
+  const indexPath = resolve(outDir, 'index.html');
+  const html = await readFile(indexPath, 'utf8');
+  const problems = nginxCspProblems(await readFile(nginxConfPath, 'utf8'));
+  if (problems.length) throw new Error(`ops/nginx/eshmaki-server.conf has the wrong shell CSP: ${problems.join('; ')}`);
+  await writeFile(indexPath, injectShellCspMeta(html));
 }
 
 async function readShellRef(outDir) {
@@ -196,6 +210,8 @@ async function main() {
   }
 
   await copyDirFiles(ELM_DIR, outDir, ['index.html', 'ports.js', 'app.css', 'rail.css', 'convo.css', 'site.css', 'sw.js']);
+  try { await stampShellCsp(outDir); }
+  catch (error) { fail(error instanceof Error ? error.message : 'shell CSP stamping failed'); }
   await copyDirFiles(resolve(ELM_DIR, '..', 'public', 'brand'), resolve(outDir, 'brand'), ['mark.png']);
   // Product screenshots for the public site (captured from the real shell by
   // elm/tools/marketing-capture.mjs). Deliberately NOT in the service-worker

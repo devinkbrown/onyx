@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Onyx">
 <meta name="format-detection" content="telephone=no">
+<meta name="referrer" content="same-origin">
 <script>
 /* Browser chrome tint. Public pages follow the visitor's light/dark
    preference (the media-scoped theme-color pair above); the /app shell
@@ -96,14 +97,24 @@
 /* Boot splash + watchdog. Paints immediately (before the client bundles
    finish downloading) so a slow network never looks like a black screen,
    and converts any boot failure into readable on-screen diagnostics
-   instead of an empty dark viewport. Dependency-free by design. */
+   instead of an empty dark viewport. Dependency-free by design. Built
+   with DOM nodes and text only (no innerHTML, no inline handlers) so the
+   shell's Content-Security-Policy can forbid both. */
 (function () {
   var app = document.getElementById("app");
   if (!app) return;
+  function line(text, css, id) {
+    var p = document.createElement("p");
+    p.style.cssText = css;
+    if (id) p.id = id;
+    p.textContent = text;
+    return p;
+  }
   var splash = document.createElement("div");
   splash.id = "onyx-boot-splash";
-  splash.setAttribute("style", "background:#0e1518;color:#e9e5d8;font-family:Georgia,serif;min-height:60vh;padding:4rem 1.5rem;max-width:44rem;margin:0 auto");
-  splash.innerHTML = "<p style=\"font-size:1.5rem;margin:0 0 0.5rem\">Onyx</p><p id=\"onyx-boot-status\" style=\"font-family:system-ui,sans-serif;color:#9fa9a2;margin:0\">Loading…</p>";
+  splash.style.cssText = "background:#0e1518;color:#e9e5d8;font-family:Georgia,serif;min-height:60vh;padding:4rem 1.5rem;max-width:44rem;margin:0 auto";
+  splash.appendChild(line("Onyx", "font-size:1.5rem;margin:0 0 0.5rem"));
+  splash.appendChild(line("Loading…", "font-family:system-ui,sans-serif;color:#9fa9a2;margin:0", "onyx-boot-status"));
   app.appendChild(splash);
   window.__onyxBootError = null;
   window.addEventListener("error", function (e) {
@@ -121,10 +132,18 @@
     var detail = message || window.__onyxBootError || "still loading — check your connection and reload";
     var info = "";
     try { info = navigator.userAgent + " · " + location.href; } catch (u) {}
-    splash.innerHTML = "<p style=\"font-size:1.5rem;margin:0 0 0.5rem\">Onyx could not start</p>"
-      + "<p style=\"font-family:ui-monospace,monospace;font-size:0.85rem;color:#e8a33d;overflow-wrap:anywhere\">" + detail.replace(/</g, "&lt;") + "</p>"
-      + "<p style=\"font-family:system-ui,sans-serif;color:#9fa9a2;font-size:0.8rem;overflow-wrap:anywhere\">" + String(info).replace(/</g, "&lt;") + "</p>"
-      + "<p style=\"font-family:system-ui,sans-serif\"><a style=\"color:#e8a33d\" href=\"\" onclick=\"location.reload();return false\">Reload</a></p>";
+    while (splash.firstChild) splash.removeChild(splash.firstChild);
+    splash.appendChild(line("Onyx could not start", "font-size:1.5rem;margin:0 0 0.5rem"));
+    splash.appendChild(line(String(detail), "font-family:ui-monospace,monospace;font-size:0.85rem;color:#e8a33d;overflow-wrap:anywhere"));
+    splash.appendChild(line(String(info), "font-family:system-ui,sans-serif;color:#9fa9a2;font-size:0.8rem;overflow-wrap:anywhere"));
+    var reload = document.createElement("a");
+    reload.style.cssText = "color:#e8a33d";
+    reload.href = "";
+    reload.textContent = "Reload";
+    reload.addEventListener("click", function (e) { e.preventDefault(); location.reload(); });
+    var reloadLine = line("", "font-family:system-ui,sans-serif");
+    reloadLine.appendChild(reload);
+    splash.appendChild(reloadLine);
     if (status) status.textContent = detail;
   };
   setTimeout(function () {
@@ -312,6 +331,9 @@
       firstHourSeen: firstHourSeen,
     }
   });
+  var endpointRegistry = [
+    { url: defaultWsUrl, networkId: "onyx-main", endpointId: "a" }
+  ];
   var endpointId = "custom";
   var networkId = "custom-endpoint";
   try {
@@ -320,9 +342,13 @@
       || normalizedWs.search || normalizedWs.hash || /[\u0000-\u0020\u007f]/u.test(initialWsUrl)) {
       throw new Error("The configured WebSocket endpoint is not a supported secure endpoint.");
     }
-    var known = { [new URL(defaultWsUrl).href]: ["onyx-main", "a"], "wss://eshmaki.me:8080/": ["onyx-main", "b"] };
-    var trusted = known[normalizedWs.href];
-    if (trusted) { networkId = trusted[0]; endpointId = trusted[1]; }
+    // One registry entry per distinct URL; the boot identity is the same
+    // first match the runtime's resolveTarget uses on reconnect.
+    var trusted = null;
+    for (var r = 0; r < endpointRegistry.length && !trusted; r++) {
+      if (new URL(endpointRegistry[r].url).href === normalizedWs.href) trusted = endpointRegistry[r];
+    }
+    if (trusted) { networkId = trusted.networkId; endpointId = trusted.endpointId; }
     else {
       var customScope = "custom:" + normalizedWs.origin + normalizedWs.pathname;
       endpointId = customScope;
@@ -332,11 +358,8 @@
   var runtimeConfig = {
     networkId: networkId,
     endpointId: endpointId,
-    trustedEndpoints: ["a", "b"],
-    endpointRegistry: [
-      { url: defaultWsUrl, networkId: "onyx-main", endpointId: "a" },
-      { url: "wss://eshmaki.me:8080", networkId: "onyx-main", endpointId: "b" }
-    ],
+    trustedEndpoints: endpointRegistry.map(function (entry) { return entry.endpointId; }),
+    endpointRegistry: endpointRegistry,
     initialUrl: initialWsUrl,
     buildCompatibility: buildCompatibility || undefined,
     browserPlatform: browserPlatform,

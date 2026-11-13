@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Minimal static file server with SPA fallback (unknown paths serve
-// index.html) for local preview and Playwright e2e.
+// index.html) for local preview and Playwright e2e. Like nginx, it sends the
+// build-independent shell header CSP on everything outside /assets/; the full
+// policy is the <meta> the build stamps into each shell document.
 //
 // Usage: node tools/serve-dir.mjs <rootDir> <port>
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-
-const ROOT = process.argv[2];
-const PORT = Number(process.argv[3] ?? '8080');
-if (!ROOT || !Number.isFinite(PORT)) {
-  console.error('FAIL: usage: node tools/serve-dir.mjs <rootDir> <port>');
-  process.exit(1);
-}
+import { fileURLToPath } from 'node:url';
+import { SHELL_HEADER_CSP } from './shell-csp.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -27,25 +24,58 @@ const MIME = {
   '.xml': 'application/xml',
 };
 
-http
-  .createServer((req, res) => {
-    let file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]));
-    if (req.url.split('?')[0] === '/') file = path.join(ROOT, 'index.html');
-    try {
-      if (req.url.split('?')[0] !== '/' && (!fs.existsSync(file) || fs.statSync(file).isDirectory())) {
-        file = path.join(ROOT, 'index.html');
-      }
-    } catch {
-      file = path.join(ROOT, 'index.html');
+/**
+ * Map a request URL to a file under root, never outside it. Unknown paths
+ * fall back to index.html; a malformed or traversing path is rejected.
+ */
+export function resolveDirRequest(root, rawUrl) {
+  const base = path.resolve(root);
+  const index = path.join(base, 'index.html');
+  const pathname = String(rawUrl ?? '/').split('?')[0].split('#')[0];
+  let decoded;
+  try { decoded = decodeURIComponent(pathname); } catch { return { status: 400 }; }
+  if (decoded.includes('\0')) return { status: 400 };
+  if (decoded === '/') return { status: 200, file: index };
+  const file = path.resolve(base, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
+  if (file !== base && !file.startsWith(base + path.sep)) return { status: 403 };
+  try {
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return { status: 200, file: index, pathname: decoded };
+  } catch { return { status: 200, file: index, pathname: decoded }; }
+  return { status: 200, file, pathname: decoded };
+}
+
+export function createDirServer(root) {
+  const csp = SHELL_HEADER_CSP;
+  return http.createServer((req, res) => {
+    const hit = resolveDirRequest(root, req.url);
+    if (hit.status !== 200) {
+      res.writeHead(hit.status, { 'content-type': 'text/plain' });
+      res.end(hit.status === 400 ? 'bad request' : 'forbidden');
+      return;
     }
-    fs.readFile(file, (err, data) => {
+    fs.readFile(hit.file, (err, data) => {
       if (err) {
         res.writeHead(404, { 'content-type': 'text/plain' });
         res.end('not found');
         return;
       }
-      res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+      const headers = { 'content-type': MIME[path.extname(hit.file)] || 'application/octet-stream' };
+      if (!String(hit.pathname ?? '').startsWith('/assets/')) {
+        headers['content-security-policy'] = csp;
+        headers['cross-origin-opener-policy'] = 'same-origin';
+      }
+      res.writeHead(200, headers);
       res.end(data);
     });
-  })
-  .listen(PORT, '127.0.0.1', () => console.log(`serving ${ROOT} at http://127.0.0.1:${PORT}/`));
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const ROOT = process.argv[2];
+  const PORT = Number(process.argv[3] ?? '8080');
+  if (!ROOT || !Number.isFinite(PORT)) {
+    console.error('FAIL: usage: node tools/serve-dir.mjs <rootDir> <port>');
+    process.exit(1);
+  }
+  createDirServer(ROOT).listen(PORT, '127.0.0.1', () => console.log(`serving ${ROOT} at http://127.0.0.1:${PORT}/`));
+}

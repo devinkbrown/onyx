@@ -34,6 +34,11 @@
 #   DEPLOY_DRY_RUN  Exactly 0 or 1 (default 0). If 1, build/stage/assert only —
 #                   no live backup/rsync/ACL.
 #   ONYX_WEB_USER   Account granted execute on the live parent (default: http)
+#   ONYX_DEPLOY_KEEP_SNAPSHOTS  Hard-link snapshots kept after a verified deploy
+#                   (default 10); older ones are deleted.
+#   ONYX_DEPLOY_ASSET_GRACE_DAYS  Retained live /assets/ files that no kept build's
+#                   runtime-build.json lists are deleted once older than this many
+#                   days (default 30). Skipped while any kept build lacks one.
 #   ONYX_CLIENT     Which client to ship: `elm` (default; tools/build-elm-site.mjs,
 #                   requires `elm` 0.19.1 on PATH) or legacy `solid` (Vite build;
 #                   its sources were removed, so it now fails closed). Either way
@@ -495,6 +500,8 @@ backup_live_out() {
 }
 
 # Content fingerprint of an entire tree (sorted relpath\tsha256). Args: dir
+# Runtime-owned feeds (RUNTIME_MUTABLE_RELATIVE_PATHS) are skipped: their
+# producers may rewrite them at any moment, and no deploy step owns them.
 tree_content_fingerprint() {
   local root="$1"
   if [[ ! -d "${root}" ]]; then
@@ -506,6 +513,9 @@ tree_content_fingerprint() {
     | sort -z \
     | while IFS= read -r -d '' f; do
         rel="${f#"${root}/"}"
+        if is_runtime_mutable_path "${rel}"; then
+          continue
+        fi
         printf '%s\t%s\n' "${rel}" "$(sha256sum "${f}" | awk '{print $1}')"
       done
 }
@@ -564,7 +574,9 @@ restore_live_out_from_snapshot() {
   fi
   echo "==> RECOVERY: restoring live out from snapshot ${snap}"
   mkdir -p "${live_out}"
-  if ! rsync --archive --checksum --delete "${snap}/" "${live_out}/"; then
+  # Runtime-owned feeds keep their current live bytes, exactly as in the
+  # forward sync: the snapshot copy is stale and the producer owns the file.
+  if ! rsync --archive --checksum --delete --exclude='/onyxOS/status.json' "${snap}/" "${live_out}/"; then
     echo "FAIL: rsync restore from snapshot failed (${snap} -> ${live_out})" >&2
     return 1
   fi
@@ -765,6 +777,82 @@ sync_live_with_rollback() {
   return 1
 }
 
+# Keep the newest N hard-link snapshots (names sort chronologically: the
+# version stamp starts with %Y%m%d-%H%M%S) and delete the rest.
+# Args: live_out [keep]
+prune_deploy_backups() {
+  local live_out="$1"
+  local keep="${2:-10}"
+  local backup_root snap
+  backup_root="$(dirname "${live_out}")/.onyx-deploy-backups"
+  if [[ ! "${keep}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "FAIL: snapshot retention must be a positive integer (got: ${keep})" >&2
+    return 1
+  fi
+  [[ -d "${backup_root}" ]] || return 0
+  while IFS= read -r snap; do
+    [[ -n "${snap}" ]] || continue
+    echo "==> pruning old deploy snapshot ${snap}"
+    rm -rf -- "${snap}"
+  done < <(find "${backup_root}" -mindepth 1 -maxdepth 1 -type d -name 'onyx-out-*' -print | sort \
+    | awk -v keep="${keep}" '{ rows[NR] = $0 } END { for (i = 1; i <= NR - keep; i++) print rows[i] }')
+  return 0
+}
+
+# Delete retained live /assets/ files that no recent build references.
+# A file survives when the live build or any retained snapshot lists it in
+# runtime-build.json (the Elm shell envelope names every /assets/ file a build
+# ships), or when it is younger than the grace period. If the live tree or any
+# retained snapshot lacks a readable envelope, nothing is pruned (fail safe).
+# Args: live_out [grace_days]
+prune_live_assets() {
+  local live_out="$1"
+  local grace_days="${2:-30}"
+  local backup_root
+  backup_root="$(dirname "${live_out}")/.onyx-deploy-backups"
+  [[ -d "${live_out}/assets" ]] || return 0
+  if [[ ! "${grace_days}" =~ ^[0-9]+$ ]]; then
+    echo "FAIL: asset grace period must be a non-negative integer (got: ${grace_days})" >&2
+    return 1
+  fi
+  local envelopes=("${live_out}/runtime-build.json")
+  local snap
+  if [[ -d "${backup_root}" ]]; then
+    while IFS= read -r snap; do
+      [[ -n "${snap}" ]] && envelopes+=("${snap}/runtime-build.json")
+    done < <(find "${backup_root}" -mindepth 1 -maxdepth 1 -type d -name 'onyx-out-*' -print | sort)
+  fi
+  local keep_list
+  keep_list="$(mktemp "${TMPDIR:-/tmp}/onyx-asset-keep.XXXXXX")"
+  if ! node -e '
+    const fs = require("fs");
+    const keep = new Set();
+    for (const file of process.argv.slice(1)) {
+      const env = JSON.parse(fs.readFileSync(file, "utf8"));
+      const assets = env && env.buildCompatibility && env.buildCompatibility.shellAssets;
+      if (!Array.isArray(assets)) throw new Error("no shellAssets in " + file);
+      for (const a of assets) if (typeof a.path === "string" && a.path.startsWith("/assets/")) keep.add(a.path.slice("/assets/".length));
+    }
+    process.stdout.write([...keep].sort().join("\n") + (keep.size ? "\n" : ""));
+  ' "${envelopes[@]}" >"${keep_list}" 2>/dev/null; then
+    echo "==> asset pruning skipped: a retained build has no readable runtime-build.json"
+    rm -f "${keep_list}"
+    return 0
+  fi
+  local f rel pruned=0
+  while IFS= read -r -d '' f; do
+    rel="${f#"${live_out}/assets/"}"
+    if grep -Fxq -- "${rel}" "${keep_list}"; then
+      continue
+    fi
+    rm -f -- "${f}"
+    pruned=$((pruned + 1))
+  done < <(find "${live_out}/assets" -type f -mtime "+${grace_days}" -print0)
+  rm -f "${keep_list}"
+  echo "==> pruned ${pruned} unreferenced live asset(s) older than ${grace_days} days"
+  return 0
+}
+
 print_would_sync() {
   local staged="$1"
   local live_out="$2"
@@ -932,6 +1020,12 @@ deploy_main() {
   ensure_web_traverse "${web_user}" "${live_parent}" || exit 1
 
   sync_live_with_rollback "${ROOT}/dist" "${live_out}" "${version}" || exit 1
+
+  # Retention runs only after a verified cutover. Failures here never undo it.
+  prune_deploy_backups "${live_out}" "${ONYX_DEPLOY_KEEP_SNAPSHOTS:-10}" \
+    || echo "WARN: deploy snapshot pruning failed; live release is unaffected" >&2
+  prune_live_assets "${live_out}" "${ONYX_DEPLOY_ASSET_GRACE_DAYS:-30}" \
+    || echo "WARN: live asset pruning failed; live release is unaffected" >&2
 
   echo "==> deployed onyx-shell-${version}"
   echo "==> live root: ${live_out}"

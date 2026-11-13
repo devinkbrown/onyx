@@ -211,10 +211,34 @@ function randomHex32(): string {
  * remains the sole authority for owner generations and credential custody. */
 const GROUP_DELIVERY_LINE = /^(?:@\S+\s+)?:\S+\s+E2EE\.(?:KEYPACKAGE|COMMIT|WELCOME)(?:\s|$)/u;
 
+/**
+ * One registry entry per canonical URL, and a boot identity that equals the
+ * entry resolveTarget will pick for initialUrl on connect. A duplicate URL
+ * would make the owner's endpoint id flip at the first connect.
+ */
+export function assertEndpointRegistry(config: Pick<BrowserRuntimeConfig, 'networkId' | 'endpointId' | 'initialUrl' | 'endpointRegistry'>): void {
+  const seen = new Set<string>();
+  let initial: string | null = null;
+  try { initial = new URL(config.initialUrl).href; } catch { initial = null; }
+  const entries: Array<{ readonly canonical: string; readonly networkId: string; readonly endpointId: string }> = [];
+  for (const entry of config.endpointRegistry ?? []) {
+    let canonical: string;
+    try { canonical = new URL(entry.url).href; } catch { continue; }
+    if (seen.has(canonical)) throw new Error('duplicate runtime endpoint registry url');
+    seen.add(canonical);
+    entries.push({ canonical, networkId: entry.networkId, endpointId: entry.endpointId });
+  }
+  const boot = entries.find(entry => entry.canonical === initial);
+  if (boot && (boot.networkId !== config.networkId || boot.endpointId !== config.endpointId)) {
+    throw new Error('runtime boot identity disagrees with the endpoint registry');
+  }
+}
+
 export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const parsedNetworkId = makeNetworkId(config.networkId);
   const parsedEndpointId = makeEndpointId(config.endpointId);
   if (!parsedNetworkId || !parsedEndpointId) throw new Error('invalid runtime registry identity');
+  assertEndpointRegistry(config);
   let networkId: NetworkId = parsedNetworkId;
   let endpointId: EndpointId = parsedEndpointId;
   let accountId: AccountId | null = null;
