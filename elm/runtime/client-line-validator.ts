@@ -13,7 +13,8 @@ export type ClientLineValidation =
   | { readonly valid: false; readonly reason: ClientLineRejection };
 
 const encoder = new TextEncoder();
-const MAX_LINE_BYTES = 8191;
+/** Largest single outbound IRC line, in UTF-8 bytes, that any send path admits. */
+export const MAX_LINE_BYTES = 8191;
 const MAX_TAG_SEGMENT_BYTES = 4094;
 const MAX_TAGS = 32;
 const MAX_TAG_KEY_BYTES = 96;
@@ -54,8 +55,7 @@ function validTags(raw: string): boolean {
 
 function countParams(body: string, start: number): { readonly count: number; readonly reason: 'invalid-command' | 'invalid-parameter' | null } {
   let cursor = start;
-  while (body.charCodeAt(cursor) === 0x20) cursor += 1;
-  if (cursor >= body.length) return { count: 0, reason: 'invalid-command' };
+  if (cursor >= body.length || body.charCodeAt(cursor) === 0x20) return { count: 0, reason: 'invalid-command' };
 
   if (body.charCodeAt(cursor) === 0x3a) {
     const prefixEnd = body.indexOf(' ', cursor);
@@ -64,8 +64,10 @@ function countParams(body: string, start: number): { readonly count: number; rea
       const code = body.charCodeAt(index);
       if (code <= 0x20 || code === 0x7f) return { count: 0, reason: 'invalid-parameter' };
     }
-    cursor = prefixEnd;
-    while (body.charCodeAt(cursor) === 0x20) cursor += 1;
+    // Exactly one space separates the prefix from the command. Runtime policy
+    // reads the command with parseIRCMessage, which does not skip extra spaces.
+    cursor = prefixEnd + 1;
+    if (body.charCodeAt(cursor) === 0x20) return { count: -1, reason: 'invalid-command' };
   }
 
   const commandStart = cursor;
@@ -102,15 +104,20 @@ export function validateClientLine(line: string): ClientLineValidation {
   const byteLength = encoder.encode(line).byteLength;
   if (byteLength > MAX_LINE_BYTES) return { valid: false, reason: 'line-too-long' };
 
+  // The command position must be unambiguous: no leading space and exactly one
+  // space after the tag block and after the prefix. Runtime send policy reads
+  // the command with parseIRCMessage, which does not skip extra spaces, so a
+  // looser grammar here would let ' SESSION ...' pass policy as command ''.
   let cursor = 0;
-  while (line.charCodeAt(cursor) === 0x20) cursor += 1;
+  if (line.charCodeAt(0) === 0x20) return { valid: false, reason: 'invalid-command' };
   let hadTags = false;
   if (line.charCodeAt(cursor) === 0x40) {
     hadTags = true;
     const tagEnd = line.indexOf(' ', cursor);
     if (tagEnd < 0 || !validTags(line.slice(cursor + 1, tagEnd))) return { valid: false, reason: 'invalid-tags' };
-    cursor = tagEnd;
-    while (line.charCodeAt(cursor) === 0x20) cursor += 1;
+    cursor = tagEnd + 1;
+    if (cursor >= line.length) return { valid: false, reason: 'invalid-tags' };
+    if (line.charCodeAt(cursor) === 0x20) return { valid: false, reason: 'invalid-command' };
   }
   if (cursor >= line.length) return { valid: false, reason: hadTags ? 'invalid-tags' : 'invalid-command' };
   const parsed = countParams(line, cursor);

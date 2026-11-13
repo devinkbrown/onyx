@@ -9,6 +9,7 @@ import {
   type RequestId,
   type SendAdmission,
 } from './contracts';
+import { parseIRCMessage } from '../../src/lib/irc/parser';
 
 export type CredentialKind = 'local-logical' | 'local-exact' | 'mesh-logical' | 'mesh-exact' | 'unknown';
 export interface CredentialMetadata {
@@ -66,6 +67,8 @@ interface Bundle {
   readonly issuerEndpointId: string;
   readonly local: { readonly secret: string; readonly kind: CredentialKind; readonly expiresAtMs: number | null };
   readonly mesh: { readonly secret: string; readonly kind: CredentialKind; readonly expiresAtMs: number | null } | null;
+  /** When this scope was last written; the oldest scope is evicted first. */
+  readonly writtenAtMs?: number;
 }
 interface Issuance {
   readonly owner: OwnerSnapshot;
@@ -86,7 +89,6 @@ const MESH_EXACT = /^srm2m\.([0-9a-f]+)\.([0-9a-f]{32})$/;
 const BARE = /^[0-9a-f]{32}$/;
 const CREDENTIAL_NOTICE = /^:([^\s]+) NOTICE ([^\s]+) :SESSION (TOKEN|MTOKEN) ([^\s]+)(?: expires=(0|[1-9][0-9]{0,15}))?$/;
 const PONG = /^:([^\s]+) PONG(?: [^\s]+)? :?([^\s]+)$/;
-const SERVER_PRIVATE_NOTICE = /^:([^\s]+) (?:NOTICE [^\s]+|FAIL|WARN) :(.*)$/;
 const CREDENTIAL_FAMILY = /^SESSION\s+(?:TOKEN|MTOKEN)(?:\s|$)/i;
 const PRIVATE_FAMILY = /^(?:MACKEY(?:\s|$)|SESSIONTOKEN(?:\s|$)|AUTHENTICATE(?:\s|$)|ACCOUNT\s+RECOVERY\s+(?:CODE|CODES?)(?:\s|$)|RECOVERY\s+(?:CODE|CODES?)(?:\s|$)|TOTP:|RECOVERYCODES:|PASSKEY\s+(?:CHALLENGE|ASSERTION)(?:\s|$)|KEYTRANS\s+(?:PROOF|CHALLENGE)(?:\s|$))/i;
 // Onyx Server negotiates standard-replies, so its SESSION refusals arrive
@@ -121,9 +123,44 @@ function kindForToken(kind: 'TOKEN' | 'MTOKEN', secret: string): CredentialKind 
   // server remains the authority that verifies the cryptographic claim.
   return claim.startsWith('53524d02') && claim.length >= 350 && claim.length <= 478 && claim.length % 2 === 0 ? 'mesh-exact' : 'unknown';
 }
-function privateRecord(line: string): { prefix: string; body: string } | null {
-  const match = SERVER_PRIVATE_NOTICE.exec(line);
-  return match?.[1] && match[2] ? { prefix: match[1], body: match[2] } : null;
+/** A server-private record read structurally: `NOTICE <target> :<body>` or
+ * `FAIL|WARN :<body>`, with or without tags or a prefix. Structure, not the raw
+ * text, decides, so a server-added @time/@label/@batch or a prefixless reply
+ * cannot move a secret past the classifier. */
+function privateRecord(line: string): { prefix: string | null; body: string } | null {
+  let message: ReturnType<typeof parseIRCMessage>;
+  try { message = parseIRCMessage(line); } catch { return null; }
+  const body = message.params.at(-1);
+  if (!body) return null;
+  const shaped = message.command === 'NOTICE' ? message.params.length === 2
+    : (message.command === 'FAIL' || message.command === 'WARN') && message.params.length === 1;
+  return shaped ? { prefix: message.prefix, body } : null;
+}
+/** Strip a leading IRCv3 tag block so the anchored credential grammar applies. */
+function untaggedView(line: string): string {
+  return line.charCodeAt(0) === 0x40 ? line.replace(/^@\S+ +/u, '') : line;
+}
+/** nick!user@host sources are peers. They cannot carry server secrets. */
+function peerSourced(line: string): boolean {
+  const prefix = /^:(\S+)/u.exec(line)?.[1];
+  return prefix !== undefined && /[!@]/u.test(prefix);
+}
+function expiredAt(entry: unknown, nowMs: number): boolean {
+  if (!entry || typeof entry !== 'object') return true;
+  const expiresAtMs = (entry as { expiresAtMs?: unknown }).expiresAtMs;
+  return typeof expiresAtMs === 'number' && expiresAtMs <= nowMs;
+}
+/** A stored scope is dead when it is not a v2 bundle, or when every credential
+ * it holds has a past expiry. A null expiry never expires. */
+function deadBundle(value: unknown, nowMs: number): boolean {
+  if (!value || typeof value !== 'object') return true;
+  const bundle = value as Partial<Bundle>;
+  if (bundle.schemaVersion !== 2 || !bundle.local || typeof bundle.local !== 'object') return true;
+  return expiredAt(bundle.local, nowMs) && (bundle.mesh === null || bundle.mesh === undefined || expiredAt(bundle.mesh, nowMs));
+}
+function writtenAt(value: unknown): number {
+  const written = value && typeof value === 'object' ? (value as Partial<Bundle>).writtenAtMs : undefined;
+  return typeof written === 'number' && Number.isFinite(written) ? written : 0;
 }
 function knownCredentialKind(value: unknown): value is CredentialKind {
   return value === 'local-logical' || value === 'local-exact' || value === 'mesh-logical' || value === 'mesh-exact';
@@ -196,7 +233,8 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       const ref = safeRef(deps.randomRef);
       const claimedKind = stored.kind;
       const recognizedKind = kindForToken(slot, stored.secret);
-      const expiryValid = stored.expiresAtMs === null || (typeof stored.expiresAtMs === 'number' && Number.isSafeInteger(stored.expiresAtMs) && stored.expiresAtMs >= 0);
+      const expiryValid = stored.expiresAtMs === null || (typeof stored.expiresAtMs === 'number' && Number.isSafeInteger(stored.expiresAtMs) && stored.expiresAtMs >= 0
+        && stored.expiresAtMs > deps.now());
       const valid = recognizedKind === claimedKind && (slot === 'TOKEN' ? claimedKind.startsWith('local-') : claimedKind.startsWith('mesh-')) && expiryValid;
       if (!valid) return;
       const metadata: CredentialMetadata = { credentialRef: ref, credentialKind: claimedKind, issuerEndpointId: issuer, expiresAtMs: stored.expiresAtMs as number | null, restorable: true, remembered: true };
@@ -230,6 +268,10 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
     if (!scope || !deps.storage) return false;
     try {
       const store = JSON.parse(deps.storage.getItem(STORAGE_KEY) ?? '{}') as Record<string, unknown>;
+      const nowMs = deps.now();
+      // Nothing else ever removes stale scopes, so prune them here or the
+      // store fills up and 'remember me' stops working for good.
+      for (const key of Object.keys(store)) if (key !== scope && deadBundle(store[key], nowMs)) delete store[key];
       const next: Bundle = {
         schemaVersion: 2,
         networkId: owner.networkId,
@@ -237,11 +279,23 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
         issuerEndpointId: issuer,
         local: local!,
         mesh,
+        writtenAtMs: nowMs,
       };
       store[scope] = next;
-      const serialized = JSON.stringify(store);
-      if (serialized.length > MAX_STORAGE_CHARS) return false;
+      let serialized = JSON.stringify(store);
+      const evicted: string[] = [];
+      while (serialized.length > MAX_STORAGE_CHARS) {
+        const oldest = Object.keys(store).filter(key => key !== scope).sort((a, b) => writtenAt(store[a]) - writtenAt(store[b]))[0];
+        if (oldest === undefined) return false;
+        delete store[oldest];
+        evicted.push(oldest);
+        serialized = JSON.stringify(store);
+      }
       deps.storage.setItem(STORAGE_KEY, serialized);
+      for (const key of evicted) {
+        rememberedScopes.delete(key);
+        for (const [ref, holding] of holdings) if (holding.ownerKey === key) holdings.set(ref, { ...holding, remembered: false });
+      }
       rememberedScopes.add(scope);
       return true;
     } catch { return false; }
@@ -317,15 +371,24 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
     /** Consume secret-bearing lines before they can be serialized to Elm. */
     consumePrivateLine(line: string, authenticatedPrefix: string | null, owner: OwnerSnapshot): boolean {
       if (disposed) return true;
-      if (handleCredential(line, authenticatedPrefix ?? '', owner)) return true;
-      if (finishBarrier(line, owner)) return true;
-      if (handleIssueFailure(line, owner)) return true;
-      const record = privateRecord(line);
+      const view = untaggedView(line);
+      // A peer's NOTICE that merely starts with 'TOTP:' or 'SESSION TOKEN' is
+      // ordinary untrusted text. Never hide it and never stage it, where it
+      // could push a real server record out of identity staging.
+      if (peerSourced(view)) return false;
+      if (handleCredential(view, authenticatedPrefix ?? '', owner)) return true;
+      if (finishBarrier(view, owner)) return true;
+      if (handleIssueFailure(view, owner)) return true;
+      const record = privateRecord(view);
       if (record && (CREDENTIAL_FAMILY.test(record.body) || PRIVATE_FAMILY.test(record.body))) {
         // Account-auth and recovery material can precede 001. Hand it only
         // to the private identity owner, which stages it under this exact
         // socket generation until welcome and account proof are established.
-        deps.onPrivateServerLine?.(line, owner);
+        // Only the authenticated server (or, before 001, a server-shaped
+        // source) may stage; anything else is consumed and dropped.
+        if (record.prefix !== null && (authenticatedPrefix === null || record.prefix === authenticatedPrefix)) {
+          deps.onPrivateServerLine?.(view, owner);
+        }
         return true;
       }
       return false;

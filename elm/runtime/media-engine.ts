@@ -106,6 +106,13 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
     ...(deps.mediaDevices !== undefined ? { mediaDevices: deps.mediaDevices } : {}), onChange: () => publishControl() });
   const controlListeners = new Set<(value: MediaControlSnapshot) => void>();
   const previewStreams = new Map<string, { owner: OwnerSnapshot; stream: MediaStream; audioContext: AudioContext | null; deviceId: string | null; video: HTMLVideoElement | null; conversationId: ConversationId }>();
+  /** Release everything a preview holds: the attached element, the tracks and
+   * the capture AudioContext (each live context keeps an audio thread). */
+  const stopPreview = (item: { stream: MediaStream; audioContext: AudioContext | null; video: HTMLVideoElement | null }): void => {
+    if (item.video?.srcObject === item.stream) item.video.srcObject = null;
+    item.stream.getTracks().forEach(t => t.stop());
+    void item.audioContext?.close().catch(() => {});
+  };
   const soundcheckResources = new Set<{ readonly owner: OwnerSnapshot; readonly stream: MediaStream; context: AudioContext | null; source: MediaStreamAudioSourceNode | null; analyser: AnalyserNode | null; cleaned: boolean }>();
   const stopSoundcheckResource = (resource: { readonly stream: MediaStream; context: AudioContext | null; source: MediaStreamAudioSourceNode | null; analyser: AnalyserNode | null; cleaned: boolean }) => {
     if (resource.cleaned) return;
@@ -343,7 +350,7 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
     activeCallRef = null; activeEngineCallRef = null; activeCallConversationId = null;
     if (req.conversationId) engine?.leaveRoom(req.conversationId);
     else engine?.leaveRoom('');
-    for (const [id, preview] of previewStreams) if (sameOwner(preview.owner, req.owner)) { preview.stream.getTracks().forEach(t => t.stop()); previewStreams.delete(id); }
+    for (const [id, preview] of previewStreams) if (sameOwner(preview.owner, req.owner)) { stopPreview(preview); previewStreams.delete(id); }
     recording = 'idle'; soundcheckSnapshot = null; lastError = null; publish(); return status();
   };
   const prepareCaptureFromGesture = (intentRef: string, requestOwner: OwnerSnapshot, conversationId: ConversationId, kind: CaptureKind, purpose: CapturePurpose = 'cadence-call', deviceRef?: string | null) => {
@@ -408,7 +415,7 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
     video.muted = true; video.playsInline = true; video.srcObject = item.stream; item.video = video;
     void video.play().catch(() => {}); return true;
   };
-  const retirePreview = (ref: PreviewRef) => { const item = previewStreams.get(ref.id); if (!item || item.owner.ownerRef !== ref.ownerRef) return; if (item.video?.srcObject === item.stream) item.video.srcObject = null; item.stream.getTracks().forEach(t => t.stop()); void item.audioContext?.close().catch(() => {}); previewStreams.delete(ref.id); };
+  const retirePreview = (ref: PreviewRef) => { const item = previewStreams.get(ref.id); if (!item || item.owner.ownerRef !== ref.ownerRef) return; stopPreview(item); previewStreams.delete(ref.id); };
   const publishCamera = async (req: PublicationIntent): Promise<MediaStatus> => {
     const preview = previewStreams.get(req.previewRef);
     if (!preview || !contextValid(req) || !sameOwner(preview.owner, req.owner) || preview.conversationId !== req.conversationId) return { ...status(), reason: 'owner-changed' };
@@ -699,7 +706,7 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
     try{engine?.setClient(null);}catch{/* client detachment is best effort */}
     engine=null;owner=next;recording='idle';desiredQualityPolicy='auto';lastError=null;
     deviceDirectory.retireOwner(previous); soundcheckSnapshot=null; telemetry.reset(); requestedInputRef=null; appliedInputRef=null; inputState='idle'; inputReason=null; requestedOutputRef=null; requestedOutputDeviceId=null; appliedOutputRef=null; outputState='idle'; outputReason=null; appliedVolumePercent=null;
-    for(const item of previewStreams.values()){if(item.video?.srcObject===item.stream)item.video.srcObject=null;item.stream.getTracks().forEach(t=>t.stop());void item.audioContext?.close().catch(()=>{});}
+    for(const item of previewStreams.values())stopPreview(item);
     previewStreams.clear();publish();
   };
   return {
@@ -711,7 +718,7 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
       if (disposed) return; disposed = true; stopTelemetry(); callGeneration++; retireSoundchecks(); clearWork(); listenerGeneration++;
       outputEffectGeneration++; outputOperationToken = null;
       deps.recordingControl?.dispose(); deviceDirectory.dispose(); capture.dispose(); telemetry.dispose();
-      for (const item of previewStreams.values()) { if (item.video?.srcObject === item.stream) item.video.srcObject = null; item.stream.getTracks().forEach(t => t.stop()); void item.audioContext?.close().catch(() => {}); } previewStreams.clear();
+      for (const item of previewStreams.values()) stopPreview(item); previewStreams.clear();
       activeCallRef = null; activeEngineCallRef = null; activeCallConversationId = null; engine?.setClient(null); engine = null; listeners.clear(); controlListeners.clear();
     },
   };

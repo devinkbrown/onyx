@@ -46,8 +46,13 @@ export function splitWireFrame(frame: string): string[] {
     }
     start = index + 1;
   }
-  if (start < frame.length && lines.length < MAX_WIRE_FRAME_LINES) {
-    lines.push(frame.slice(start));
+  // An unterminated final line still sheds a trailing CR, matching the
+  // terminated lines above (a lone trailing CR yields no line at all).
+  const end = frame.length > start && frame.charCodeAt(frame.length - 1) === 0x0d
+    ? frame.length - 1
+    : frame.length;
+  if (end > start && lines.length < MAX_WIRE_FRAME_LINES) {
+    lines.push(frame.slice(start, end));
   }
   return lines;
 }

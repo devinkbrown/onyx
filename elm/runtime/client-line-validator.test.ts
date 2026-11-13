@@ -5,8 +5,9 @@ const result = (line: string) => validateClientLine(line);
 const utf8Length = (value: string) => new TextEncoder().encode(value).byteLength;
 
 describe('client outbound IRC line validation', () => {
-  it('accepts source-supported custom commands, prefixes, repeated spaces and trailing parameters', () => {
-    expect(result('  :fixture.test   CUSTOM123 a b :tail with spaces')).toMatchObject({ valid: true });
+  it('accepts source-supported custom commands, prefixes, repeated parameter spaces and trailing parameters', () => {
+    expect(result(':fixture.test CUSTOM123 a   b :tail with spaces')).toMatchObject({ valid: true });
+    expect(result('@label=x :fixture.test CUSTOM123 a b')).toMatchObject({ valid: true });
     expect(result('PRIVMSG #room :')).toMatchObject({ valid: true });
     expect(result('PRIVMSG #room :\u0001ACTION waves\u0001')).toMatchObject({ valid: true });
   });
@@ -60,5 +61,18 @@ describe('client outbound IRC line validation', () => {
     for (const line of ['@ PING', '@a=x;;b=y PING', ': PING', 'BAD\tCMD', 'PING middle\tfield']) {
       expect(result(line).valid).toBe(false);
     }
+  });
+
+  it.each([
+    ' SESSION TOKEN',
+    '  session resume abc',
+    '@a=b  SESSION TOKEN',
+    '@label=x  SESSION TOKEN',
+    ':x  MEDIA RECORD #r start',
+    '  :fixture.test   CUSTOM123 a b :tail',
+    '@t=1 :p  SESSION DROP x',
+    ' @t=1 SESSION RESUME abc',
+  ])('rejects an ambiguous command position that parseIRCMessage would read as empty: %j', line => {
+    expect(result(line)).toEqual({ valid: false, reason: 'invalid-command' });
   });
 });

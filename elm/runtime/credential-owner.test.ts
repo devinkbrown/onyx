@@ -242,4 +242,126 @@ describe('private credential owner (replacement for the retired OnyxPorts bearer
     expect(h.service.state().credentials).toEqual([]);
     h.service.dispose();
   });
+
+  describe('tag-agnostic and source-checked private classification', () => {
+    const staging = () => {
+      const staged: string[] = [];
+      const service = createCredentialOwner({
+        storage: null, ownerSnapshot: () => owner, isCurrent: snapshot => snapshot.ownerRef === owner.ownerRef,
+        issuerEndpoint: () => issuer, randomRef: () => 'ref_00000000000000000001', now: () => 1000, emit: () => {},
+        onPrivateServerLine: line => { staged.push(line); },
+      });
+      return { service, staged };
+    };
+
+    it.each([
+      '@time=2026-11-13T00:00:00.000Z :irc.example NOTICE me :SESSION TOKEN 11111111111111111111111111111111',
+      '@label=x :irc.example NOTICE me :SESSION MTOKEN 53524d01ab',
+      '@batch=b;time=x :irc.example NOTICE me :SESSIONTOKEN alice sst_0123456789abcdef0123456789abcdef expires=1',
+      '@time=x :irc.example NOTICE me :RECOVERY CODES a b c',
+      '@time=x :irc.example NOTICE me :MACKEY abc',
+      '@label=y :irc.example FAIL :TOTP: secret',
+      'NOTICE me :SESSION TOKEN 11111111111111111111111111111111',
+      '@time=x NOTICE me :RECOVERY CODES a b c',
+    ])('consumes %j so it never reaches public projection', line => {
+      const { service } = staging();
+      expect(service.consumePrivateLine(line, 'irc.example', owner)).toBe(true);
+      service.dispose();
+    });
+
+    it('records a tagged SESSION TOKEN reply as the pending issuance credential', () => {
+      const h = harness();
+      const local = '11111111111111111111111111111111';
+      h.service.learnServerPrefix('irc.example', h.current());
+      h.service.issueBundle(h.current(), h.transport);
+      expect(h.service.consumePrivateLine(`@label=l1;time=x :irc.example NOTICE me :SESSION TOKEN ${local}`, 'irc.example', h.current())).toBe(true);
+      const barrier = h.sent.find(line => line.startsWith('PING :'))!.slice('PING :'.length);
+      h.service.consumePrivateLine(`@time=x :irc.example PONG irc.example :${barrier}`, 'irc.example', h.current());
+      expect(h.service.state().credentials.map(item => item.credentialKind)).toEqual(['local-logical']);
+      h.service.dispose();
+    });
+
+    it('stages the untagged view of an authenticated server record', () => {
+      const { service, staged } = staging();
+      service.consumePrivateLine('@time=x :irc.example NOTICE me :RECOVERY CODES a b c', 'irc.example', owner);
+      expect(staged).toEqual([':irc.example NOTICE me :RECOVERY CODES a b c']);
+      service.dispose();
+    });
+
+    it.each([
+      ':mallory!u@h NOTICE me :TOTP: x',
+      ':mallory!u@h NOTICE me :SESSION TOKEN 11111111111111111111111111111111',
+      '@time=x :mallory!u@h NOTICE me :RECOVERY CODES a b',
+      ':mallory@h NOTICE me :MACKEY abc',
+    ])('leaves the peer NOTICE %j as ordinary text and never stages it', line => {
+      const { service, staged } = staging();
+      expect(service.consumePrivateLine(line, 'irc.example', owner)).toBe(false);
+      expect(staged).toEqual([]);
+      service.dispose();
+    });
+
+    it('consumes but does not stage a server-shaped record from another source', () => {
+      const { service, staged } = staging();
+      expect(service.consumePrivateLine(':evil.example NOTICE me :MACKEY abc', 'irc.example', owner)).toBe(true);
+      expect(staged).toEqual([]);
+      expect(service.consumePrivateLine(':irc.example NOTICE me :MACKEY abc', null, owner)).toBe(true);
+      expect(staged).toEqual([':irc.example NOTICE me :MACKEY abc']);
+      service.dispose();
+    });
+  });
+
+  describe('remembered store pruning', () => {
+    const staleStore = (count: number, expiresAtMs: number | null) => {
+      const store: Record<string, unknown> = {};
+      for (let index = 0; index < count; index += 1) {
+        store[JSON.stringify(['network-old', `acct${index}`, issuer])] = {
+          schemaVersion: 2, networkId: 'network-old', accountId: `acct${index}`, issuerEndpointId: issuer,
+          local: { secret: 'f'.repeat(4000), kind: 'local-exact', expiresAtMs }, mesh: null, writtenAtMs: index,
+        };
+      }
+      return store;
+    };
+
+    it('drops expired scopes so a new issuance is still remembered when the store is nearly full', () => {
+      const h = harness();
+      const seeded = JSON.stringify(staleStore(23, 500));
+      expect(seeded.length).toBeGreaterThan(90 * 1024);
+      expect(seeded.length).toBeLessThan(96 * 1024);
+      h.values.set('onyx:session-credentials-v2', seeded);
+      const local = '11111111111111111111111111111111';
+      finishIssuance(h, local, '53524d01' + '44'.repeat(64));
+      const issued = h.service.state();
+      expect(issued.issuance).toBe('idle');
+      expect(issued.credentials.every(item => item.remembered)).toBe(true);
+      const stored = JSON.parse(h.values.get('onyx:session-credentials-v2')!) as Record<string, unknown>;
+      expect(Object.keys(stored)).toEqual([JSON.stringify([owner.networkId, owner.accountId, issuer])]);
+      h.service.dispose();
+    });
+
+    it('evicts the least recently written live scopes when the store would overflow', () => {
+      const h = harness();
+      h.values.set('onyx:session-credentials-v2', JSON.stringify(staleStore(23, null)));
+      finishIssuance(h, '11111111111111111111111111111111', '53524d01' + 'ab'.repeat(2040));
+      expect(h.service.state().credentials.every(item => item.remembered)).toBe(true);
+      const stored = JSON.parse(h.values.get('onyx:session-credentials-v2')!) as Record<string, unknown>;
+      expect(stored[JSON.stringify(['network-old', 'acct0', issuer])]).toBeUndefined();
+      expect(stored[JSON.stringify(['network-old', 'acct22', issuer])]).toBeDefined();
+      expect(stored[JSON.stringify([owner.networkId, owner.accountId, issuer])]).toBeDefined();
+      expect(JSON.stringify(stored).length).toBeLessThanOrEqual(96 * 1024);
+      h.service.dispose();
+    });
+
+    it('does not restore an expired remembered credential as a live holding', () => {
+      const h = harness();
+      h.values.set('onyx:session-credentials-v2', JSON.stringify({
+        [JSON.stringify([owner.networkId, owner.accountId, issuer])]: {
+          schemaVersion: 2, networkId: owner.networkId, accountId: owner.accountId, issuerEndpointId: issuer,
+          local: { secret: '11111111111111111111111111111111', kind: 'local-logical', expiresAtMs: 999 }, mesh: null,
+        },
+      }));
+      h.service.learnServerPrefix('irc.example', h.current());
+      expect(h.service.state().credentials).toEqual([]);
+      h.service.dispose();
+    });
+  });
 });

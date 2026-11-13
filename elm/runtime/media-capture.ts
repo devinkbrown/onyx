@@ -29,6 +29,10 @@ export function createMediaCapture(deps: {
   let generation = 0;
   let disposed = false;
   const lifetime = Math.max(1000, Math.min(deps.lifetimeMs ?? 10_000, 30_000));
+  // While getUserMedia is pending, the browser permission prompt may be open.
+  // The short lifetime covers only the gap between a resolved stream and its
+  // claim; a first-time grant can take longer than that to answer.
+  const pendingCeiling = Math.max(lifetime, 120_000);
   const sameOwner = (a: OwnerSnapshot, b: OwnerSnapshot) => a.ownerRef === b.ownerRef && a.accountGeneration === b.accountGeneration
     && a.connectionGeneration === b.connectionGeneration && a.networkId === b.networkId && a.accountId === b.accountId
     && a.physicalRef === b.physicalRef;
@@ -52,9 +56,14 @@ export function createMediaCapture(deps: {
     const prior = entries.get(intent.ref);
     if (prior) stop(prior);
     const entry: CaptureEntry = { intent, generation: ++generation, stream: null, promise: null, pending: true, audioContext: null, audioReady: null,
-      audioError: null, expiresAt: now() + lifetime, expiryTimer: null, claimed: false };
+      audioError: null, expiresAt: now() + pendingCeiling, expiryTimer: null, claimed: false };
     entries.set(intent.ref, entry);
-    entry.expiryTimer = setTimeout(() => { if (entries.get(intent.ref) === entry) { stop(entry); entries.delete(intent.ref); } }, lifetime);
+    const armExpiry = (ms: number) => {
+      if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
+      entry.expiresAt = now() + ms;
+      entry.expiryTimer = setTimeout(() => { if (entries.get(intent.ref) === entry) { stop(entry); entries.delete(intent.ref); } }, ms);
+    };
+    armExpiry(pendingCeiling);
     try {
       // Both the actual capture request and playback context resume are invoked
       // synchronously in the trusted call-control handler.
@@ -76,6 +85,9 @@ export function createMediaCapture(deps: {
       entry.promise = streamPromise.then(async stream => {
         if (!valid(entry, intent.owner, intent.room)) { for (const track of stream.getTracks()) track.stop(); throw new Error('Capture intent expired'); }
         entry.stream = stream;
+        // The short claim window starts once the stream exists. A claim already
+        // waiting on this promise has no timer left to arm.
+        if (!entry.claimed) armExpiry(lifetime);
         await entry.audioReady;
         if (!valid(entry, intent.owner, intent.room)) { stop(entry); throw new Error('Capture owner changed'); }
         return stream;

@@ -224,12 +224,16 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
   }
 
   return Object.freeze({
-    observePrivateLine(line: string, owner: OwnerSnapshot): boolean {
+    observePrivateLine(rawLine: string, owner: OwnerSnapshot): boolean {
       if (disposed) return true;
       pruneStage();
+      const line = rawLine.charCodeAt(0) === 0x40 ? rawLine.replace(/^@\S+ +/u, '') : rawLine;
       const prefix = /^:([^\s]+) /u.exec(line)?.[1];
       const kind = classify(line);
       if (!prefix || !kind) return false;
+      // Only a server-shaped source can stage. A peer (nick!user@host), or any
+      // source other than the learned server, must not evict real records.
+      if (/[!@]/u.test(prefix) || (learnedPrefix !== null && prefix !== learnedPrefix)) return false;
       const item: StagedRecord = { prefix, networkId: owner.networkId, endpointId: issuer(), physicalRef: owner.physicalRef,
         connectionGeneration: owner.connectionGeneration, line, kind, expiresAt: now() + MAX_STAGE_MS };
       staged.push(item);

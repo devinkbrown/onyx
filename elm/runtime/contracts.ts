@@ -4,6 +4,7 @@ import type { SessionInventoryView, SessionRevocationView } from './session-mesh
 import type { CommunityView } from './account-community-service';
 import type { IntegrationView } from './integration-operations';
 import type { MediaControlSnapshot } from './media-control-types';
+import type { IRCMessage } from '../../src/lib/irc/types';
 
 const utf8Encoder = new TextEncoder();
 
@@ -323,16 +324,6 @@ export type CaptionView = { readonly state: 'idle' | 'preparing' | 'ready' | 'li
 export interface RuntimeEventEnvelope<TPayload = unknown> extends RequestContext {
   readonly payload: TPayload;
 }
-export interface AuthenticatedServerEvent {
-  readonly line: string;
-  readonly networkId: NetworkId;
-  readonly accountId: AccountId | null;
-  /** Identifies IRC source provenance, never local account login state. */
-  readonly authentication: 'server';
-  readonly connectionGeneration: ConnectionGeneration;
-  readonly accountGeneration: AccountGeneration;
-  readonly serverEndpointId: EndpointId;
-}
 /** Private parser/authority ingress after credential and key interception but
  * before the line is projected to Elm. It may include source-authenticated
  * peer events; `sourceKind` does not imply account identity or trust. */
@@ -340,6 +331,9 @@ export interface PrivateIngressEvent {
   readonly line: string;
   readonly owner: OwnerSnapshot;
   readonly sourceKind: 'server' | 'user' | 'prefixless-protocol';
+  /** The transport's frozen parse of `line`. Listeners use it instead of
+   * parsing again; it is absent only for synthetic events built in tests. */
+  readonly parsed?: Readonly<IRCMessage>;
 }
 
 /** Explicit serialization allowlist. Private credential/key/MAC material and
@@ -401,9 +395,6 @@ export interface Transport {
   sendLine(intent: ValidatedLineIntent): SendAdmission;
   sendLineGroup(intent: ValidatedLineGroupIntent): readonly SendAdmission[];
   sendBinary(intent: BinaryIntent): SendAdmission;
-  /** Private authenticated stream. Credential-bearing NOTICE and MACKEY
-   * records must be consumed before any event reaches Elm. */
-  onAuthenticatedServerEvent(listener: (event: AuthenticatedServerEvent) => void): RuntimeSubscription;
   /** Return true only when a private owner consumed the line and it must not
    * be projected to Elm. A source label alone never authorizes effects. */
   onPrivateIngress(listener: (event: RuntimeEventEnvelope<PrivateIngressEvent>) => boolean | void): RuntimeSubscription;

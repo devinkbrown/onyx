@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseIRCMessage,
+  splitWireFrame,
   escapeTagValue,
   formatIRCLine,
   formatTaggedLine,
@@ -457,5 +458,14 @@ describe('parseAccountInfo', () => {
     expect(parseAccountInfo(`account=alice email=${'x'.repeat(321)}`)).toBeNull();
     expect(parseAccountInfo('account=alice flags=4294967296')).toBeNull();
     expect(parseAccountInfo(`account=alice ${'x'.repeat(MAX_ACCOUNT_INFO_TEXT_LENGTH)}`)).toBeNull();
+  });
+});
+
+describe('splitWireFrame', () => {
+  it('strips CR from terminated and unterminated lines alike', () => {
+    expect(splitWireFrame('PING :a\r\nPING :b\r')).toEqual(['PING :a', 'PING :b']);
+    expect(splitWireFrame('PING :a\r')).toEqual(['PING :a']);
+    expect(splitWireFrame('\r')).toEqual([]);
+    expect(splitWireFrame('PING :a\nPING :b')).toEqual(['PING :a', 'PING :b']);
   });
 });

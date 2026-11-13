@@ -524,6 +524,155 @@ describe('browser runtime domain envelope', () => {
     expect(socket.sent).toHaveLength(sentBefore);
   });
 
+  it('registers on a tagged 001 and keeps tagged credential notices out of public projection', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    const publicLines: string[] = [];
+    const runtime=createBrowserRuntime({networkId:'tagged-ingress-network',endpointId:'tagged-ingress-endpoint',trustedEndpoints:[],
+      initialUrl:'wss://tagged-ingress.fixture.test/ws',onLines:lines=>{publicLines.push(...lines);}});
+    dispose=()=>runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket=FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK taggeduser');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    socket.server('@time=2026-11-13T00:00:00.000Z :fixture.test 900 taggeduser FixtureDisplay taggedacct :You are now logged in');
+    socket.server('@time=2026-11-13T00:00:00.000Z :fixture.test 903 taggeduser :SASL authentication successful');
+    socket.server('@time=2026-11-13T00:00:00.000Z :fixture.test 001 taggeduser :Welcome');
+    expect(runtime.ownerSnapshot().accountId).toBe('taggedacct');
+    const secrets=[
+      '@time=2026-11-13T00:00:01.000Z :fixture.test NOTICE taggeduser :SESSION TOKEN 0123456789abcdef0123456789abcdef',
+      '@label=abc :fixture.test NOTICE taggeduser :SESSION MTOKEN 53524d01'+'ab'.repeat(70),
+      '@batch=b1 :fixture.test NOTICE taggeduser :SESSIONTOKEN taggedacct sst_0123456789abcdef0123456789abcdef expires=1999999999',
+      '@time=x :fixture.test NOTICE taggeduser :RECOVERY CODES aaaa-bbbb cccc-dddd',
+      '@time=x :fixture.test NOTICE taggeduser :MACKEY c2VjcmV0',
+    ];
+    publicLines.length=0;
+    for(const line of secrets)socket.server(line);
+    socket.server(':fixture.test NOTICE taggeduser :ordinary notice after secrets');
+    await new Promise(resolve=>setTimeout(resolve,50));
+    const joined=publicLines.join('\n');
+    expect(joined).toContain('ordinary notice after secrets');
+    for(const marker of ['0123456789abcdef0123456789abcdef','53524d01','sst_','aaaa-bbbb','c2VjcmV0'])expect(joined).not.toContain(marker);
+  });
+
+  it('refuses raw plaintext to a room whose policy requires encryption but passes envelopes and typing', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    FixtureWebSocket.autoProp = false;
+    const runtime=createBrowserRuntime({networkId:'raw-e2ee-network',endpointId:'raw-e2ee-endpoint',trustedEndpoints:[],
+      initialUrl:'wss://raw-e2ee.fixture.test/ws',onLines:()=>{}});
+    dispose=()=>runtime.dispose();
+    const socket=registerAccount(runtime,'rawe2ee','rawe2eeacct');
+    runtime.sendLine('JOIN #secret');
+    runtime.sendLine('JOIN #open');
+    socket.server(':fixture.test 818 rawe2ee #secret encryption-policy required');
+    socket.server(':fixture.test 819 rawe2ee #secret :End of properties');
+    socket.server(':fixture.test 819 rawe2ee #open :End of properties');
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const sentBefore=socket.sent.length;
+    for(const line of ['PRIVMSG #secret :plaintext leak','NOTICE #secret :\u0001VERSION x\u0001','PRIVMSG @#secret :status leak',
+      'PRIVMSG #open,#secret :fan-out leak','@+draft/channel-context=#secret TAGMSG #secret']){
+      expect(runtime.sendLine(line),line).toEqual({kind:'blocked',reason:'policy'});
+    }
+    expect(socket.sent).toHaveLength(sentBefore);
+    expect(runtime.sendLine('PRIVMSG #open :ordinary plaintext').kind).toBe('transport-admitted');
+    expect(runtime.sendLine('@+typing=active TAGMSG #secret').kind).toBe('transport-admitted');
+    expect(runtime.sendLine('@+onyx/e2ee=mls PRIVMSG #secret :ONYXROOM1 AAAA').kind).toBe('transport-admitted');
+    // A DM whose policy is still unknown is not blocked: first contact must work.
+    expect(runtime.sendLine('PRIVMSG firstcontact :hello').kind).toBe('transport-admitted');
+  });
+
+  it('admits single- and multi-device DM envelopes to a designated peer and blocks plaintext', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    FixtureWebSocket.capabilities = 'message-tags server-time echo-message chathistory batch metadata-2';
+    FixtureWebSocket.onSend=(socket,line)=>{
+      if(line==='WHOIS multidev'){
+        socket.server(':fixture.test 311 rawdm multidev u h * :Multi Device');
+        socket.server(':fixture.test 330 rawdm multidev multidevacct :is logged in as');
+        socket.server(':fixture.test 318 rawdm multidev :End of WHOIS');
+      } else if(line.startsWith('METADATA multidev GET')){
+        socket.server(':fixture.test 761 rawdm multidev ocean.dm-keys * :key-one,key-two');
+        socket.server(':fixture.test 762 rawdm :End of metadata');
+      }
+    };
+    const runtime=createBrowserRuntime({networkId:'raw-dm-network',endpointId:'raw-dm-endpoint',trustedEndpoints:[],
+      initialUrl:'wss://raw-dm.fixture.test/ws',onLines:()=>{}});
+    dispose=()=>runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket=FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('CAP REQ :metadata-2');
+    runtime.sendLine('NICK rawdm');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    socket.server(':fixture.test 900 rawdm FixtureDisplay rawdmacct :You are now logged in');
+    socket.server(':fixture.test 903 rawdm :SASL authentication successful');
+    runtime.sendLine('CAP END');
+    expect(runtime.ownerSnapshot().accountId).toBe('rawdmacct');
+    // Any policy read starts the WHOIS + METADATA lookup; the queue result itself is irrelevant here.
+    await runtime.dispatchDomain(domainCommand(runtime,'D'.repeat(24),'journal','queue',{clientIntentId:'E'.repeat(24),
+      conversationId:'multidev',intent:'chat',text:'starts the policy lookup',replyTo:null,messageKind:'message',audiencePrefix:null}));
+    await new Promise(resolve=>setTimeout(resolve,20));
+    expect(socket.sent.some(line=>line.startsWith('METADATA multidev GET'))).toBe(true);
+    const sentBefore=socket.sent.length;
+    for(const line of ['PRIVMSG multidev :plaintext leak','NOTICE multidev :not an envelope','PRIVMSG multidev :\u0001VERSION\u0001',
+      'NOTICE multidev :\u0001PING 1\u0001','PRIVMSG somebody,multidev :fan-out leak','@+draft/channel-context=x TAGMSG multidev']){
+      expect(runtime.sendLine(line),line).toEqual({kind:'blocked',reason:'policy'});
+    }
+    expect(socket.sent).toHaveLength(sentBefore);
+    expect(runtime.sendLine('PRIVMSG multidev :ONYXDM1 AAAA').kind).toBe('transport-admitted');
+    expect(runtime.sendLine('PRIVMSG multidev :ONYXDMN1 AAAA').kind).toBe('transport-admitted');
+    expect(runtime.sendLine('@+typing=active TAGMSG multidev').kind).toBe('transport-admitted');
+  });
+
+  it('requires the room envelope on IRCX WHISPER and DATA to an encrypted room', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    FixtureWebSocket.autoProp = false;
+    const runtime=createBrowserRuntime({networkId:'raw-whisper-network',endpointId:'raw-whisper-endpoint',trustedEndpoints:[],
+      initialUrl:'wss://raw-whisper.fixture.test/ws',onLines:()=>{}});
+    dispose=()=>runtime.dispose();
+    const socket=registerAccount(runtime,'rawwhisper','rawwhisperacct');
+    runtime.sendLine('JOIN #secret');
+    runtime.sendLine('JOIN #open');
+    socket.server(':fixture.test 818 rawwhisper #secret encryption-policy required');
+    socket.server(':fixture.test 819 rawwhisper #secret :End of properties');
+    socket.server(':fixture.test 819 rawwhisper #open :End of properties');
+    await new Promise(resolve=>setTimeout(resolve,20));
+    const sentBefore=socket.sent.length;
+    for(const line of ['WHISPER #secret peer :plaintext whisper','DATA #secret ADMTAG :plaintext data','REQUEST #secret ADMTAG :x','REPLY #secret ADMTAG :x']){
+      expect(runtime.sendLine(line),line).toEqual({kind:'blocked',reason:'policy'});
+    }
+    expect(socket.sent).toHaveLength(sentBefore);
+    expect(runtime.sendLine('WHISPER #open peer :ordinary whisper').kind).toBe('transport-admitted');
+    expect(runtime.sendLine('WHISPER #secret peer :ONYXROOM1 AAAA').kind).toBe('transport-admitted');
+  });
+
+  it('blocks SESSION and reserved MEDIA raw sends hidden behind leading or doubled spaces', () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    const runtime=createBrowserRuntime({networkId:'raw-spacing-network',endpointId:'raw-spacing-endpoint',trustedEndpoints:[],
+      initialUrl:'wss://raw-spacing.fixture.test/ws',onLines:()=>{}});
+    dispose=()=>runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket=FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK spacinguser');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    runtime.sendLine('CAP END');
+    const sentBefore=socket.sent.length;
+    for(const line of [' SESSION TOKEN','  session resume abc','@a=b  SESSION TOKEN','@label=x  SESSION TOKEN',
+      ':x  MEDIA RECORD #r start',':p  SESSION DROP x','@t=1  SESSION RESUME abc',' MEDIA CONSENT #fixture on']){
+      expect(runtime.sendLine(line).kind,line).toBe('blocked');
+    }
+    expect(socket.sent).toHaveLength(sentBefore);
+    expect(runtime.sendLine('PING :still-open').kind).toBe('transport-admitted');
+  });
+
   it('requires current MEMO registry readiness before queueing and keeps the locally queued view truthful', async () => {
     Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
     FixtureWebSocket.instances.length = 0;
@@ -829,6 +978,44 @@ describe('browser runtime domain envelope', () => {
     expect(result.view).toMatchObject({ kind: 'journal', entries: [{ durability: 'durable', state: 'transport-admitted' }] });
     expect(active!.sent.filter(line => line.startsWith('PRIVMSG #FIXTURE '))).toHaveLength(1);
 
+  });
+
+  it('holds a row queued under an unknown policy for review when the room later resolves to plaintext', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    const url = 'wss://fixture.test/ws';
+    const runtime = createBrowserRuntime({
+      networkId: 'fixture-network', endpointId: 'fixture-endpoint', trustedEndpoints: [], initialUrl: url,
+      endpointRegistry: [{ url, networkId: 'fixture-network', endpointId: 'fixture-endpoint' }], onLines: () => {},
+    });
+    dispose = () => runtime.dispose();
+    expect(runtime.connect(url).kind).toBe('transport-admitted');
+    const active = FixtureWebSocket.instances.at(-1)!;
+    active.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK unknownpolicy');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    active.server(':fixture.test 900 unknownpolicy FixtureDisplay unknownacct :You are now logged in');
+    runtime.sendLine('CAP END');
+    const owner = runtime.ownerSnapshot();
+    expect(owner.accountId).toBe('unknownacct');
+    const command = (requestId: string, action: string, payload: Record<string, unknown>) => runtime.dispatchDomain({
+      schemaVersion: 1, requestId, ownerRef: owner.ownerRef,
+      accountGeneration: Number(owner.accountGeneration), connectionGeneration: Number(owner.connectionGeneration),
+      domain: 'journal', action, payload,
+    });
+    const queued = await command('Q'.repeat(24), 'queue', { clientIntentId: 'R'.repeat(24), conversationId: '#fixture', intent: 'chat',
+      text: 'written before the policy was known', replyTo: null, messageKind: 'message', audiencePrefix: null });
+    expect(queued).toMatchObject({ status: 'held', view: { kind: 'journal', entries: [{ durability: 'durable', state: 'held' }] } });
+    runtime.sendLine('JOIN #fixture');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const listed = await command('S'.repeat(24), 'list', {});
+    const entryRef = (listed.view as unknown as { entries: Array<{ entryRef: string }> }).entries[0]!.entryRef;
+    const retried = await command('T'.repeat(24), 'retry', { entryRef, confirmDuplicateRisk: true });
+    expect(retried.status).toBe('blocked');
+    const after = await command('U'.repeat(24), 'list', {});
+    expect(after.view).toMatchObject({ kind: 'journal', entries: [{ state: 'review-required' }] });
+    expect(active.sent.filter(line => line.startsWith('PRIVMSG #fixture'))).toEqual([]);
   });
 
   it('applies ordered STATUSMSG facts and revokes audience addressing on -STATUSMSG', async () => {

@@ -24,6 +24,7 @@ function makeHarness(binaryReady: boolean, directory?: NonNullable<Parameters<ty
   const retiredCalls: unknown[] = [];
   const previewTrack = { readyState: 'live', stop() { this.readyState = 'ended'; } };
   let useLivePreviewTrack = false;
+  let claimAudioContext: AudioContext | null = null;
   let callState: { callState: 'idle' | 'in_call'; callWith: string; callChannel: string | null } = { callState: 'idle', callWith: '', callChannel: null };
   const fakeEngine = {
     joinVoice: async (room: string) => { joinCalls++; callState = { callState: 'in_call', callWith: '', callChannel: room }; },
@@ -56,7 +57,7 @@ function makeHarness(binaryReady: boolean, directory?: NonNullable<Parameters<ty
     ...(directory ? { deviceDirectory: directory } : {}),
     captureBroker: {
       prepareFromGesture() { capturePreparations++; return { available: true, reason: null }; },
-      async claim() { captureClaims++; if (claimGate) await new Promise<void>(resolve => { claimRelease = resolve; }); return { stream: { getTracks: () => useLivePreviewTrack ? [previewTrack] : [] } as unknown as MediaStream, audioContext: null, deviceId: null }; },
+      async claim() { captureClaims++; if (claimGate) await new Promise<void>(resolve => { claimRelease = resolve; }); return { stream: { getTracks: () => useLivePreviewTrack ? [previewTrack] : [] } as unknown as MediaStream, audioContext: claimAudioContext, deviceId: null }; },
       hasActiveWork() { return captureWork; },
       retireOwner() {},
       dispose() {},
@@ -68,6 +69,7 @@ function makeHarness(binaryReady: boolean, directory?: NonNullable<Parameters<ty
     outputCalls, retiredCalls, setCallState(value: typeof callState) { callState = value; engineCallbacks?.onCallState(value.callState, value.callWith, value.callChannel); },
     setOutputEffect(value: OutputEffect) { outputEffect = value; }, setOutputBehavior(value: typeof outputBehavior) { outputBehavior = value; },
     setCaptureWork(value: boolean) { captureWork = value; }, useLivePreviewTrack() { useLivePreviewTrack = true; },
+    useClaimAudioContext(value: AudioContext) { claimAudioContext = value; },
     delayClaim() { claimGate = () => {}; }, releaseClaim() { claimRelease?.(); }, get track() { return previewTrack; } };
 }
 
@@ -173,6 +175,24 @@ describe('media binary transport gate', () => {
     expect(h.track.readyState).toBe('ended');
     expect(h.media.hasActiveWork(h.owner)).toBe(false);
     h.media.dispose();
+  });
+
+  it('closes a camera preview AudioContext and detaches its element when the call is left', async () => {
+    const h = makeHarness(true);
+    h.useLivePreviewTrack();
+    let closes = 0;
+    h.useClaimAudioContext({ close: async () => { closes += 1; } } as unknown as AudioContext);
+    const previewRef = await h.media.previewCamera({ ...h.req, kind: 'camera' as const });
+    expect(previewRef).not.toBeNull();
+    const video = { muted: false, playsInline: false, srcObject: null as unknown, play: async () => {} };
+    const attached = h.media.attachPreview(previewRef!, video as unknown as HTMLVideoElement);
+    await h.media.leave({ schemaVersion: 1, requestId: h.req.requestId, owner: h.owner, conversationId: h.req.conversationId });
+    expect(h.track.readyState).toBe('ended');
+    expect(closes).toBe(1);
+    if (attached) expect(video.srcObject).toBeNull();
+    expect(h.media.hasActiveWork(h.owner)).toBe(false);
+    h.media.dispose();
+    expect(closes).toBe(1);
   });
 
   it('counts a permission or claim operation only while its owner generation is current', async () => {

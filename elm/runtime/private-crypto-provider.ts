@@ -1967,6 +1967,11 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       : deps.conversationPolicy(input.owner, input.conversationId);
     if (!policy || (input.operation !== 'memo-send' && input.policyRevision !== LOCAL_QUEUE_POLICY && policy.revision !== input.policyRevision)
       || !policy.eligible || policy.encryption === 'unknown' || !input.owner.accountId) return { kind: 'held', reason: 'policy' };
+    // Mirrors the bootstrap gate: a row sealed while the policy was unknown
+    // never records a plaintext policy the user saw, so it must not open into
+    // a cleartext send just because the conversation later resolved to plain.
+    if (input.operation !== 'memo-send' && input.policyRevision === LOCAL_QUEUE_POLICY && policy.encryption === 'plain')
+      return { kind: 'held', reason: 'policy' };
     const grant = deps.workspaceGrantForOwner?.(input.owner);
     if (!grant || grant.scope.kind !== 'account' || grant.scope.accountId !== input.owner.accountId
       || grant.scope.networkId !== input.owner.networkId) return { kind: 'held', reason: 'stale-owner' };
