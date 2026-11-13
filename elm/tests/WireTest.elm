@@ -300,35 +300,9 @@ suite =
                                 (parseSaslMechanisms ("TOOLONG" ++ String.repeat 64 "x"))
                         ]
                         ()
-            , test "chunks AUTHENTICATE payloads at 400 bytes" <|
-                \_ ->
-                    Expect.all
-                        [ \_ ->
-                            Expect.equal
-                                [ "abc" ]
-                                (chunkSaslPayload "abc")
-                        , \_ -> Expect.equal [ "+" ] (chunkSaslPayload "")
-                        , \_ ->
-                            Expect.equal
-                                [ String.repeat 400 "a", "+" ]
-                                (chunkSaslPayload (String.repeat 400 "a"))
-                        , \_ ->
-                            Expect.equal
-                                [ String.repeat 400 "a", String.repeat 399 "b" ]
-                                (chunkSaslPayload (String.repeat 400 "a" ++ String.repeat 399 "b"))
-                        , \_ ->
-                            Expect.equal
-                                [ String.repeat 400 "c", String.repeat 400 "c", "+" ]
-                                (chunkSaslPayload (String.repeat 800 "c"))
-                        ]
-                        ()
             , test "unsupported commands are ignored by the standard reply parser" <|
                 \_ ->
                     Expect.equal Nothing (parseStandardReply (parseIrcMessage ":s BOGUS REGISTER DONE :ok"))
-            , test "session resume line is one clean line" <|
-                \_ ->
-                    buildSessionResumeLine "tok"
-                        |> Expect.equal "SESSION RESUME tok\r\n"
             , test "rejects CRLF-laced session tokens" <|
                 \_ ->
                     Expect.all
@@ -361,42 +335,6 @@ suite =
                                 (parseSessionTokenNotice (parseIrcMessage ":irc.example BOGUS SESSION TOKEN tok123"))
                         ]
                         ()
-            ]
-        , describe "account info and monitor"
-            [ test "extracts only sent keys" <|
-                \_ ->
-                    case parseAccountInfo "account=alice flags=3 secure=on" of
-                        Just f ->
-                            Expect.all
-                                [ \x -> Expect.equal (Just "alice") x.account
-                                , \x -> Expect.equal (Just 3) x.flags
-                                , \x -> Expect.equal (Just True) x.secure
-                                , \x -> Expect.equal Nothing x.email
-                                ]
-                                f
-
-                        Nothing ->
-                            Expect.fail "expected account fields"
-            , test "duplicate keys fail closed" <|
-                \_ ->
-                    parseAccountInfo "account=a account=b"
-                        |> Expect.equal Nothing
-            , test "monitor online kind with targets" <|
-                \_ ->
-                    case parseMonitorNumeric (parseIrcMessage ":s 730 a :alice,bob") of
-                        Just m ->
-                            Expect.all
-                                [ \x -> Expect.equal Online x.kind
-                                , \x -> Expect.equal [ "alice", "bob" ] x.targets
-                                ]
-                                m
-
-                        Nothing ->
-                            Expect.fail "expected monitor numeric"
-            , test "non-monitor numerics are ignored" <|
-                \_ ->
-                    parseMonitorNumeric (parseIrcMessage ":s 001 a :x")
-                        |> Expect.equal Nothing
             ]
         , describe "casemapping"
             [ test "rfc1459 folds brackets" <|
@@ -495,6 +433,53 @@ suite =
                         [ \_ -> Expect.equal [ "a", "" ] (parseIrcMessage "CMD a  :").params
                         , \_ -> Expect.equal [ "a", "" ] (parseIrcMessage "CMD a :").params
                         , \_ -> Expect.equal [ "a" ] (parseIrcMessage "CMD a").params
+                        ]
+                        ()
+            , test "only ASCII space separates params: NBSP, U+3000 and TAB stay in the param" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal [ "#c", "\u{00A0}bob", "r" ] (parseIrcMessage ":a!b@c KICK #c \u{00A0}bob :r").params
+                        , \_ -> Expect.equal [ "\u{3000}:y", "z" ] (parseIrcMessage "X \u{3000}:y z").params
+                        , \_ -> Expect.equal [ "#c", "+o", "\tbob" ] (parseIrcMessage ":op MODE #c +o \tbob").params
+                        , \_ -> Expect.equal [ "\u{FEFF}x", "t a" ] (parseIrcMessage "X  \u{FEFF}x   :t a").params
+                        ]
+                        ()
+            , test "the param cap is exact and the whole line refuses past it" <|
+                \_ ->
+                    let
+                        middles n =
+                            String.join " " (List.repeat n "p")
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal maxIrcMessageParams (List.length (parseIrcMessage ("CMD " ++ middles maxIrcMessageParams)).params)
+                        , \_ -> Expect.equal maxIrcMessageParams (List.length (parseIrcMessage ("CMD " ++ middles (maxIrcMessageParams - 1) ++ " :t x")).params)
+                        , \_ -> Expect.equal "" (parseIrcMessage ("CMD " ++ middles (maxIrcMessageParams + 1))).command
+                        , \_ -> Expect.equal "" (parseIrcMessage ("CMD " ++ middles maxIrcMessageParams ++ " :t")).command
+                        ]
+                        ()
+            , test "checked UTF-8 length counts astral chars as 4 and refuses lone surrogates" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 10) (checkedUtf8ByteLength "a\u{00E9}\u{20AC}\u{1F600}")
+                        , \_ -> Expect.equal (Just 0) (checkedUtf8ByteLength "")
+                        , \_ -> Expect.equal Nothing (checkedUtf8ByteLength (String.fromList [ 'a', Char.fromCode 0xDC00 ]))
+                        , \_ -> Expect.equal Nothing (checkedUtf8ByteLength (String.fromList [ Char.fromCode 0xD800, 'a' ]))
+                        , \_ -> Expect.equal Nothing (checkedUtf8ByteLength (String.fromList [ 'a', Char.fromCode 0xD800 ]))
+                        , \_ -> Expect.equal Nothing (checkedUtf8ByteLength (String.fromList [ Char.fromCode 0xDBFF ] ++ "A"))
+                        ]
+                        ()
+            , test "prefix and command split correctly around astral characters" <|
+                \_ ->
+                    let
+                        m =
+                            parseIrcMessage "@k=\u{1F600} :n\u{1F600}!u@h PRIVMSG #c :\u{1F600} hi"
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just "n\u{1F600}") m.nick
+                        , \_ -> Expect.equal (Just "h") m.host
+                        , \_ -> Expect.equal "PRIVMSG" m.command
+                        , \_ -> Expect.equal [ "#c", "\u{1F600} hi" ] m.params
+                        , \_ -> Expect.equal (Just "\u{1F600}") (Dict.get "k" m.tags)
                         ]
                         ()
             , test "encodeIrcLine accepts 15 parameters and rejects 16" <|

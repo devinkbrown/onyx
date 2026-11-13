@@ -192,8 +192,10 @@ pictureRow model entry =
         label =
             Maybe.withDefault "Picture" entry.name
 
+        -- Only first-party uploads auto-load; any other same-origin path
+        -- would be fetched by every viewer with no click.
         sameOrigin =
-            Upload.isSameOriginHttpUrl model.origin entry.href
+            Upload.isFirstPartyUploadUrl model.origin entry.href
 
         allowedHref =
             if not privacy.linkPreviews then

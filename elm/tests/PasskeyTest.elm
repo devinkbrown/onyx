@@ -40,6 +40,14 @@ suite =
                         , \_ -> Expect.equal Nothing (validateChallenge "")
                         ]
                         ()
+            , test "challenges over 1024 bytes refuse before decoding" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Expect.equal True (validateChallenge (String.repeat maxChallengeB64Chars "A") /= Nothing)
+                        , \_ -> Expect.equal Nothing (validateChallenge (String.repeat (maxChallengeB64Chars + 2) "A"))
+                        , \_ -> Expect.equal Nothing (validateChallenge (String.repeat 600000 "A"))
+                        ]
+                        ()
             , test "rp ids are non-empty host labels" <|
                 \_ ->
                     Expect.all

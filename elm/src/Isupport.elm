@@ -480,6 +480,15 @@ storeAndProject support key value =
     if not withinCap then
         support
 
+    else if value == Nothing && isNew then
+        -- Removing a token that was never stored changes nothing; skip the
+        -- full replay so a 005 line of `-X` removals stays cheap.
+        support
+
+    else if value == Nothing && not (isKnownKey key) then
+        -- Unknown keys never project, so only the diagnostic inventory moves.
+        { support | tokens = nextTokens, tokenOrder = nextOrder }
+
     else if value == Nothing then
         let
             replayed =

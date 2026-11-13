@@ -693,42 +693,6 @@ isCapControl c =
     code <= 0x20 || code == 0x7F
 
 
-checkedCapUtf8ByteLength : String -> Maybe Int
-checkedCapUtf8ByteLength value =
-    String.foldr
-        (\char tail -> Maybe.map2 (+) (capUtf8CodePointByteLength char) tail)
-        (Just 0)
-        value
-
-
-capUtf8CodePointByteLength : Char -> Maybe Int
-capUtf8CodePointByteLength char =
-    let
-        code =
-            Char.toCode char
-
-        units =
-            String.length (String.fromChar char)
-
-        surrogate =
-            code >= 0xD800 && code <= 0xDFFF
-    in
-    if units == 1 && code >= 0 && code < 0x80 && not surrogate then
-        Just 1
-
-    else if units == 1 && code >= 0x80 && code < 0x800 && not surrogate then
-        Just 2
-
-    else if units == 1 && code >= 0x800 && code < 0x10000 && not surrogate then
-        Just 3
-
-    else if units == 2 && code >= 0x10000 && code <= 0x10FFFF then
-        Just 4
-
-    else
-        Nothing
-
-
 {-| Parse one advertised cap token (`name` or `name=value`),
 mirroring `parseAdvertisedCap`: over-long or control-bearing names
 (commas included) and values are refused. -}
@@ -744,10 +708,10 @@ parseCapToken token =
                     String.join "=" rest
 
                 nameByteLength =
-                    checkedCapUtf8ByteLength name
+                    Wire.checkedUtf8ByteLength name
 
                 valueByteLength =
-                    checkedCapUtf8ByteLength value
+                    Wire.checkedUtf8ByteLength value
             in
             if String.isEmpty name || Maybe.withDefault (maxCapNameLength + 1) nameByteLength > maxCapNameLength then
                 Nothing

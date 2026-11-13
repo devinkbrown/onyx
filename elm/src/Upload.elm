@@ -22,6 +22,7 @@ module Upload exposing
     , hasJpegExif
     , hasPngExif
     , isPhotoFile
+    , isFirstPartyUploadUrl
     , isSameOriginHttpUrl
     , linkPreviewCacheCap
     , photoQualityOptions
@@ -51,6 +52,8 @@ module Upload exposing
     , stripJpegExif
     , stripPngExif
     , sanitizeFileName
+    , stripBidiControls
+    , uploadPathPrefix
     , unfurlPrivacyFromLinkPreviews
     , uploadResponseMaxBytes
     , uploadUrlMaxLength
@@ -71,6 +74,7 @@ unparseable is rejected.
 -}
 
 import Base64Url
+import Bitwise
 import Json.Decode as Decode
 import Regex
 
@@ -475,13 +479,40 @@ sanitizeFileName maybeName =
             let
                 base =
                     String.left maxAttachmentName
-                        (String.trim (Regex.replace slashBackslash (\_ -> "") name))
+                        (String.trim (stripBidiControls (Regex.replace slashBackslash (\_ -> "") name)))
             in
             if String.isEmpty base || hasControl base then
                 Nothing
 
             else
                 Just base
+
+
+{-| Remove bidi embedding/override/isolate controls and directional marks
+(U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069). A file or media
+name carrying U+202E can make `invoice<RLO>fdp.exe` read as
+"invoiceexe.pdf"; these code points never belong in a name.
+-}
+stripBidiControls : String -> String
+stripBidiControls value =
+    if String.any isBidiControl value then
+        String.filter (not << isBidiControl) value
+
+    else
+        value
+
+
+isBidiControl : Char -> Bool
+isBidiControl c =
+    let
+        code =
+            Char.toCode c
+    in
+    code == 0x061C
+        || code == 0x200E
+        || code == 0x200F
+        || (code >= 0x202A && code <= 0x202E)
+        || (code >= 0x2066 && code <= 0x2069)
 
 
 slashBackslash : Regex.Regex
@@ -554,16 +585,34 @@ urlPathname url =
                 |> Maybe.withDefault ""
 
         Nothing ->
+            -- Relative URLs drop the query and fragment too, so
+            -- `/linkpreview?x=.png` is not sniffed as an image.
             url
+                |> String.split "?"
+                |> List.head
+                |> Maybe.withDefault ""
+                |> String.split "#"
+                |> List.head
+                |> Maybe.withDefault ""
 
 
-{-| Kind sniff over pathname then name (mirrors
-`classifyAttachmentKind`). -}
+{-| Kind sniff over the URL path. The sender-chosen receipt name only
+counts for paths under the upload store (where the server picked the
+stored name), so `[file: a.png] /linkpreview?url=...` stays a file and
+cannot be promoted to auto-loaded inline media.
+-}
 classifyAttachmentKind : String -> Maybe String -> AttachmentKind
 classifyAttachmentKind url name =
     let
+        path =
+            urlPathname url
+
         candidates =
-            [ urlPathname url, Maybe.withDefault "" name ]
+            if isUploadStorePath path then
+                [ path, Maybe.withDefault "" name ]
+
+            else
+                [ path ]
 
         sniff value =
             if String.isEmpty value then
@@ -1584,17 +1633,205 @@ ipv4Quad =
     Maybe.withDefault Regex.never (Regex.fromString "^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
 
 
-{-| Private IPv6 literal (mirrors `isPrivateIPv6`). -}
+{-| WHATWG "ends in a number": when the last label is all digits or
+`0x` hex, the URL parser treats the whole host as an IPv4 address.
+-}
+isNumericIPv4Form : String -> Bool
+isNumericIPv4Form host =
+    let
+        labels =
+            String.split "." host
+
+        last =
+            case List.reverse labels of
+                "" :: l :: _ ->
+                    l
+
+                l :: _ ->
+                    l
+
+                [] ->
+                    ""
+
+        lower =
+            String.toLower last
+    in
+    (not (String.isEmpty last) && String.all Char.isDigit last)
+        || (String.startsWith "0x" lower && String.all Char.isHexDigit (String.dropLeft 2 lower))
+
+
+{-| Exactly four decimal parts 0-255 with no leading zeros (a leading
+zero means octal to the URL parser).
+-}
+isCanonicalIPv4 : String -> Bool
+isCanonicalIPv4 host =
+    let
+        part p =
+            not (String.isEmpty p)
+                && String.length p <= 3
+                && String.all Char.isDigit p
+                && (p == "0" || not (String.startsWith "0" p))
+                && (String.toInt p |> Maybe.map (\n -> n <= 255) |> Maybe.withDefault False)
+    in
+    case String.split "." host of
+        [ a, b, c, d ] ->
+            List.all part [ a, b, c, d ]
+
+        _ ->
+            False
+
+
+{-| Private IPv6 literal (mirrors `isPrivateIPv6`), judged on the full
+128-bit value so non-canonical spellings ([0:0:0:0:0:0:0:1],
+[::ffff:7f00:1], [::127.0.0.1]) cannot slip past prefix patterns.
+Unparseable bracketed hosts fail closed.
+-}
 isPrivateIPv6 : String -> Bool
 isPrivateIPv6 host =
     if not (String.startsWith "[" host) || not (String.endsWith "]" host) then
         False
 
     else
-        let
-            inner =
-                String.toLower (String.slice 1 -1 host)
-        in
+        case parseIPv6Hextets (String.toLower (String.slice 1 -1 host)) of
+            Nothing ->
+                True
+
+            Just hextets ->
+                isPrivateIPv6Value hextets || isPrivateIPv6Legacy (String.toLower (String.slice 1 -1 host))
+
+
+isPrivateIPv6Value : List Int -> Bool
+isPrivateIPv6Value hextets =
+    let
+        embeddedV4 lo6 lo7 =
+            isPrivateIPv4
+                (String.fromInt (lo6 // 256)
+                    ++ "."
+                    ++ String.fromInt (remainderBy 256 lo6)
+                    ++ "."
+                    ++ String.fromInt (lo7 // 256)
+                    ++ "."
+                    ++ String.fromInt (remainderBy 256 lo7)
+                )
+    in
+    case hextets of
+        [ h0, h1, h2, h3, h4, h5, h6, h7 ] ->
+            if List.all ((==) 0) [ h0, h1, h2, h3, h4, h5 ] then
+                -- ::, ::1 and the deprecated IPv4-compatible ::a.b.c.d
+                (h6 == 0 && h7 <= 1) || embeddedV4 h6 h7
+
+            else if List.all ((==) 0) [ h0, h1, h2, h3, h4 ] && h5 == 0xFFFF then
+                embeddedV4 h6 h7
+
+            else if List.all ((==) 0) [ h0, h1, h2, h3 ] && h4 == 0xFFFF && h5 == 0 then
+                -- ::ffff:0:a.b.c.d, the IPv4-translated range (::ffff:0:0/96)
+                embeddedV4 h6 h7
+
+            else if h0 == 0x64 && h1 == 0xFF9B && List.all ((==) 0) [ h2, h3, h4, h5 ] then
+                -- NAT64 well-known prefix maps straight onto IPv4
+                embeddedV4 h6 h7
+
+            else
+                Bitwise.and h0 0xFE00
+                    == 0xFC00
+                    || Bitwise.and h0 0xFFC0
+                    == 0xFE80
+                    || Bitwise.and h0 0xFFC0
+                    == 0xFEC0
+
+        _ ->
+            True
+
+
+{-| Expand an IPv6 literal (no brackets, lower case) into 8 hextets.
+Accepts one `::` and a trailing dotted IPv4. Zone ids and anything else
+unexpected return Nothing.
+-}
+parseIPv6Hextets : String -> Maybe (List Int)
+parseIPv6Hextets inner =
+    let
+        hextet part =
+            if String.isEmpty part || String.length part > 4 then
+                Nothing
+
+            else
+                hexValue part
+
+        group text =
+            if String.isEmpty text then
+                Just []
+
+            else
+                let
+                    parts =
+                        String.split ":" text
+
+                    ( initParts, lastPart ) =
+                        case List.reverse parts of
+                            l :: restRev ->
+                                ( List.reverse restRev, l )
+
+                            [] ->
+                                ( [], "" )
+
+                    lastHextets =
+                        if String.contains "." lastPart then
+                            if isCanonicalIPv4 lastPart then
+                                case List.filterMap String.toInt (String.split "." lastPart) of
+                                    [ a, b, c, d ] ->
+                                        Just [ a * 256 + b, c * 256 + d ]
+
+                                    _ ->
+                                        Nothing
+
+                            else
+                                Nothing
+
+                        else
+                            Maybe.map List.singleton (hextet lastPart)
+                in
+                Maybe.map2 (++)
+                    (List.foldr (\p acc -> Maybe.map2 (::) (hextet p) acc) (Just []) initParts)
+                    lastHextets
+    in
+    if String.length inner > 45 || String.contains "%" inner then
+        Nothing
+
+    else
+        case String.split "::" inner of
+            [ whole ] ->
+                group whole
+                    |> Maybe.andThen
+                        (\hs ->
+                            if List.length hs == 8 then
+                                Just hs
+
+                            else
+                                Nothing
+                        )
+
+            [ head, tail ] ->
+                case ( group head, group tail ) of
+                    ( Just hs, Just ts ) ->
+                        let
+                            missing =
+                                8 - List.length hs - List.length ts
+                        in
+                        if missing >= 1 then
+                            Just (hs ++ List.repeat missing 0 ++ ts)
+
+                        else
+                            Nothing
+
+                    _ ->
+                        Nothing
+
+            _ ->
+                Nothing
+
+
+isPrivateIPv6Legacy : String -> Bool
+isPrivateIPv6Legacy inner =
         if inner == "::1" || inner == "::" then
             True
 
@@ -1713,13 +1950,27 @@ isPreviewableUrl href prefs =
                     if String.isEmpty host then
                         False
 
+                    else if not (String.startsWith "[" host) && not (String.all isPlainHostChar host) then
+                        -- Browsers percent-decode and IDNA-map the host before
+                        -- reading it as IPv4 or a name, so `127%2e0%2e0%2e1`,
+                        -- full-width digits, U+3002 dots and `loc%61lhost`
+                        -- all reach loopback. Fail closed on anything outside
+                        -- plain ASCII [a-z0-9.-] (IDN hosts lose previews).
+                        False
+
                     else if List.member host blockedHostnames then
                         False
 
                     else if String.endsWith ".local" host || String.endsWith ".internal" host || String.endsWith ".localhost" host then
                         False
 
-                    else if isPrivateIPv4 parsed.host then
+                    else if isNumericIPv4Form host && not (isCanonicalIPv4 host) then
+                        -- 127.1, 2130706433, 0x7f000001, 0177.0.0.1: browsers
+                        -- read these as IPv4 (often loopback). Only the
+                        -- canonical dotted quad is judged by isPrivateIPv4.
+                        False
+
+                    else if isPrivateIPv4 host then
                         False
 
                     else if isPrivateIPv6 parsed.host then
@@ -1727,6 +1978,11 @@ isPreviewableUrl href prefs =
 
                     else
                         True
+
+
+isPlainHostChar : Char -> Bool
+isPlainHostChar c =
+    (Char.isLower c && Char.toCode c < 128) || Char.isDigit c || c == '.' || c == '-'
 
 
 {-| Pick the preview URL from message hrefs (mirrors
@@ -1859,6 +2115,39 @@ isSameOriginHttpUrl origin url =
 
             _ ->
                 False
+
+
+{-| Path prefix of the first-party upload store (see `resolveUploadUrl`). -}
+uploadPathPrefix : String
+uploadPathPrefix =
+    "/uploads/"
+
+
+{-| A path that the browser (and nginx) will resolve inside the upload
+store: it starts with `/uploads/` and carries no dot segments, encoded
+dots, encoded slashes or backslashes that could normalise it elsewhere.
+-}
+isUploadStorePath : String -> Bool
+isUploadStorePath path =
+    let
+        lower =
+            String.toLower path
+    in
+    String.startsWith uploadPathPrefix path
+        && not (String.contains "/." path)
+        && not (String.contains "\\" path)
+        && not (String.contains "%2e" lower)
+        && not (String.contains "%2f" lower)
+        && not (String.contains "%5c" lower)
+
+
+{-| Same-origin AND inside the upload store. Only these URLs may load
+without consent: any other same-origin path (for example `/linkpreview`)
+would otherwise be fetched by every viewer's browser with no click.
+-}
+isFirstPartyUploadUrl : String -> String -> Bool
+isFirstPartyUploadUrl origin url =
+    isSameOriginHttpUrl origin url && isUploadStorePath (urlPathname url)
 
 
 {-| Validate a fetched preview payload (mirrors `normalize`:

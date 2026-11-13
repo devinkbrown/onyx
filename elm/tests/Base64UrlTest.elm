@@ -30,6 +30,20 @@ suite =
         , describe "decode"
             [ test "empty decodes to empty (wire validators reject emptiness)" <|
                 \_ -> decode "" |> Expect.equal (Just [])
+            , test "a 600k-character input decodes without overflowing the stack" <|
+                \_ ->
+                    decode (String.repeat 600000 "A")
+                        |> Maybe.map List.length
+                        |> Expect.equal (Just 450000)
+            , test "a 600k-character input with a bad tail still refuses" <|
+                \_ ->
+                    decode (String.repeat 599996 "A" ++ "AA+A")
+                        |> Expect.equal Nothing
+            , test "encoding 450k bytes does not overflow the stack" <|
+                \_ ->
+                    encode (List.repeat 450000 0)
+                        |> String.length
+                        |> Expect.equal 600000
             , test "round-trips arbitrary bytes" <|
                 \_ ->
                     let

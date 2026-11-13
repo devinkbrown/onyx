@@ -596,11 +596,11 @@ suite =
                             |> Query.hasNot [ Selector.class "shell-msg-preview" ]
                     ]
                     ()
-        , test "inline media unfurl auto-loads same-origin images" <|
+        , test "inline media unfurl auto-loads first-party upload images" <|
             \_ ->
                 let
                     withMedia =
-                        feed channelModel ":alice!u@h PRIVMSG #c :see https://app.example.test/pics/a.png today"
+                        feed channelModel ":alice!u@h PRIVMSG #c :see https://app.example.test/uploads/a.png today"
 
                     sameOrigin =
                         { withMedia | origin = "https://app.example.test" }
@@ -727,18 +727,18 @@ suite =
             \_ ->
                 let
                     withMedia =
-                        feed channelModel ":alice!u@h PRIVMSG #c :see https://app.example.test/pics/a.png today"
+                        feed channelModel ":alice!u@h PRIVMSG #c :see https://app.example.test/uploads/a.png today"
 
                     failed =
                         Tuple.first
-                            (update (PreviewMediaFailed "https://app.example.test/pics/a.png")
+                            (update (PreviewMediaFailed "https://app.example.test/uploads/a.png")
                                 { withMedia | origin = "https://app.example.test" }
                             )
                 in
                 Expect.all
                     [ \_ ->
                         Expect.equal True
-                            (Set.member "https://app.example.test/pics/a.png" failed.previewMediaFailed)
+                            (Set.member "https://app.example.test/uploads/a.png" failed.previewMediaFailed)
                     , \_ ->
                         query failed
                             |> Query.find [ Selector.class "shell-msg-media-fallback" ]
@@ -914,7 +914,7 @@ suite =
                 let
                     withPics =
                         feed
-                            (feed channelModel "@msgid=p1 :alice!u@h PRIVMSG #c :[file: a.png] 4 KB https://app.example.test/pics/a.png")
+                            (feed channelModel "@msgid=p1 :alice!u@h PRIVMSG #c :[file: a.png] 4 KB https://app.example.test/uploads/a.png")
                             "@msgid=p2 :alice!u@h PRIVMSG #c :[file: b.png] 4 KB https://cdn.example/b.png"
 
                     base =
@@ -933,7 +933,7 @@ suite =
                         query base
                             |> Query.find
                                 [ Selector.attribute (Attr.attribute "data-media-filter" "pictures")
-                                , Selector.containing [ Selector.attribute (Attr.attribute "src" "https://app.example.test/pics/a.png") ]
+                                , Selector.containing [ Selector.attribute (Attr.attribute "src" "https://app.example.test/uploads/a.png") ]
                                 ]
                             |> Query.has [ Selector.text "a.png" ]
                     , \_ ->
@@ -994,7 +994,7 @@ suite =
                             |> Event.expect MediaIndexOpen
                     ]
                     ()
-        , test "same-origin preview thumbnails load without consent" <|
+        , test "first-party upload preview thumbnails load without consent" <|
             \_ ->
                 let
                     withLink =
@@ -1004,7 +1004,7 @@ suite =
                         { url = "https://example.test/story"
                         , title = "Story"
                         , description = ""
-                        , image = "https://app.example.test/i.png"
+                        , image = "https://app.example.test/uploads/i.png"
                         , site = ""
                         }
 
@@ -1019,10 +1019,167 @@ suite =
                     [ \_ ->
                         query cached
                             |> Query.find [ Selector.class "shell-msg-preview-thumb" ]
-                            |> Query.has [ Selector.attribute (Attr.attribute "src" "https://app.example.test/i.png") ]
+                            |> Query.has [ Selector.attribute (Attr.attribute "src" "https://app.example.test/uploads/i.png") ]
                     , \_ ->
                         query cached
                             |> Query.hasNot [ Selector.text "Load image" ]
+                    ]
+                    ()
+        , test "same-origin paths outside the upload store never auto-load" <|
+            \_ ->
+                let
+                    origin m =
+                        { m | origin = "https://app.example.test" }
+
+                    beaconReceipt =
+                        feed channelModel "@msgid=b1 :alice!u@h PRIVMSG #c :[file: a.png] 4 KB https://app.example.test/linkpreview?url=https%3A%2F%2Fattacker.example%2Fb"
+                            |> origin
+
+                    relativeReceipt =
+                        feed channelModel "@msgid=b2 :alice!u@h PRIVMSG #c :[file] /linkpreview?url=x&x=.png"
+                            |> origin
+
+                    traversal =
+                        feed channelModel "@msgid=b3 :alice!u@h PRIVMSG #c :[file: a.png] 4 KB https://app.example.test/uploads/%2e%2e/linkpreview.png"
+                            |> origin
+
+                    inline =
+                        feed channelModel ":alice!u@h PRIVMSG #c :see https://app.example.test/api/beacon.png now"
+                            |> origin
+                in
+                Expect.all
+                    [ \_ -> query beaconReceipt |> Query.hasNot [ Selector.tag "img" ]
+                    , \_ -> query beaconReceipt |> Query.has [ Selector.class "shell-msg-file" ]
+                    , \_ -> query relativeReceipt |> Query.hasNot [ Selector.class "shell-msg-media" ]
+                    , \_ -> query traversal |> Query.hasNot [ Selector.class "shell-msg-media-open" ]
+                    , \_ -> query inline |> Query.hasNot [ Selector.class "shell-msg-media-open" ]
+                    , \_ -> query inline |> Query.has [ Selector.class "shell-msg-media-consent" ]
+                    ]
+                    ()
+        , test "preview card opens the fetched URL and names its real host" <|
+            \_ ->
+                let
+                    withLink =
+                        feed channelModel ":alice!u@h PRIVMSG #c :read https://paste.example.test/x today"
+
+                    card =
+                        { url = "https://phish.example.net/login"
+                        , title = "Sign in"
+                        , description = ""
+                        , image = ""
+                        , site = "GitHub"
+                        }
+
+                    cached =
+                        { withLink
+                            | origin = "https://app.example.test"
+                            , linkPreviews = Dict.fromList [ ( "https://paste.example.test/x", Just card ) ]
+                        }
+                in
+                Expect.all
+                    [ \_ ->
+                        query cached
+                            |> Query.find [ Selector.class "shell-msg-preview-link" ]
+                            |> Query.has [ Selector.attribute (Attr.attribute "href" "https://paste.example.test/x") ]
+                    , \_ ->
+                        query cached
+                            |> Query.find [ Selector.class "shell-msg-preview-site" ]
+                            |> Query.has [ Selector.text "GitHub · paste.example.test" ]
+                    , \_ ->
+                        query cached
+                            |> Query.findAll [ Selector.attribute (Attr.attribute "href" "https://phish.example.net/login") ]
+                            |> Query.count (Expect.equal 0)
+                    ]
+                    ()
+        , test "preview thumbnails obey blocked hosts and https-only, with no consent button" <|
+            \_ ->
+                let
+                    withLink =
+                        feed channelModel ":alice!u@h PRIVMSG #c :read https://example.test/story today"
+
+                    card image =
+                        { url = "https://example.test/story"
+                        , title = "Story"
+                        , description = ""
+                        , image = image
+                        , site = ""
+                        }
+
+                    cached image =
+                        { withLink
+                            | origin = "https://app.example.test"
+                            , linkPreviews = Dict.fromList [ ( "https://example.test/story", Just (card image) ) ]
+                        }
+
+                    blocked =
+                        let
+                            m =
+                                cached "https://tracker.example.test/i.png"
+
+                            p =
+                                m.prefs
+                        in
+                        { m | prefs = { p | blockedHosts = [ "tracker.example.test" ] } }
+                            |> (\x -> allowNewestRowUrl x "https://tracker.example.test/i.png")
+
+                    plain =
+                        let
+                            m =
+                                cached "http://cdn.example.test/i.png"
+
+                            p =
+                                m.prefs
+                        in
+                        { m | prefs = { p | httpsOnly = True } }
+                            |> (\x -> allowNewestRowUrl x "http://cdn.example.test/i.png")
+
+                    allowedHost =
+                        cached "https://cdn.example.test/i.png"
+                in
+                Expect.all
+                    [ \_ -> query blocked |> Query.hasNot [ Selector.class "shell-msg-preview-consent" ]
+                    , \_ -> query blocked |> Query.hasNot [ Selector.class "shell-msg-preview-thumb" ]
+                    , \_ -> query plain |> Query.hasNot [ Selector.class "shell-msg-preview-consent" ]
+                    , \_ -> query plain |> Query.hasNot [ Selector.class "shell-msg-preview-thumb" ]
+                    , \_ ->
+                        query allowedHost
+                            |> Query.find [ Selector.class "shell-msg-preview-consent" ]
+                            |> Query.has [ Selector.text "Load image from cdn.example.test" ]
+                    ]
+                    ()
+        , test "external file chips show the destination host and full URL" <|
+            \_ ->
+                let
+                    external =
+                        feed channelModel "@msgid=f1 :alice!u@h PRIVMSG #c :[file: quarterly-report.pdf] 1.2 MB https://evil.example/payload.exe"
+                            |> (\m -> { m | origin = "https://app.example.test" })
+
+                    firstParty =
+                        feed channelModel "@msgid=f2 :alice!u@h PRIVMSG #c :[file: notes.pdf] 1.2 MB https://app.example.test/uploads/notes.pdf"
+                            |> (\m -> { m | origin = "https://app.example.test" })
+
+                    spoofed =
+                        feed channelModel "@msgid=f3 :alice!u@h PRIVMSG #c :[file: invoice\u{202E}fdp.exe] 12 KB https://app.example.test/uploads/x.exe"
+                            |> (\m -> { m | origin = "https://app.example.test" })
+                in
+                Expect.all
+                    [ \_ ->
+                        query external
+                            |> Query.find [ Selector.class "shell-msg-file" ]
+                            |> Query.has
+                                [ Selector.attribute (Attr.attribute "title" "https://evil.example/payload.exe")
+                                , Selector.text "evil.example"
+                                , Selector.text "quarterly-report.pdf"
+                                ]
+                    , \_ ->
+                        query firstParty
+                            |> Query.find [ Selector.class "shell-msg-file" ]
+                            |> Query.findAll [ Selector.class "shell-msg-file-host" ]
+                            |> Query.count (Expect.equal 0)
+                    , \_ ->
+                        query spoofed
+                            |> Query.find [ Selector.class "shell-msg-file-name" ]
+                            |> Query.has [ Selector.text "invoicefdp.exe" ]
                     ]
                     ()
         , test "composer attach button and staged rows render" <|
@@ -1111,26 +1268,26 @@ suite =
                             |> Query.hasNot [ Selector.class "shell-msg-media" ]
                     ]
                     ()
-        , test "attached same-origin image unfurls once and opens the lightbox" <|
+        , test "attached first-party upload image unfurls once and opens the lightbox" <|
             \_ ->
                 let
                     withFile =
                         feedMultiline channelModel "same-origin-image" "#c"
                             [ "see this"
-                            , "[file: a.png] 2.0 KB https://app.example.test/a.png"
+                            , "[file: a.png] 2.0 KB https://app.example.test/uploads/a.png"
                             ]
 
                     sameOrigin =
                         { withFile | origin = "https://app.example.test" }
 
                     opened =
-                        Tuple.first (update (MediaLightboxOpen "https://app.example.test/a.png") sameOrigin)
+                        Tuple.first (update (MediaLightboxOpen "https://app.example.test/uploads/a.png") sameOrigin)
 
                     closed =
                         Tuple.first (update MediaLightboxClose opened)
 
                     ( _, saveOut ) =
-                        update (MediaSave "https://app.example.test/a.png") opened
+                        update (MediaSave "https://app.example.test/uploads/a.png") opened
                 in
                 Expect.all
                     [ \_ ->
@@ -1139,14 +1296,14 @@ suite =
                         query sameOrigin
                             |> Query.find
                                 [ Selector.tag "img"
-                                , Selector.attribute (Attr.attribute "src" "https://app.example.test/a.png")
+                                , Selector.attribute (Attr.attribute "src" "https://app.example.test/uploads/a.png")
                                 ]
                             |> Query.has [ Selector.attribute (Attr.attribute "alt" "") ]
                     , \_ ->
                         query sameOrigin
                             |> Query.find [ Selector.class "shell-msg-media-open" ]
                             |> Event.simulate Event.click
-                            |> Event.expect (MediaLightboxOpen "https://app.example.test/a.png")
+                            |> Event.expect (MediaLightboxOpen "https://app.example.test/uploads/a.png")
                     , \_ ->
                         query opened
                             |> Query.find [ Selector.class "shell-msg-lightbox-dialog" ]
@@ -1155,7 +1312,7 @@ suite =
                         query opened
                             |> Query.find [ Selector.class "shell-msg-lightbox-save" ]
                             |> Event.simulate Event.click
-                            |> Event.expect (MediaSave "https://app.example.test/a.png")
+                            |> Event.expect (MediaSave "https://app.example.test/uploads/a.png")
                     , \_ ->
                         query opened
                             |> Query.find [ Selector.class "shell-msg-lightbox-close" ]
@@ -1168,7 +1325,7 @@ suite =
                         case saveOut of
                             [ MediaSaveDownload req ] ->
                                 Expect.all
-                                    [ \_ -> Expect.equal "https://app.example.test/a.png" req.href
+                                    [ \_ -> Expect.equal "https://app.example.test/uploads/a.png" req.href
                                     , \_ -> Expect.equal "a.png" req.name
                                     ]
                                     ()
