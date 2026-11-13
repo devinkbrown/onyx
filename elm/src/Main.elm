@@ -2189,7 +2189,7 @@ update msg model =
 
         landingRow =
             app.activeChannel
-                |> Maybe.andThen (\target -> Dict.get (String.toLower target) app.channels)
+                |> Maybe.andThen (\target -> Dict.get (App.ircCaseKey app target) app.channels)
                 |> Maybe.andThen (\channel -> List.filter (\row -> row.msgid == app.historyLanding) channel.messages |> List.head)
 
         queueAdmissionConsumedActiveDraft =
@@ -2242,7 +2242,7 @@ update msg model =
                         else
                             Cmd.none
                     App.ThreadJumpUnread ->
-                        case app.activeChannel |> Maybe.andThen (\name -> Dict.get (String.toLower name) app.viewUnreadDividerId) of
+                        case app.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey app name) app.viewUnreadDividerId) of
                             Just rowId ->
                                 reveal "row" (String.fromInt rowId)
 

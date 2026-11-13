@@ -170,7 +170,7 @@ roomRow model offline row =
             String.toLower row.name
 
         member =
-            Dict.member key model.channels
+            Dict.member (App.ircCaseKey model row.name) model.channels
 
         soft =
             isSoftLaunchRoom row

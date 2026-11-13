@@ -340,7 +340,7 @@ deskToggles : Model -> String -> Bool -> List (Html Msg)
 deskToggles model channel live =
     let
         flags =
-            case Dict.get (String.toLower channel) model.channels of
+            case Dict.get (App.ircCaseKey model channel) model.channels of
                 Nothing ->
                     []
 
@@ -575,7 +575,7 @@ protocolDisclosure : Model -> String -> Html Msg
 protocolDisclosure model channel =
     let
         raw =
-            case Dict.get (String.toLower channel) model.channels of
+            case Dict.get (App.ircCaseKey model channel) model.channels of
                 Nothing ->
                     ""
 
@@ -664,7 +664,7 @@ alphabetically where the oracle keeps join order).
 -}
 deskCandidates : Model -> String -> List String
 deskCandidates model channel =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (App.ircCaseKey model channel) model.channels of
         Nothing ->
             []
 

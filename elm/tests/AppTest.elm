@@ -2918,8 +2918,13 @@ suite =
         , test "batched playback holds children until close" <|
             \_ ->
                 let
+                    -- Unsolicited playback only replays into a joined
+                    -- room (it may never conjure an unjoined one).
+                    joined =
+                        joinFirst { blank | ourNick = "me" } "me" "#c"
+
                     ( opened, _ ) =
-                        feed blank "BATCH +h1 draft/chathistory #c"
+                        feed joined "BATCH +h1 draft/chathistory #c"
 
                     ( held, heldOut ) =
                         feed opened "@batch=h1 :bob!u@h PRIVMSG #c :old"
@@ -2931,11 +2936,11 @@ suite =
                         feed held2 "BATCH -h1"
                 in
                 Expect.all
-                    [ \_ -> Expect.equal Nothing (Dict.get "#c" held.channels)
+                    [ \_ -> Expect.equal [] (List.filter (\m -> m.body == "old") (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" held.channels))))
                     , \_ -> Expect.equal [] heldOut
                     , \_ ->
                         Expect.equal [ "older", "old" ]
-                            (List.map .body (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))))
+                            (List.filter (\m -> m.body == "old" || m.body == "older") (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))) |> List.map .body)
                     , \_ -> Expect.equal True (List.any isVaultPersist closedOut)
                     ]
                     ()
@@ -3670,7 +3675,7 @@ suite =
             \_ ->
                 let
                     ( m1, _ ) =
-                        feed blank "BATCH +h1 chathistory #c"
+                        feed (joinFirst { blank | ourNick = "me" } "me" "#c") "BATCH +h1 chathistory #c"
 
                     ( m2, _ ) =
                         feed m1 "@batch=h1 :a!u@h PRIVMSG #c :second"
@@ -3685,7 +3690,7 @@ suite =
                         feed m4 "BATCH -h1"
                 in
                 Expect.equal [ "third", "first", "second" ]
-                    (List.map .body (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))))
+                    (List.filter (\m -> m.msgType == "msg") (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))) |> List.map .body)
         , test "batch replay dedupes already-live msgids" <|
             \_ ->
                 let
@@ -4495,7 +4500,7 @@ suite =
                     , \_ -> Expect.equal [] (previewFetches quiet)
                     ]
                     ()
-        , test "sealed sends fetch their plaintext links" <|
+        , test "sealed sends never send their plaintext links to /linkpreview" <|
             \_ ->
                 let
                     dmBase =
@@ -4517,14 +4522,8 @@ suite =
                         update (RoomSealed { room = "#c", envelope = "ENC" }) roomBase
                 in
                 Expect.all
-                    [ \_ ->
-                        Expect.equal
-                            [ PreviewFetch { key = "https://example.test/dm-story", endpoint = "/linkpreview", url = "https://example.test/dm-story" } ]
-                            (previewFetches dmOut)
-                    , \_ ->
-                        Expect.equal
-                            [ PreviewFetch { key = "https://example.test/room-story", endpoint = "/linkpreview", url = "https://example.test/room-story" } ]
-                            (previewFetches roomOut)
+                    [ \_ -> Expect.equal [] (previewFetches dmOut)
+                    , \_ -> Expect.equal [] (previewFetches roomOut)
                     ]
                     ()
         , test "preview fetch respects prefs, cache, and settle" <|
@@ -9775,7 +9774,10 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal "alpha" supportA.isupport.network
                     , \_ -> Expect.equal "beta" supportB.isupport.network
-                    , \_ -> Expect.equal "ascii" openedB.isupport.casemapping
+                    -- CASEMAPPING survives until the new socket's 005 (the
+                    -- surviving shells are keyed by it), then follows it.
+                    , \_ -> Expect.equal "rfc1459" openedB.isupport.casemapping
+                    , \_ -> Expect.equal "ascii" supportB.isupport.casemapping
                     , \_ -> Expect.equal 64 openedB.isupport.nicklen
                     , \_ -> Expect.equal [] openedB.isupport.tokenOrder
                     , \_ -> Expect.equal False (Dict.member "NETWORK" openedB.isupport.tokens)

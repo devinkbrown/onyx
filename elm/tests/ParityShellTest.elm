@@ -731,7 +731,7 @@ threadWindow =
 ctcpMode : Test
 ctcpMode =
     describe "CTCP and channel mode +C"
-        [ test "a +C channel still answers VERSION, and the kill switch drops it" <|
+        [ test "a +C channel query is never answered (CTCP budget); a direct VERSION is, and the kill switch drops it" <|
             \_ ->
                 let
                     room =
@@ -745,11 +745,14 @@ ctcpMode =
                             |> Maybe.map .modes
                             |> Maybe.withDefault ""
 
-                    ( _, answered ) =
+                    ( _, channelQuery ) =
                         feed moded ":bob!u@h PRIVMSG #c :\u{0001}VERSION\u{0001}"
 
+                    ( _, answered ) =
+                        feed moded ":bob!u@h PRIVMSG me :\u{0001}VERSION\u{0001}"
+
                     ( _, silenced ) =
-                        feed { moded | ctcpEnabled = False } ":bob!u@h PRIVMSG #c :\u{0001}VERSION\u{0001}"
+                        feed { moded | ctcpEnabled = False } ":bob!u@h PRIVMSG me :\u{0001}VERSION\u{0001}"
 
                     notices outbound =
                         List.any
@@ -765,6 +768,7 @@ ctcpMode =
                 in
                 Expect.all
                     [ \_ -> Expect.equal True (String.contains "C" modes)
+                    , \_ -> Expect.equal False (notices channelQuery)
                     , \_ -> Expect.equal True (notices answered)
                     , \_ -> Expect.equal False (notices silenced)
                     ]

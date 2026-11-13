@@ -392,8 +392,8 @@ cardFor model nick channel =
             App.whoisInfoFor model nick
 
         member =
-            Dict.get (String.toLower channel) model.channels
-                |> Maybe.andThen (\room -> Dict.get (String.toLower nick) room.members)
+            Dict.get (App.ircCaseKey model channel) model.channels
+                |> Maybe.andThen (\room -> Dict.get (App.ircCaseKey model nick) room.members)
 
         role =
             Modes.resolveRole

@@ -41,7 +41,7 @@ conversationShown model =
 
 roomHeader : Model -> Html Msg
 roomHeader model =
-    case model.activeChannel |> Maybe.andThen (\name -> Dict.get (String.toLower name) model.channels) of
+    case model.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels) of
         Nothing ->
             text ""
 
@@ -350,7 +350,7 @@ details model channel isRoom =
                 |> (/=) Nothing
 
         busy =
-            Set.member key model.historyLoading
+            Set.member (App.ircCaseKey model channel.name) model.historyLoading
 
         offline =
             model.connection /= App.Live

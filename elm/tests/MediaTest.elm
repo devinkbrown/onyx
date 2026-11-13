@@ -95,7 +95,7 @@ suite =
                     in
                     Expect.all
                         [ \s -> Expect.equal Nothing (Dict.get "#c" s.participants)
-                        , \s -> Expect.equal False (Set.member "dave" s.speaking)
+                        , \s -> Expect.equal False (speakingIn s "#c" "dave")
                         ]
                         left
             ]
@@ -103,16 +103,14 @@ suite =
             [ test "SPEAKING ignored for non-rostered nick" <|
                 \_ ->
                     foldMediaLine blankMediaState known "#&" (params [ "MEDIA", "#c", "SPEAKING", "mallory" ])
-                        |> .speaking
-                        |> Set.member "mallory"
+                        |> (\s -> speakingIn s "#c" "mallory")
                         |> Expect.equal False
             , test "SPEAKING applies to rostered nick" <|
                 \_ ->
                     blankMediaState
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "JOIN", "dave" ]))
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "SPEAKING", "dave" ]))
-                        |> .speaking
-                        |> Set.member "dave"
+                        |> (\s -> speakingIn s "#c" "dave")
                         |> Expect.equal True
             , test "SILENT clears unconditionally" <|
                 \_ ->
@@ -121,7 +119,7 @@ suite =
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "SPEAKING", "dave" ]))
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "SILENT", "dave" ]))
                         |> .speaking
-                        |> Set.isEmpty
+                        |> Dict.isEmpty
                         |> Expect.equal True
             ]
         , describe "MUTE / HAND"
@@ -129,7 +127,7 @@ suite =
                 \_ ->
                     foldMediaLine blankMediaState known "#&" (params [ "MEDIA", "#c", "MUTE", "mallory" ])
                         |> .muted
-                        |> Set.isEmpty
+                        |> Dict.isEmpty
                         |> Expect.equal True
             , test "MUTE then UNMUTE round-trips" <|
                 \_ ->
@@ -138,7 +136,7 @@ suite =
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "MUTE", "dave" ]))
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "UNMUTE", "dave" ]))
                         |> .muted
-                        |> Set.isEmpty
+                        |> Dict.isEmpty
                         |> Expect.equal True
             , test "HAND up/down round-trips" <|
                 \_ ->
@@ -147,7 +145,7 @@ suite =
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "HAND", "dave", "up" ]))
                         |> (\s -> foldMediaLine s known "#&" (params [ "MEDIA", "#c", "HAND", "dave", "down" ]))
                         |> .hands
-                        |> Set.isEmpty
+                        |> Dict.isEmpty
                         |> Expect.equal True
             ]
         , describe "REACT"

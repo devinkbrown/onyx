@@ -24,7 +24,7 @@ import Stewardship
 (mirroring the ribbon `isConsumerStewardshipRoom` gate). -}
 roomCareButton : Model -> String -> Html Msg
 roomCareButton model channel =
-    case Dict.get (String.toLower channel) model.channels of
+    case Dict.get (App.ircCaseKey model channel) model.channels of
         Nothing ->
             div [] []
 
@@ -52,7 +52,7 @@ stewardPanel model =
             div [] []
 
         Just room ->
-            case Dict.get (String.toLower room) model.channels of
+            case Dict.get (App.ircCaseKey model room) model.channels of
                 Nothing ->
                     div [] []
 
