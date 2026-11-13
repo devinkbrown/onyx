@@ -96,6 +96,27 @@ describe('scheduled custody', () => {
     service.dispose();
   });
 
+  it('retries the vault after a failed first open instead of caching unavailable for the session', async () => {
+    const indexedDB = new IDBFactory();
+    vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => { throw new Error('transient'); });
+    const { service } = setup(['accepted'], ticket, () => 'compatible', { kind: 'unknown' }, undefined, undefined, indexedDB);
+    expect((await service.list(request)).status).toBe('unavailable');
+    expect((await service.list({ ...request, requestId: 'retry-request-0000000000001' as RequestContext['requestId'] })).status).toBe('ready');
+    service.dispose();
+  });
+
+  it('reopens the vault after a versionchange closed the cached connection', async () => {
+    const { service, indexedDB } = setup();
+    expect((await service.list(request)).status).toBe('ready');
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase('onyx-vault');
+      req.onsuccess = () => resolve(); req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('blocked'));
+    });
+    expect((await service.list({ ...request, requestId: 'after-versionchange-000000001' as RequestContext['requestId'] })).status).toBe('ready');
+    service.dispose();
+  });
+
   it('keeps empty, malformed, unavailable, and quota outcomes explicit without plaintext fallback', async () => {
     const empty = setup();
     expect((await empty.service.list(request)).rows).toHaveLength(0);
@@ -334,6 +355,21 @@ describe('scheduled custody', () => {
     expect(env.journal).not.toHaveBeenCalled();
     const listing = await env.service.list(request);
     expect(listing.rows[0]?.state).toBe('policy-review');
+    env.service.dispose();
+  });
+
+  it('scrubs legacy plaintext scheduled bodies on open while keeping the aggregate held count', async () => {
+    const env = setup();
+    await injectRawRows(env.indexedDB, [
+      { id: 'owned-legacy', ownerKey: ticket.ownerKey, text: 'private old body', target: '#room' },
+      { id: 'unowned-legacy', body: 'another private old body' },
+    ]);
+    const listed = await env.service.list(request);
+    expect(listed.legacyHeldCount).toBe(1);
+    expect(listed.legacyReviewUnavailable).toBe(true);
+    const stored = JSON.stringify(await storedRows(env.indexedDB));
+    expect(stored).not.toContain('private old body');
+    expect(stored).not.toContain('#room');
     env.service.dispose();
   });
 

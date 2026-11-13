@@ -29,8 +29,10 @@ function createOwnedStore(database: IDBDatabase, name: string): void {
   store.createIndex('by-owner-target', ['ownerKey', 'targetKey'], { unique: false });
 }
 
-/** Additive v5 migration. Legacy v1-v3 message/outbox rows and the
- * scheduled queue are intentionally untouched and remain quarantine input. */
+/** Additive v5 migration. The legacy v1-v3 stores are kept so the upgrade
+ * stays additive; their plaintext rows are removed after open by
+ * `purgeLegacyPlaintextStores` (messages/outbox) and the scheduled custody
+ * scrub (legacy scheduled bodies). */
 export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseResult> {
   return new Promise((resolve) => {
     let settled = false;
@@ -100,6 +102,26 @@ export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseR
       if (!complete) { database.close(); finish({ kind: 'incompatible' }); }
       else finish({ kind: 'ready', database });
     };
+  });
+}
+
+/**
+ * Delete every row of the legacy v1-v3 `messages` and `outbox` stores. Those
+ * rows were written by the pre-v5 ports.js path and hold plaintext history and
+ * plaintext queued text; nothing in the client reads them any more (there is
+ * no shipped quarantine review UI), so keeping them only leaves plaintext on
+ * disk. Idempotent and cheap on empty stores. Resolves false on any failure.
+ */
+export function purgeLegacyPlaintextStores(database: IDBDatabase): Promise<boolean> {
+  return new Promise((resolve) => {
+    let tx: IDBTransaction;
+    try { tx = database.transaction([LEGACY_MESSAGES, LEGACY_OUTBOX], 'readwrite'); } catch { resolve(false); return; }
+    try {
+      tx.objectStore(LEGACY_MESSAGES).clear();
+      tx.objectStore(LEGACY_OUTBOX).clear();
+    } catch { try { tx.abort(); } catch { /* finished */ } resolve(false); return; }
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = tx.onabort = () => resolve(false);
   });
 }
 
