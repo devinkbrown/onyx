@@ -225,13 +225,15 @@ async function main() {
           && args['--scenario'] === 'logical';
         const operAccount = manualMeshEdge ? `labop${randomBytes(9).toString('hex')}` : null;
         const operPassword = manualMeshEdge ? randomBytes(32).toString('base64url') : null;
+        const directAccount = args['--suite'] === 'foundation' && args['--topology'] === 'two' && args['--scenario'] === 'exact'
+          ? `labattach${randomBytes(8).toString('hex')}` : null;
         const dirs = [];
         const startOrder = args['--topology'] === 'line3' ? [1, 0, 2] : [0, 1];
         for (const i of startOrder) {
           const directory = join(run.root, `node-${i + 1}`); dirs.push(directory);
           for (const name of ['accounts-private', 'issuer-private', 'presence-private']) await mkdir(join(directory, name), { recursive: true, mode: 0o700 });
           const configPath = join(directory, 'node.toml');
-          const config = nodeToml({ index: i, ports: portSet, directory, line3: args['--topology'] === 'line3', exact: args['--scenario'] === 'exact', certPath: certs.certPath, keyPath: certs.keyPath, operAccount: i === 1 ? operAccount : null, manualMeshEdge });
+          const config = nodeToml({ index: i, ports: portSet, directory, line3: args['--topology'] === 'line3', exact: args['--scenario'] === 'exact', certPath: certs.certPath, keyPath: certs.keyPath, operAccount: directAccount ?? (i === 1 ? operAccount : null), manualMeshEdge });
           await privateWrite(configPath, config);
           await startDaemon(run.binary, configPath, directory, env, children);
           topology.nodes.push({ id: String.fromCharCode(65 + i), host: LOOPBACK, ircPort: portSet.irc[i], tlsPort: portSet.tls[i], wsPort: portSet.ws[i], s2sPort: portSet.s2s[i], metricsPort: portSet.metrics[i], configSha256: sha256(Buffer.from(config)) });
@@ -241,6 +243,8 @@ async function main() {
         if (manualMeshEdge) await waitForTopology(topology.nodes, children, 'line3-manual');
         else await waitForTopology(topology.nodes, children, args['--topology']);
         let foundationAccount = null;
+        let recoveryFixture = null;
+        let directFixture = null;
         let memberAccount = null;
         let thirdAccount = null;
         let fourthAccount = null;
@@ -257,6 +261,8 @@ async function main() {
         if (args['--suite'] === 'foundation') {
           rawResults = await runFoundationWire(portSet.tls[0]);
           foundationAccount = await provisionFoundationAccount(portSet.tls[0]);
+          recoveryFixture = await provisionFoundationAccount(portSet.tls[0]);
+          if (directAccount) directFixture = await provisionFoundationAccount(portSet.tls[0], directAccount);
         }
         if (args['--suite'] === 'sessions') rawResults = await runSessionScenarios(topology.nodes, children, args['--topology'], args['--scenario'], { operAccount, operPassword });
         if (args['--suite'] === 'history') {
@@ -279,7 +285,12 @@ async function main() {
           const playwright = await runTrackedCommand('pnpm', ['exec', 'playwright', 'test', '--config=tests/e2e/elm-local.config.ts', ...suiteSpecs, '--reporter=json'], { cwd: ROOT, env: {
             ...env, ONYX_ELM_LAB_BASE: https.url, ONYX_ELM_LAB_WS: `wss://${LOOPBACK}:${portSet.ws[0]}/`, ONYX_ELM_LAB_NICK: 'ElmLabGuest', ONYX_ELM_LAB_CERT_BYPASS: '1', ONYX_ELM_LAB_OUTPUT_DIR: join(run.root, 'playwright-results'),
             ONYX_ELM_LAB_EXACT: args['--scenario'] === 'exact' ? '1' : '0',
+            ...(directFixture ? {
+              ONYX_ELM_LAB_ACCOUNT_ATTACH_TLS_A: String(portSet.tls[0]), ONYX_ELM_LAB_ACCOUNT_ATTACH_TLS_B: String(portSet.tls[1]),
+              ONYX_ELM_LAB_ACCOUNT_ATTACH_NAME: directFixture.account, ONYX_ELM_LAB_ACCOUNT_ATTACH_PASSWORD: directFixture.password,
+            } : {}),
             ...(foundationAccount ? { ONYX_ELM_LAB_ACCOUNT: foundationAccount.account, ONYX_ELM_LAB_PASSWORD: foundationAccount.password } : {}),
+            ...(recoveryFixture ? { ONYX_ELM_LAB_RECOVERY_ACCOUNT: recoveryFixture.account, ONYX_ELM_LAB_RECOVERY_PASSWORD: recoveryFixture.password } : {}),
             ...(memberAccount ? { ONYX_ELM_LAB_ACCOUNT_B: memberAccount.account, ONYX_ELM_LAB_PASSWORD_B: memberAccount.password } : {}),
             ...(thirdAccount ? { ONYX_ELM_LAB_ACCOUNT_C: thirdAccount.account, ONYX_ELM_LAB_PASSWORD_C: thirdAccount.password } : {}),
             ...(fourthAccount ? { ONYX_ELM_LAB_ACCOUNT_D: fourthAccount.account, ONYX_ELM_LAB_PASSWORD_D: fourthAccount.password } : {}),
@@ -305,6 +316,11 @@ async function main() {
             } else {
               results.push(browserCase(parsed, playwright.code, 'Explicitly continues in a new legacy attachment',
                 'foundation-browser-recovery', ['elm-browser-registration', 'elm-private-identify', 'legacy-attachment-recovery', 'authenticated-send']));
+            }
+            const directAttachTitle = 'Password sign-in attaches to the live account across nodes without publishing a temporary nickname';
+            if (browserSpecs(parsed).some(spec => spec.title === directAttachTitle && spec.status !== 'skipped')) {
+              results.push(browserCase(parsed, playwright.code, directAttachTitle, 'foundation-browser-account-attach',
+                ['elm-private-identify', 'reusable-session', 'account-sibling', 'no-alias-presence']));
             }
             if (!firefox) {
               results.push(browserCase(parsed, playwright.code, 'Elm browser registers over the isolated local WSS listener', 'foundation', ['elm-browser-registration', 'cap-005', 'irc-frame-without-crlf', 'extended-room-directory']));

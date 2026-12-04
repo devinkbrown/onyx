@@ -255,6 +255,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   let currentNick: string | null = null;
   let caseMapping: ConversationKeyScheme['name'] | null = null;
   let mappingGeneration = 0;
+  let advertisedAccountAttach = false;
   let advertisedVapidKey: Uint8Array | null = null;
   let currentUrl = config.initialUrl;
   let disposed = false;
@@ -364,7 +365,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     selectedContinuationRef=null;
   };
   const pendingWebhookCreates=new Map<string,{readonly owner:OwnerSnapshot;readonly requestId:RequestId;readonly room:string;readonly expiresAt:number}>();
-  const pendingIdentify=new Map<string,{readonly owner:OwnerSnapshot;readonly requestId:RequestId;readonly account:string;readonly timer:ReturnType<typeof setTimeout>}>();
+  const pendingIdentify=new Map<string,{readonly owner:OwnerSnapshot;readonly requestId:RequestId;readonly account:string;readonly accountAttach:boolean;readonly timer:ReturnType<typeof setTimeout>}>();
   type PendingWebAuthn={owner:OwnerSnapshot;context:import('./contracts').RequestContext;action:'register'|'authenticate';account:string;ceremonyRef:string;challenge:Uint8Array|null;rpId:string|null;allowCredentials:Uint8Array[];allowMalformed:boolean;sent:boolean;timer:ReturnType<typeof setTimeout>|null;lease:WebAuthnOperationLease};
   const pendingWebAuthn=new Map<string,PendingWebAuthn>();
   let sessionOperations: ReturnType<typeof createSessionOperationOwner> | null = null;
@@ -1142,6 +1143,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         && owner.connectionGeneration === connectionGeneration && owner.physicalRef === physicalRef) {
         const tokens = parsed.params.slice(1).flatMap(value => value.split(/\s+/u));
         for (const token of tokens) {
+          if (token === 'ACCOUNTATTACH' || token === '-ACCOUNTATTACH') {
+            advertisedAccountAttach = token === 'ACCOUNTATTACH';
+          }
           if (/^-?VAPID(?:=|$)/iu.test(token)) {
             const nextKey = token.startsWith('-') ? null
               : token.includes('=') ? parseVapidIsupport(token.slice(token.indexOf('=') + 1)) : null;
@@ -1491,20 +1495,22 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(parsed.command!=='NOTICE'||parsed.prefix!==learnedPrefix||parsed.params[0]!==currentNick)return false;
     const body=(parsed.params.at(-1)??'').replace(/^:/u,'');
-    const match=/^You are now identified as ([A-Za-z0-9_.-]{1,64})$/u.exec(body);
-    if(!match?.[1])return false;
-    const canonical=match[1].replace(/[A-Z]/gu,c=>c.toLowerCase());
+    const match=/^You are now (identified|attached) as ([A-Za-z0-9_.-]{1,64})$/u.exec(body);
+    if (!match?.[2]) return false;
+    const attached = match[1] === 'attached';
+    const canonical = match[2].toLowerCase();
     const pending=[...pendingIdentify.values()].find(item=>item.owner.ownerRef===owner.ownerRef&&item.owner.physicalRef===owner.physicalRef
       &&item.owner.connectionGeneration===owner.connectionGeneration&&item.account===canonical);
     if(!pending){
       const passkey=[...pendingWebAuthn.values()].find(item=>item.owner.ownerRef===owner.ownerRef&&item.owner.physicalRef===owner.physicalRef
         &&item.owner.connectionGeneration===owner.connectionGeneration&&item.action==='authenticate'&&item.sent
         &&item.account.replace(/[A-Z]/gu,c=>c.toLowerCase())===canonical);
-      if(passkey)applyPrivateAccountSourceProof(owner,match[1]!,endpointId);
+      if (passkey && !attached) applyPrivateAccountSourceProof(owner, canonical, endpointId);
       return true;
     }
+    if (attached && (!pending.accountAttach || currentNick?.toLowerCase() !== canonical)) return true;
     pendingIdentify.delete(pending.requestId);clearTimeout(pending.timer);
-    applyPrivateAccountSourceProof(owner,match[1],endpointId);
+    applyPrivateAccountSourceProof(owner, canonical, endpointId, attached);
     return true;
   });
   const roomGates = new Map<string,'paused-membership-change'|'ready'|'recovery-required'>();
@@ -2890,7 +2896,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       return customNetwork && customEndpoint ? { networkId: customNetwork, endpointId: customEndpoint } : null;
     } catch { return null; }
   };
-  function applyProvenAccount(next: AccountId | null): void {
+  function applyProvenAccount(next: AccountId | null, attached = false): void {
     if (next === accountId) {
       if (learnedPrefix !== null) { initializeDefaultWorkspace(snapshot()); startScheduledDuePump(); }
       return;
@@ -2947,7 +2953,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     credentials.retire(previous);
     retireRecoveryIssuanceForOwner(previous);
     if (learnedPrefix && accountId) {
-      credentials.learnServerPrefix(learnedPrefix, snapshot());
+      credentials.learnServerPrefix(learnedPrefix, snapshot(), attached);
       identity.learnServerPrefix(learnedPrefix, snapshot());
       identity.proveAccount(snapshot());
     } else identity.retire(previous);
@@ -2980,12 +2986,12 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }
   }
 
-  function applyPrivateAccountSourceProof(sourceOwner:OwnerSnapshot,rawAccount:string,sourceEndpoint:EndpointId):void{
+  function applyPrivateAccountSourceProof(sourceOwner:OwnerSnapshot,rawAccount:string,sourceEndpoint:EndpointId,attached = false):void{
     if(!isCurrent(sourceOwner)||sourceOwner.physicalRef===null||sourceEndpoint!==endpointId||sourceOwner.networkId!==networkId)return;
     const canonical=rawAccount.replace(/[A-Z]/gu,letter=>letter.toLowerCase());
     const account=makeAccountId(canonical);if(!account||accountId!==null&&accountId!==account)return;
     if(accountId===account){privateAccountSecurity?.onAccountProven(sourceOwner,snapshot());return;}
-    applyProvenAccount(account);
+    applyProvenAccount(account, attached);
   }
 
   retirePhysicalOwner=(expected,closeTransport=false,preserveWorkspaceSelection=false,nextNetwork?:NetworkId,nextEndpoint?:EndpointId):void=>{
@@ -3035,7 +3041,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(nextEndpoint)endpointId=nextEndpoint;
     ownerRef=makeOwnerRef(randomRef())!;
     clientSafetyState=null;
-    learnedPrefix=null;tentativeServerPrefix=null;pendingAccountProof=null;currentNick=null;caseMapping=null;statusMessagePrefixes.clear();advertisedVapidKey=null;
+    learnedPrefix=null;tentativeServerPrefix=null;pendingAccountProof=null;currentNick=null;caseMapping=null;statusMessagePrefixes.clear();advertisedVapidKey=null;advertisedAccountAttach=false;
     advertisedCapabilities.clear();negotiatedCapabilities.clear();capabilityValues.clear();clearCapabilityStage();capabilityInventoryPoisoned=false;
     mappingGeneration+=1;featureRounds.clear();activeFeatureRoundRef=null;
     pendingFeatureReadiness=null;pendingNewCapabilities.clear();featureReady={e2ee:false,media:false};
@@ -5206,6 +5212,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       currentNick = null;
       caseMapping = null;
       advertisedVapidKey=null;
+      advertisedAccountAttach=false;
       mappingGeneration += 1;
       metrics.start({ contextRef: ownerRef });
       advertisedCapabilities.clear();
@@ -5310,10 +5317,15 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         passwordBytes.fill(0);return {kind:'blocked',reason:'invalid-intent'};
       }
       for(const [priorId,pending] of pendingIdentify){if(pending.owner.ownerRef===owner.ownerRef){clearTimeout(pending.timer);pendingIdentify.delete(priorId);}}
-      const line=formatIRCLine('IDENTIFY',account,password).replace(/\r\n$/u,'');
+      const recoveryDestination = recoveryTransfer?.destinationOwner;
+      const continuingExactRecovery = recoveryDestination !== null && recoveryDestination !== undefined
+        && sameOwnerSnapshot(owner, recoveryDestination);
+      const accountAttach = advertisedAccountAttach && owner.accountId === null && !continuingExactRecovery
+        && /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/u.test(account);
+      const line = formatIRCLine('IDENTIFY', ...(accountAttach ? ['*ATTACH', account, password] : [account, password])).replace(/\r\n$/u, '');
       passwordBytes.fill(0);
       const timer=setTimeout(()=>{const pending=pendingIdentify.get(requestId);if(pending?.owner.ownerRef===owner.ownerRef)pendingIdentify.delete(requestId);},45_000);
-      pendingIdentify.set(requestId,{owner,requestId,account:account.replace(/[A-Z]/gu,c=>c.toLowerCase()),timer});
+      pendingIdentify.set(requestId, { owner, requestId, account: account.toLowerCase(), accountAttach, timer });
       while(pendingIdentify.size>16){const oldest=pendingIdentify.keys().next().value as string|undefined;if(!oldest)break;const pending=pendingIdentify.get(oldest);if(pending)clearTimeout(pending.timer);pendingIdentify.delete(oldest);}
       const admission=transport.sendLine({line,owner,requestId});
       if(admission.kind==='blocked'){const pending=pendingIdentify.get(requestId);if(pending)clearTimeout(pending.timer);pendingIdentify.delete(requestId);}

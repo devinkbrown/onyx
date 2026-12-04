@@ -1050,6 +1050,7 @@ type alias Model =
     , nowMs : Float
     , connectNick : String
     , passwordLoginNick : Maybe { account : String, guest : String }
+    , passwordLoginRoom : Maybe String
     , saslAccount : Maybe String
     , saslPasswordHeld : Bool
     , saslClientCert : Bool
@@ -4060,6 +4061,7 @@ init nick url =
     , pendingDeepLinkTopic = deepLink.topic
     , connectNick = nick
     , passwordLoginNick = Nothing
+    , passwordLoginRoom = Nothing
     , saslAccount = Nothing
     , saslPasswordHeld = False
     , saslClientCert = False
@@ -4668,6 +4670,7 @@ blank =
     , pendingDeepLinkTopic = Nothing
     , connectNick = "me"
     , passwordLoginNick = Nothing
+    , passwordLoginRoom = Nothing
     , saslAccount = Nothing
     , saslPasswordHeld = False
     , saslClientCert = False
@@ -28229,7 +28232,11 @@ startNickReclaim model desired =
             | nickReclaimTarget = Just desired
             , nickReclaimDueMs = model.nowMs + nickReclaimIntervalMs
           }
-        , [ SendLine (Wire.formatIrcLine "NICK" [ desired ]) ]
+        , if sessionResumePending model then
+            []
+
+          else
+            [ SendLine (Wire.formatIrcLine "NICK" [ desired ]) ]
         )
 
     else
@@ -28253,7 +28260,7 @@ fireNickReclaim model =
             ( model, [] )
 
         Just desired ->
-            if model.connection /= Live then
+            if model.connection /= Live || sessionResumePending model then
                 ( model, [] )
 
             else if not model.currentNickIsAlias then
@@ -42684,14 +42691,33 @@ updateRaw msg initialModel =
             ( { model | sessionTokens = { credentials = credentials } }, [] )
 
         SessionCredentialStateReceived state ->
-            ( { model
-                | sessionTokens = { credentials = state.credentials }
-                , sessionCredentialIssuance = state.issuance
-                , sessionCredentialsRemembered = state.remembered
-                , sessionTokenIssuanceRequested = state.issuance == Session.CredentialPending
-              }
-            , []
-            )
+            let
+                next =
+                    { model
+                        | sessionTokens = { credentials = state.credentials }
+                        , sessionCredentialIssuance = state.issuance
+                        , sessionCredentialsRemembered = state.remembered
+                        , sessionTokenIssuanceRequested = state.issuance == Session.CredentialPending
+                    }
+            in
+            case model.passwordLoginRoom of
+                Just room ->
+                    if model.accountName /= Nothing && model.sessionCredentialIssuance == Session.CredentialPending && state.issuance == Session.CredentialIdle && not (List.isEmpty state.credentials) then
+                        let
+                            settled =
+                                { next | passwordLoginRoom = Nothing }
+                        in
+                        if Dict.values model.channels |> List.any (\channel -> isChannelName model channel.name) then
+                            ( settled, [] )
+
+                        else
+                            enterBrowserRoom settled room
+
+                    else
+                        ( next, [] )
+
+                Nothing ->
+                    ( next, [] )
 
         RuntimeOwnerStateReceived stamp ->
             if model.runtimeOwnerStamp == Just stamp then
@@ -45356,6 +45382,7 @@ updateRaw msg initialModel =
                         , sessionCommandsSent = False
                         , sessionTokenIssuanceRequested = False
                         , connectNick = registrationNick
+                        , passwordLoginRoom = Nothing
                         , saslMechs = []
                         , sasl = SaslIdle
                         , saslAuthenticated = False
@@ -48574,6 +48601,26 @@ updateRaw msg initialModel =
                                 | connectionDialogError = Nothing
                                 , identifyReplyAccount = Just account
                                 , identifyReplyStartedMs = model.nowMs
+                                , passwordLoginNick =
+                                    if model.accountName == Nothing && ircCaseKey model model.ourNick /= ircCaseKey model account then
+                                        Just { account = account, guest = model.ourNick }
+
+                                    else
+                                        model.passwordLoginNick
+                                , passwordLoginRoom =
+                                    if model.accountName == Nothing then
+                                        model.activeChannel
+                                            |> Maybe.andThen
+                                                (\room ->
+                                                    if isChannelName model room then
+                                                        Just room
+
+                                                    else
+                                                        Nothing
+                                                )
+
+                                    else
+                                        Nothing
                                 , eventClock = model.eventClock + 1
                               }
                             , [ PrivateIdentifyRequested
@@ -53102,7 +53149,11 @@ settleConnectGate model =
         Just gate ->
             if model.accountName /= Nothing then
                 if gate.mode == ConnectGate.SignIn then
-                    finishConnectGate gate (connectGateRoom gate |> Result.toMaybe |> Maybe.andThen identity) model
+                    if sessionResumePending model then
+                        ( model, [] )
+
+                    else
+                        finishConnectGate gate (connectGateRoom gate |> Result.toMaybe |> Maybe.andThen identity) model
 
                 else
                     ( { model | connectGate = Nothing }, [] )

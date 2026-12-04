@@ -166,7 +166,9 @@ test('Elm browser identifies a private account and sends an authenticated canary
     socket.onMessage(frame => {
       if (typeof frame === 'string') {
         const parsed = parseIRCMessage(frame);
-        if (parsed.command === 'IDENTIFY' && parsed.params.length === 2) identifyCommandSent = true;
+        if (parsed.command === 'IDENTIFY' && (parsed.params.length === 2 || parsed.params[0] === '*ATTACH' && parsed.params.length === 3)) {
+          identifyCommandSent = true;
+        }
         if (!isPrivateAuthenticationFrame(frame)) sent.push(frame);
         // Let the normal composer admit the message, then withdraw membership before
         // the server receives it. The daemon generates the rejection on the real socket.

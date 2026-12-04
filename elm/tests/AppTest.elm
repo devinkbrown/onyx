@@ -1397,6 +1397,76 @@ suite =
                         , \_ -> Expect.equal True (List.member (RuntimeDomain.ResumeSession (Ids.credentialRefToRuntime credentialRef) False) (runtimeActions recoveryOut))
                         ]
                         ()
+            , test "a canonical nick echo before password proof keeps the guest registration nick for reconnect" <|
+                \_ ->
+                    let
+                        guestOwner =
+                            { testRuntimeOwner | ownerRef = "guest_owner_000000000000000000000001", accountId = Nothing, accountGeneration = 0 }
+
+                        guest =
+                            { blank
+                                | ourNick = "BrowserGuest"
+                                , connection = Live
+                                , runtimeOwnerStamp = Just guestOwner
+                                , connectionAccountDraft = "alice"
+                                , serverPrefix = Just "irc.example"
+                            }
+
+                        ( requested, _ ) =
+                            update ConnectionSignInSubmit guest
+
+                        ( named, _ ) =
+                            feed requested ":BrowserGuest!u@h NICK :alice"
+
+                        ( signedIn, _ ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) named
+
+                        ( _, reconnect ) =
+                            update (WsOpened { url = "wss://irc.example" }) { signedIn | connection = Offline }
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal "alice" signedIn.ourNick
+                        , \_ -> Expect.equal True (List.member (SendLine "NICK BrowserGuest\r\n") reconnect)
+                        , \_ -> Expect.equal False (List.member (SendLine "NICK alice\r\n") reconnect)
+                        ]
+                        ()
+            , test "a fresh sign-in returns to the guest room after issuance while a restored room takes priority" <|
+                \_ ->
+                    let
+                        waiting =
+                            { blank
+                                | ourNick = "alice"
+                                , accountName = Just "alice"
+                                , connection = Live
+                                , passwordLoginRoom = Just "#invited-room"
+                                , sessionCredentialIssuance = Session.CredentialPending
+                            }
+
+                        issued =
+                            { credentials = [ { credentialRef = mustCredentialRef "AAAAAAAAAAAAAAAAAAAAAAAA", kind = Session.LocalExact, expiresAtMs = Nothing, restorable = True } ]
+                            , issuance = Session.CredentialIdle
+                            , remembered = False
+                            }
+
+                        ( fresh, freshOut ) =
+                            update (SessionCredentialStateReceived issued) waiting
+
+                        ( restored, _ ) =
+                            feed waiting ":alice!u@h JOIN #root"
+
+                        ( restoredWithCredential, restoredOut ) =
+                            update (SessionCredentialStateReceived issued) restored
+
+                        joinInvite =
+                            SendLine "JOIN #invited-room\r\n"
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Nothing fresh.passwordLoginRoom
+                        , \_ -> Expect.equal True (List.member joinInvite freshOut)
+                        , \_ -> Expect.equal Nothing restoredWithCredential.passwordLoginRoom
+                        , \_ -> Expect.equal False (List.member joinInvite restoredOut)
+                        ]
+                        ()
             , test "signing into an already registered socket discovers the account’s conversations" <|
                 \_ ->
                     let

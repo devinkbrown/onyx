@@ -135,6 +135,11 @@ test('node topology config binds only loopback and preserves secure direct trust
   assert.match(b, /trust_roots = \["d75a980.*"fc51cd/);
   assert.match(b, /resume_composite_issuance = true/);
   assert.doesNotMatch(text, /connect = \["127\.0\.0\.1:7"/);
+  const passwordAttachNode = { index: 0, ports, directory: dir, line3: false, exact: true, certPath: '/tmp/cert.pem', keyPath: '/tmp/key.pem', operAccount: 'labattach' };
+  assert.match(nodeToml(passwordAttachNode), /privileges = \["oper_override"\]/);
+  assert.match(nodeToml(passwordAttachNode), /relay_v2_roster = \["d75a980[^,]+, "3d4017[^,]+"\]/);
+  assert.match(nodeToml({ ...passwordAttachNode, index: 1 }), /account = "labattach"/);
+  assert.throws(() => nodeToml({ ...passwordAttachNode, exact: false }), /invalid_lab_oper_binding/);
 });
 
 test('receipt schema rejects unverified acceptance, arbitrary fields and inconsistent counts', () => {

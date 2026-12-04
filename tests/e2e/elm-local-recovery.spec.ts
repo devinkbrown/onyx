@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from '@playwright/test';
 import { assertLocalElmLive } from './elm-local-support';
+import { parseIrcLine, RawIrcClient } from '../../elm/tools/lab/raw-irc.mjs';
 
 type ConnectionProbe = {
   registrations: number;
@@ -19,7 +20,7 @@ const exact = process.env.ONYX_ELM_LAB_EXACT === '1';
 test(exact ? 'Restores an authenticated attachment and sends a room message'
   : 'Explicitly continues in a new legacy attachment', async ({ page, context, browserName }) => {
   test.setTimeout(120_000);
-  const { ONYX_ELM_LAB_ACCOUNT: account, ONYX_ELM_LAB_PASSWORD: password, ONYX_ELM_LAB_WS: endpoint } = process.env;
+  const { ONYX_ELM_LAB_RECOVERY_ACCOUNT: account, ONYX_ELM_LAB_RECOVERY_PASSWORD: password, ONYX_ELM_LAB_WS: endpoint } = process.env;
   if (!account || !password || !endpoint) throw new Error('local_lab_endpoints_missing');
   const room = '#elm-lab-recovery';
   const canary = 'Recovered attachment room canary';
@@ -134,4 +135,77 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
   const row = conversation.locator('.onyx-message').filter({ hasText: canary });
   await expect(row).toHaveCount(1);
   await expect(row.locator('.onyx-pending-note')).toHaveCount(0);
+});
+
+test('Password sign-in attaches to the live account across nodes without publishing a temporary nickname', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { ONYX_ELM_LAB_ACCOUNT_ATTACH_NAME: account, ONYX_ELM_LAB_ACCOUNT_ATTACH_PASSWORD: password, ONYX_ELM_LAB_WS: endpoint,
+    ONYX_ELM_LAB_ACCOUNT_ATTACH_TLS_A: sideA, ONYX_ELM_LAB_ACCOUNT_ATTACH_TLS_B: sideB } = process.env;
+  test.skip(!sideA || !sideB || !exact, 'requires the two-node exact foundation lab');
+  if (!account || !password || !endpoint || !sideA || !sideB) throw new Error('local_lab_endpoints_missing');
+
+  const room = '#root';
+  const guest = 'BrowserAttachFixture';
+  const browserCanary = 'Browser sibling message';
+  const existingCanary = 'Existing sibling message';
+  const peerRegistrar = new RawIrcClient(Number(sideB), 'peer-account-registrar');
+  const existing = new RawIrcClient(Number(sideB), 'existing-password-account');
+  const observer = new RawIrcClient(Number(sideA), 'root-observer');
+  try {
+    await observer.guest('RootAttachObserver');
+    test.skip(!observer.seen.some((line: string) => /(?:^| )ACCOUNTATTACH(?: |$)/u.test(line)), 'server predates password attachment');
+    await peerRegistrar.guest('PeerAttachRegistrar');
+    await peerRegistrar.registerAccount(account, password);
+    peerRegistrar.close();
+    await existing.login(account, password, account, '', { requireOper: true });
+    await observer.join(room);
+    await existing.join(room);
+    await existing.tokens();
+    await existing.command(`PRIVMSG ${room} :${existingCanary}`, (line: string) => line.endsWith(` :${existingCanary}`));
+    await observer.waitFor((line: string) => line.endsWith(` :${existingCanary}`));
+    const observedBefore = observer.seen.length;
+
+    await page.goto(`/app/?ws=${encodeURIComponent(endpoint)}&nick=${guest}&join=%23guest-attach-fixture`);
+    await expect(page.locator('.onyx-conn-live')).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toHaveAttribute(
+      'data-conversation', '#guest-attach-fixture',
+    );
+    await page.getByTestId('connection-open').click();
+    const dialog = page.getByTestId('connection-dialog');
+    await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await dialog.locator('#connection-account').fill(account);
+    await dialog.locator('#connection-password').fill(password);
+    await dialog.getByRole('button', { name: 'Sign in', exact: true }).last().click();
+    await expect(dialog.getByText(`Signed in as ${account}.`, { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close connection dialog' }).click();
+    await page.getByTestId('nav-rooms').locator('visible=true').click();
+    await page.locator('#client-rooms').getByRole('button', { name: /#root/u }).click();
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    await expect(conversation).toHaveAttribute('data-conversation', room);
+    await page.getByRole('combobox', { name: 'Message', exact: true }).fill(browserCanary);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const fromAccount = (body: string) => (line: string) => {
+      const message = parseIrcLine(line);
+      return message.command === 'PRIVMSG' && message.nick === account && message.params[0] === room && message.params[1] === body;
+    };
+    await existing.waitFor(fromAccount(browserCanary));
+    await observer.waitFor(fromAccount(browserCanary));
+    await page.close();
+    const afterClose = 'Existing sibling stays visible after browser close';
+    await existing.command(`PRIVMSG ${room} :${afterClose}`, (line: string) => line.endsWith(` :${afterClose}`));
+    await observer.waitFor(fromAccount(afterClose));
+    await existing.ping('existing-sibling-stays-connected');
+    await observer.ping('observer-drained');
+
+    const published = observer.seen.slice(observedBefore).map(parseIrcLine).filter(message =>
+      message.nick === guest || message.command === 'QUIT'
+        || (message.params[0] === room && ['JOIN', 'PART'].includes(message.command))
+        || (message.params[0] === room && message.command === 'MODE' && message.params[1]?.includes('Y')));
+
+    expect(published).toEqual([]);
+  } finally {
+    peerRegistrar.close();
+    observer.close();
+    existing.close();
+  }
 });

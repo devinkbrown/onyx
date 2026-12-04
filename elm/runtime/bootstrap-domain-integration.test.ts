@@ -1542,6 +1542,49 @@ describe('browser runtime domain envelope', () => {
     expect(runtime.ownerSnapshot().accountGeneration).toBe(proven.accountGeneration);
   });
 
+  it('awaits a canonical account-attachment receipt and retires the superseded browser credential', () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    const { storage } = memoryLocalStorage();
+    const account = 'directaccount';
+    const scope = JSON.stringify(['direct-network', account, 'direct-endpoint']);
+    const oldSecret = 'srm2l.' + '1'.repeat(32) + '.' + '2'.repeat(32);
+    storage.setItem('onyx:session-credentials-v2', JSON.stringify({
+      [scope]: { schemaVersion: 2, networkId: 'direct-network', accountId: account, issuerEndpointId: 'direct-endpoint',
+        local: { secret: oldSecret, kind: 'local-exact', expiresAtMs: null }, mesh: null },
+    }));
+    const credentialState = vi.fn();
+    const runtime = createBrowserRuntime({
+      networkId: 'direct-network', endpointId: 'direct-endpoint', trustedEndpoints: ['direct-endpoint'],
+      initialUrl: 'wss://direct.fixture.test/ws',
+      endpointRegistry: [{ url: 'wss://direct.fixture.test/ws', networkId: 'direct-network', endpointId: 'direct-endpoint' }],
+      onLines: () => {}, onCredentialState: credentialState,
+    });
+    dispose = () => runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket = FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK DirectGuest');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    runtime.sendLine('CAP END');
+    socket.server(':fixture.test 005 DirectGuest ACCOUNTATTACH :supported');
+    const owner = runtime.ownerSnapshot();
+    expect(runtime.privateIdentify({
+      account, password: 'fixture words', requestId: 'direct-identify-request-00001',
+      ownerRef: owner.ownerRef, accountGeneration: Number(owner.accountGeneration),
+      connectionGeneration: Number(owner.connectionGeneration),
+    }).kind).toBe('transport-admitted');
+    expect(socket.sent.at(-1)).toBe('IDENTIFY *ATTACH directaccount :fixture words');
+
+    socket.server(':fixture.test NOTICE DirectGuest :You are now attached as directaccount');
+    expect(runtime.ownerSnapshot().accountId).toBeNull();
+    socket.server(':DirectGuest!u@h NICK :directaccount');
+    socket.server(':fixture.test NOTICE directaccount :You are now attached as directaccount');
+    expect(runtime.ownerSnapshot().accountId).toBe(account);
+    expect(credentialState).toHaveBeenLastCalledWith({ credentials: [], issuance: 'idle', remembered: true });
+    expect(socket.sent.some(line => line.startsWith('SESSION RESUME '))).toBe(false);
+  });
+
   it('keeps an unproven guest unauthenticated when it takes an account-shaped nick', () => {
     Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
     FixtureWebSocket.instances.length = 0;

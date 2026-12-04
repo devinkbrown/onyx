@@ -124,9 +124,10 @@ export function nodeToml({ index, ports, directory, line3, exact, certPath, keyP
   const peers = roots.map((key) => `"${key}"`).join(', ');
   const target = line3 ? ports.s2s[1] : ports.s2s[index === 0 ? 1 : 0];
   const connect = index === (line3 ? 1 : 0) || (manualMeshEdge && line3 && index === 2) ? '' : `connect = ["${LOOPBACK}:${target}"]\n`;
-  if (operAccount !== null && (!/^[A-Za-z][A-Za-z0-9_-]{5,31}$/u.test(operAccount) || index !== 1 || !line3)) throw new Error('invalid_lab_oper_binding');
-  const roster = seeds.map((entry) => `"${entry[1]}"`).join(', ');
-  const relay = line3 ? `relay_v2_authoring = "active"\nrelay_v2_activation_epoch = 1\nrelay_v2_roster = [${roster}]\n` : '';
+  if (operAccount !== null && (!/^[A-Za-z][A-Za-z0-9_-]{5,31}$/u.test(operAccount) || (line3 ? index !== 1 : !exact))) throw new Error('invalid_lab_oper_binding');
+  const operPrivilege = line3 ? 'mesh_admin' : 'oper_override';
+  const roster = seeds.slice(0, line3 ? 3 : 2).map((entry) => `"${entry[1]}"`).join(', ');
+  const relay = line3 || operAccount !== null ? `relay_v2_authoring = "active"\nrelay_v2_activation_epoch = 1\nrelay_v2_roster = [${roster}]\n` : '';
   const tlsPath = (path) => resolve(directory, path).replaceAll('\\', '\\\\').replaceAll('"', '\\"');
   return `[node]\nid = ${index + 1}\nsecret_key = "${own[0]}"\npublic_key = "${own[1]}"\n` +
     `[network]\nname = "Onyx local acceptance"\nserver_name = "node-${index + 1}.local.invalid"\n` +
@@ -136,7 +137,7 @@ export function nodeToml({ index, ports, directory, line3, exact, certPath, keyP
     `[tls]\nenabled = true\nport = ${ports.tls[index]}\ndns_name = "localhost"\ncert_path = "${tlsPath(certPath)}"\nkey_path = "${tlsPath(keyPath)}"\n` +
     `[sasl]\nenabled = true\naccount_db = "${tlsPath(join(directory, 'accounts-private', 'accounts.wal'))}"\n` +
     `[accounts]\npbkdf2_rounds = 10000\n[sessions]\nresume_composite_issuance = ${exact ? 'true' : 'false'}\n` +
-    (operAccount ? `[[oper_groups]]\nname = "netadmin"\nprivileges = ["mesh_admin"]\n\n[[opers]]\naccount = "${operAccount}"\nclass = "netadmin"\n` : '') +
+    (operAccount ? `[[oper_groups]]\nname = "netadmin"\nprivileges = ["${operPrivilege}"]\n\n[[opers]]\naccount = "${operAccount}"\nclass = "netadmin"\n` : '') +
     `[guest_presence]\nissuer_path = "${tlsPath(join(directory, 'issuer-private', 'issuer.wal'))}"\n` +
     `[stats]\ninterval = "1s"\n[metrics]\nbind = "${LOOPBACK}"\nlisten = ${ports.metrics[index]}\n`;
 }

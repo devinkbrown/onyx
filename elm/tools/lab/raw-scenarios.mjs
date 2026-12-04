@@ -85,8 +85,7 @@ export async function runFoundationWire(port) {
   } finally { client.close(); }
 }
 
-export async function provisionFoundationAccount(port) {
-  const account = `elmlab${random(8)}`;
+export async function provisionFoundationAccount(port, account = `elmlab${random(8)}`) {
   const password = randomBytes(24).toString('base64url');
   await registerAt(port, account, password, 'foundation');
   return { account, password };

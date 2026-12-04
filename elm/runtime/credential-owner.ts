@@ -396,7 +396,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
   }
 
   return Object.freeze({
-    learnServerPrefix(prefix: string, owner: OwnerSnapshot): boolean {
+    learnServerPrefix(prefix: string, owner: OwnerSnapshot, attached = false): boolean {
       if (!ownerIsCurrent(owner) || !prefix || /[\s\r\n\u0000-\u001f\u007f]/.test(prefix)) return false;
       const ownerGenerationKey = canonicalTupleKey([owner.ownerRef, String(owner.accountGeneration), String(owner.connectionGeneration)]);
       if (learnedPrefix === prefix && learnedOwnerKey === ownerGenerationKey) return true;
@@ -407,7 +407,13 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       if (scope && !restoreBundle(owner, issuer, readRecord(deps.storage, STORAGE_KEY)?.[scope], true)) {
         restoreBundle(owner, issuer, readRecord(deps.tabStorage, TAB_STORAGE_KEY), false);
       }
-      if (owner.accountId !== null) {
+      if (attached) {
+        // The server already attached this socket to the canonical live
+        // session. Keep any remember consent, but let TOKEN replace the
+        // previous physical credential instead of resuming it over this one.
+        for (const [ref, item] of holdings) if (item.ownerRef === owner.ownerRef) holdings.delete(ref);
+        detachedHoldings = [];
+      } else if (owner.accountId !== null) {
         const detached = detachedHoldings;
         detachedHoldings = [];
         const hasRememberedBundle = [...holdings.values()].some(item => item.ownerRef === owner.ownerRef && item.issuerEndpointId === issuer);
