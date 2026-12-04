@@ -85,7 +85,7 @@ function safeAdmissionReason(admission: SendAdmission): RecoveryReason {
   }
 }
 
-interface Attempt { readonly owner: OwnerSnapshot; readonly endpointId: EndpointId; readonly prefix: string; readonly nick: string }
+interface Attempt { readonly owner: OwnerSnapshot; readonly endpointId: EndpointId; readonly prefix: string }
 interface Pending {
   readonly requestId: RequestId;
   readonly credentialRef: CredentialRef;
@@ -163,17 +163,20 @@ export function createSessionRecoveryController(deps: SessionRecoveryDependencie
     const nick = deps.currentNick();
     const endpointId = deps.currentEndpointId();
     if (!prefix || !nick || owner.physicalRef === null || !owner.accountId || !isCurrent(owner)) return null;
-    return { owner: { ...owner }, endpointId, prefix, nick };
+    return { owner: { ...owner }, endpointId, prefix };
   }
   function exactIngress(item: Pending, event: PrivateIngressEvent): { command: string; body: string; failureCommand: string | null; failureCode: string | null } | null {
     const attempt = item.attempt;
+    const currentNick = deps.currentNick();
     if ((event.sourceKind !== 'server' && event.sourceKind !== 'prefixless-protocol') || !sameOwner(event.owner, attempt.owner) || !isCurrent(attempt.owner)
-      || deps.currentServerPrefix() !== attempt.prefix || deps.currentNick() !== attempt.nick || deps.currentEndpointId() !== attempt.endpointId) return null;
+      || deps.currentServerPrefix() !== attempt.prefix || !currentNick || deps.currentEndpointId() !== attempt.endpointId) return null;
     let parsed: ReturnType<typeof parseIRCMessage>;
     try { parsed = parseIRCMessage(event.line); } catch { return null; }
     if ((event.sourceKind === 'server' && parsed.prefix !== attempt.prefix)
       || (event.sourceKind === 'prefixless-protocol' && parsed.prefix !== null)) return null;
-    if (event.sourceKind === 'server' && parsed.command === 'NOTICE' && parsed.params[0] === attempt.nick) {
+    // Nick reclaim can complete while this socket is awaiting RESUME. The
+    // server addresses its reply to the socket's current nickname.
+    if (event.sourceKind === 'server' && parsed.command === 'NOTICE' && parsed.params[0] === currentNick) {
       const body = parsed.params[1];
       if (body === undefined) return null;
       const fallbackFailure = /^(FAIL|WARN) SESSION ([A-Z_]{1,64}):\s/u.exec(body);

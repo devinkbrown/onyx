@@ -21,6 +21,7 @@ function fixture(options: { kind?: PrivateRecoveryCredentialLease['credentialKin
   targets?: Readonly<Record<string, TrustedRecoveryEndpoint>>; trusted?: readonly EndpointId[] } = {}) {
   let owner = ownerA;
   let endpoint = endpointA;
+  let nick = 'alice';
   let admission = options.admission ?? { kind: 'transport-admitted' as const };
   let resumeCount = 0;
   let released = 0;
@@ -38,7 +39,7 @@ function fixture(options: { kind?: PrivateRecoveryCredentialLease['credentialKin
     isCurrent: candidate => candidate.ownerRef === owner.ownerRef && candidate.accountGeneration === owner.accountGeneration
       && candidate.connectionGeneration === owner.connectionGeneration && candidate.physicalRef === owner.physicalRef,
     currentEndpointId: () => endpoint,
-    currentServerPrefix: () => 'ircx.example', currentNick: () => 'alice',
+    currentServerPrefix: () => 'ircx.example', currentNick: () => nick,
     pinCredential: (_request, ref) => ref === credentialRef || ref === credentialRefOther
       ? { ...lease, forget: () => { forgotten.push(ref); } } : null,
     resolveRedirectNode: (networkId, nodeName) => options.targets ? options.targets[nodeName] ?? null
@@ -50,7 +51,7 @@ function fixture(options: { kind?: PrivateRecoveryCredentialLease['credentialKin
   consumeDuringResume = event => service.consumePrivateIngress(event);
   const authenticateDestination = () => { owner = { ...owner, accountId: 'alice' as OwnerSnapshot['accountId'], accountGeneration: 2 as OwnerSnapshot['accountGeneration'] }; };
   const setAdmission = (value: SendAdmission) => { admission = value; };
-  return { service, events, authenticateDestination, setAdmission, forgotten, get owner() { return owner; }, get resumeCount() { return resumeCount; }, get released() { return released; }, get redirectCalls() { return redirectCalls; } };
+  return { service, events, authenticateDestination, setAdmission, forgotten, setNick: (value: string) => { nick = value; }, get owner() { return owner; }, get resumeCount() { return resumeCount; }, get released() { return released; }, get redirectCalls() { return redirectCalls; } };
 }
 
 describe('session recovery controller', () => {
@@ -73,6 +74,19 @@ describe('session recovery controller', () => {
     expect(admission.kind).toBe('transport-admitted');
     expect(f.events.map(event => event.status)).toEqual(['pending', 'transport-admitted', 'accepted']);
     expect(f.events.at(-1)?.outcome).toBe('exact-restored');
+    f.service.dispose();
+  });
+
+  it('accepts recovery proof addressed to the nickname reclaimed on the same socket', async () => {
+    const f = fixture();
+    f.setNick('Guest42');
+    await f.service.begin({ context: context(ownerA), credentialRef });
+    f.setNick('alice');
+    const success = 'SESSION RESUME: exact session restored';
+    expect(f.service.consumePrivateIngress(ingress(ownerA, success, 'server', 'ircx.example', 'Guest42'))).toBe(false);
+    expect(f.service.consumePrivateIngress(ingress(ownerA, success, 'user'))).toBe(false);
+    expect(f.service.consumePrivateIngress(ingress(ownerA, success))).toBe(true);
+    expect(f.events.at(-1)).toMatchObject({ status: 'accepted', outcome: 'exact-restored' });
     f.service.dispose();
   });
 
