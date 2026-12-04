@@ -2340,7 +2340,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         ? intent.capturedPolicy.kind==='known'?intent.capturedPolicy.semanticRevision:undefined
         : policy?.revision;
       const sealed=await privateCrypto.prepareQueuedPayload({owner:intent.owner,conversationId,requestId:intent.requestId,clientIntentId:intent.clientIntentId,operation:intent.operation,targetKey,body,messageKind:intent.messageKind??'message',replyTo:intent.replyTo??null,audiencePrefix,...(sealedPolicyRevision?{policyRevision:sealedPolicyRevision}:{})});body.fill(0);
-      if(sealed.kind!=='sealed-local'||!sealed.bytes)return {kind:'blocked' as const,reason:'local-key-unavailable' as const};
+      if(sealed.kind!=='sealed-local'||!sealed.bytes){
+        if(sealed.reason==='stale-owner')return {kind:'blocked' as const,reason:'stale-owner' as const};
+        if(intent.operation==='privmsg'&&sealed.reason==='storage-unavailable')return {kind:'memory-only' as const,reason:'local-key-unavailable' as const};
+        return {kind:'blocked' as const,reason:'local-key-unavailable' as const};
+      }
       if(!sealed.payloadCommitment){sealed.bytes.fill(0);return {kind:'blocked' as const,reason:'local-key-unavailable' as const};}
       return {kind:'ready' as const,payload:{kind:'sealed-local-plaintext' as const,ciphertext:sealed.bytes,payloadCommitment:sealed.payloadCommitment},policyRevision:sealed.policyRevision??'local-sealed-intent-v1'};
     },
@@ -2774,7 +2778,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(!statusMessagePrefixes.has(audiencePrefix)||policy?.encryption!=='plain'||!policy.eligible||!member?.canSend||!member.complete)return {...base,status:'blocked',completionScope:'local',reason:'audience-policy-unavailable',view:null};}
     const isRoomTarget=conversationId.startsWith('#')||conversationId.startsWith('&');
     const directFacts=!isRoomTarget?facts?.dmPolicySnapshot(input.owner,conversationId):null;
-    if(input.intent==='chat'&&(input.owner.accountId===null||typeof indexedDB==='undefined'||!isRoomTarget&&directFacts?.accountId===null)){
+    const sendInMemory = async ():Promise<RuntimeDomainResult> => {
       const ticket=namespaceForRequest(request);const targetKey=ticket?canonicalForTicket(input.owner,conversationId,ticket):null;
       if(!ticket||!targetKey)return {...base,status:'blocked',completionScope:'local',reason:'workspace-unavailable',view:null};
       const body=new TextEncoder().encode(input.text);
@@ -2784,13 +2788,16 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const state:import('./contracts').JournalPublicEntry['state']=result.status==='server-accepted'||result.status==='server-rejected'?result.status:result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'delivery-unknown':result.status==='stale-owner'?'cancelled':'held';
       const entryRef=randomRef();return {...base,status,completionScope:result.status==='server-accepted'||result.status==='server-rejected'?'server':result.status==='transport-admitted'||result.reason==='server-outcome-unavailable'?'transport':'local',reason:status==='unknown'?'send-unknown':result.reason,
         view:{kind:'journal',entries:[{entryRef,clientIntentId,conversationId,intent:'chat',durability:'volatile',state,createdAtMs:Date.now()}],entryRef}};
-    }
+    };
+    if(input.intent==='chat'&&(input.owner.accountId===null||typeof indexedDB==='undefined'||!isRoomTarget&&directFacts?.accountId===null
+      ||memorySend!.inspect(request).some(entry=>entry.clientIntentId===clientIntentId)))return sendInMemory();
     let queued;
     if(input.intent==='memo'){
       const peer=facts?.resolvePeerConversation(input.owner,conversationId);
       if(!peer||peer.owner.ownerRef!==input.owner.ownerRef)return {...base,status:'blocked',completionScope:'local',reason:'memo-recipient-unverified',view:null};
       queued=await journal.queueMemo({...request,clientIntentId,operation:'memo-send',recipientAccount:peer.accountId,body:input.text});
     }else queued=await journal.queueMessage({...request,clientIntentId,operation:'privmsg',conversationId,body:input.text,replyTo:input.replyTo,messageKind,audiencePrefix});
+    if(input.intent==='chat'&&queued.status==='memory-only'&&clientIntentId===request.requestId)return sendInMemory();
     let status:RuntimeDomainResult['status']=queued.status==='queued'||queued.status==='existing'?'accepted':queued.status==='memory-only'?'held':queued.status==='stale-owner'?'cancelled':'blocked';
     let reason:string|null=status==='accepted'?null:queued.status;
     let unconfirmed=false;

@@ -17523,6 +17523,12 @@ suite =
                         ( admitted, outs ) =
                             update (RuntimeDomainResultReceived result) base
 
+                        autosaveBlocked =
+                            update
+                                (RuntimeDomainResultReceived { result | domain = "draft", action = "save", status = RuntimeDomain.Blocked, completionScope = "local", reason = Just "memory-only-unsaved" })
+                                { base | draftSavePending = Dict.singleton "#c" { requestId = requestId, revision = 2 }, composerError = Just "Send blocked" }
+                                |> Tuple.first
+
                         rows =
                             Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" admitted.channels))
                     in
@@ -17534,6 +17540,7 @@ suite =
                         , \_ -> Expect.equal [ "hello" ] (List.map .body rows)
                         , \_ -> Expect.equal True (List.all (\row -> row.outboxId /= Nothing) rows)
                         , \_ -> Expect.equal Nothing admitted.composerError
+                        , \_ -> Expect.equal ( Just "Send blocked", "hello", Dict.empty ) ( autosaveBlocked.composerError, autosaveBlocked.composer, autosaveBlocked.draftSavePending )
                         , \_ -> Expect.equal Nothing (Maybe.map (\entry -> entry.id) (List.head admitted.outbox))
                         , \_ ->
                             Expect.equal False

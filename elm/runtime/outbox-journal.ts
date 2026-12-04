@@ -291,7 +291,21 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
       if (projection.kind === 'ready' && projection.payload.kind === 'sealed-local-plaintext') projection.payload.ciphertext.fill(0);
       return base('blocked');
     }
-    if (projection.kind !== 'ready') return base(projection.kind === 'memory-only' ? 'memory-only' : projection.reason === 'stale-owner' ? 'stale-owner' : 'blocked');
+    if (projection.kind === 'memory-only') {
+      if (retryOf || scheduledPolicy !== null || !await open()) return base('unavailable');
+      if (!current(intent, ticket)) return base('stale-owner');
+      const transaction = tx('readonly');
+      if (!transaction) return base('unavailable');
+      try {
+        const key = await requestPromise(transaction.objectStore(OWNED_OUTBOX).index('by-owner-intent').getKey([scope(ticket), intent.clientIntentId]));
+        if (!current(intent, ticket)) return base('stale-owner');
+        // An existing durable send must settle through the journal even when its key is inaccessible.
+        return base(key === undefined ? 'memory-only' : 'intent-conflict');
+      } catch {
+        return base('unavailable');
+      }
+    }
+    if (projection.kind !== 'ready') return base(projection.reason === 'stale-owner' ? 'stale-owner' : 'blocked');
     if (!validPayload(projection.payload) || !clean(projection.policyRevision, 128)
       || scheduledPolicy !== null && !scheduledProjectionMatches(scheduledPolicy, projection.policyRevision)) {
       if (projection.payload.kind === 'sealed-local-plaintext') projection.payload.ciphertext.fill(0);

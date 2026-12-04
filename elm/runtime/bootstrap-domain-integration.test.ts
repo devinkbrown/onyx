@@ -1056,6 +1056,35 @@ describe('browser runtime domain envelope', () => {
 
   });
 
+  it('sends a signed-in plaintext message once when private storage is unavailable', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (name === 'onyx-elm-private') throw new DOMException('Storage unavailable', 'InvalidStateError');
+      return open(name, version);
+    });
+    const url = 'wss://fixture.test/ws';
+    const runtime = createBrowserRuntime({ networkId: 'fixture-network', endpointId: 'fixture-endpoint',
+      trustedEndpoints: [], initialUrl: url, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    const socket = registerAccount(runtime, 'storagefixture', 'storageacct');
+    FixtureWebSocket.autoProp = false;
+    FixtureWebSocket.onSend = (connection, line) => {
+      if (line === 'PROP #protected') connection.server(':fixture.test 818 storagefixture #protected encryption-policy :required');
+      if (line.startsWith('PROP #')) connection.server(`:fixture.test 819 storagefixture ${line.slice(5)} :End of properties`);
+    };
+    runtime.sendLine('JOIN #root');
+    runtime.sendLine('JOIN #protected');
+    const send = (requestId: string, conversationId: string) => runtime.dispatchDomain(domainCommand(runtime, requestId, 'journal', 'queue', {
+      clientIntentId: requestId, conversationId, intent: 'chat', text: 'storage fixture message', replyTo: null, messageKind: 'message', audiencePrefix: null,
+    }));
+    const result = await send('storage-plain-fixture-000001', '#root');
+    expect(result).toMatchObject({ status: 'transport-admitted', view: { kind: 'journal', entries: [{ durability: 'volatile' }] } });
+    expect(await send('storage-plain-fixture-000001', '#root')).toEqual(result);
+    expect((await send('storage-protected-fixture-001', '#protected')).status).toBe('blocked');
+    expect(socket.sent.filter(line => parseIRCMessage(line).command === 'PRIVMSG').map(line => parseIRCMessage(line).params[0])).toEqual(['#root']);
+  });
+
   it('holds a row queued under an unknown policy for review when the room later resolves to plaintext', async () => {
     Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
     FixtureWebSocket.instances.length = 0;

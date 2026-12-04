@@ -1990,7 +1990,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     retire(owner, conversationId) { const room = deps.conversationPolicy(owner, conversationId)?.room; if (room) privateOps.retireRoom(owner, room); },
     membershipChanged(owner, conversationId) { const room = deps.conversationPolicy(owner, conversationId)?.room; if (room) privateOps.membershipChanged(owner, room); },
   };
-  const prepareQueuedPayload = async (input: { owner: OwnerSnapshot; conversationId: ConversationId; requestId: RequestId; clientIntentId: RequestId; operation: 'privmsg' | 'memo-send'; targetKey: string; body: Uint8Array; messageKind?: QueuedMessageKind; replyTo?: string | null; audiencePrefix?: string | null; policyRevision?: string }): Promise<{ kind: 'sealed-local' | 'blocked'; bytes?: Uint8Array; policyRevision?: string; payloadCommitment?: string; reason?: 'stale-owner' | 'policy' | 'invalid' }> => {
+  const prepareQueuedPayload = async (input: { owner: OwnerSnapshot; conversationId: ConversationId; requestId: RequestId; clientIntentId: RequestId; operation: 'privmsg' | 'memo-send'; targetKey: string; body: Uint8Array; messageKind?: QueuedMessageKind; replyTo?: string | null; audiencePrefix?: string | null; policyRevision?: string }): Promise<{ kind: 'sealed-local' | 'blocked'; bytes?: Uint8Array; policyRevision?: string; payloadCommitment?: string; reason?: 'stale-owner' | 'policy' | 'invalid' | 'storage-unavailable' }> => {
     if (!makeRequestId(input.clientIntentId) || !localRequestCurrent({ schemaVersion: 1, requestId: input.requestId, owner: input.owner })) return { kind: 'blocked', reason: 'invalid' };
     const grant = deps.workspaceGrantForOwner?.(input.owner);
     if (!grant) return { kind: 'blocked', reason: 'stale-owner' };
@@ -2014,7 +2014,8 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const after = deps.workspaceGrantForOwner?.(input.owner);
     if (sealed.kind !== 'sealed' || !sealed.bytes || !localRequestCurrent(context) || after !== grant || !workspaceGrantValid(grant)) {
       sealed.bytes?.fill(0);
-      return { kind: 'blocked', reason: sealed.kind === 'stale-owner' || !localRequestCurrent(context) ? 'stale-owner' : 'policy' };
+      if (sealed.kind === 'stale-owner' || !localRequestCurrent(context) || after !== grant || !workspaceGrantValid(grant)) return { kind: 'blocked', reason: 'stale-owner' };
+      return { kind: 'blocked', reason: sealed.kind === 'unavailable' ? 'storage-unavailable' : 'policy' };
     }
     const contextAfterSeal: RequestContext = { schemaVersion: 1, requestId: input.requestId, owner: input.owner };
     const hmacTuple = canonicalQueuedIntent({ operation: input.operation, targetKey: input.targetKey,

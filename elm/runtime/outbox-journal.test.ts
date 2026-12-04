@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { OwnerSnapshot, RequestContext, SendAdmission } from './contracts';
 import type { LocalNamespaceTicket } from './local-workspace-owner';
-import { createOutboxJournal, type QueueIntent, type QueueProjectionIntent } from './outbox-journal';
+import { createOutboxJournal, type QueueIntent, type QueueProjection, type QueueProjectionIntent } from './outbox-journal';
 import { createTransportOwner } from './transport-owner';
 import { OWNED_OUTBOX, openVaultV5 } from './migrations';
 import type { ScheduledPolicySnapshot } from './scheduled-custody';
@@ -78,7 +78,7 @@ function fixture(options: {
     }
     return results;
   });
-  const prepareQueuedPayload = vi.fn(async (intent: QueueProjectionIntent) => {
+  const prepareQueuedPayload = vi.fn(async (intent: QueueProjectionIntent): Promise<QueueProjection> => {
     options.onPrepare?.();
     return {
       kind: 'ready' as const,
@@ -131,6 +131,16 @@ function scheduledQueueIntent(capturedPolicy: ScheduledPolicySnapshot) {
 }
 
 describe('outbox journal line-group admission', () => {
+  it('only offers a memory send for an intent absent from the durable journal', async () => {
+    const f = fixture();
+    expect((await f.queue()).status).toBe('queued');
+    f.prepareQueuedPayload.mockResolvedValue({ kind: 'memory-only', reason: 'local-key-unavailable' });
+    expect(await f.queue()).toMatchObject({ status: 'intent-conflict', recordId: null });
+    expect(await f.queue({ clientIntentId: 'a'.repeat(24) as QueueIntent['clientIntentId'] })).toMatchObject({ status: 'memory-only', recordId: null });
+    expect(f.sendLine).not.toHaveBeenCalled();
+    f.journal.dispose();
+  });
+
   it('records full admission without a server receipt and leaves it ineligible for replay', async () => {
     const f = fixture({
       lines: ['BATCH +multi draft/multiline #room', '@batch=multi PRIVMSG #room :one', '@batch=multi PRIVMSG #room :two', 'BATCH -multi'],

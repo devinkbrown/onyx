@@ -43851,36 +43851,9 @@ updateRaw msg initialModel =
             else if not (retainedDraftLocked model) && ownerMatches && result.domain == "draft" && result.action == "save" && draftSaveKey /= Nothing then
                 case draftSaveKey of
                     Just key ->
-                        let
-                            remaining = Dict.remove key model.draftSavePending
-                            revision = Dict.get key model.composerDraftVersions
-                            currentVersion = Maybe.withDefault -1 revision
-                            saveStillCurrent = Maybe.map .revision (Dict.get key model.draftSavePending) == revision
-                            failure =
-                                if result.status == RuntimeDomain.Accepted && result.completionScope == "local" then
-                                    model.composerError
-
-                                else if saveStillCurrent then
-                                    Just
-                                        (case result.reason of
-                                            Just "memory-only-unsaved" ->
-                                                "Drafts are not saved on this device right now; this one is kept while the tab stays open."
-
-                                            Just "quota-failed" ->
-                                                "This device ran out of storage space. The current draft remains in memory; free space or copy it before leaving."
-
-                                            _ ->
-                                                "This draft could not be saved durably. The current text remains in memory; keep it open or copy it before leaving."
-                                        )
-
-                                else
-                                    model.composerError
-                        in
-                        if currentVersion < 0 then
-                            ( { model | draftSavePending = remaining }, [] )
-
-                        else
-                            ( { model | draftSavePending = remaining, composerError = failure }, [] )
+                        -- Autosave is background work. A draft stays in the
+                        -- composer, and the result cannot replace a send error.
+                        ( { model | draftSavePending = Dict.remove key model.draftSavePending }, [] )
 
                     Nothing ->
                         ( model, [] )
