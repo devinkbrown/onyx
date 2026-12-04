@@ -17442,6 +17442,29 @@ suite =
                         , \_ -> Expect.equal 1 saved.eventClock
                         ]
                         ()
+            , test "fresh runtimes for the same account use different durable send IDs" <|
+                \_ ->
+                    let
+                        room =
+                            joinFirst { blank | connection = Live, ourNick = "alice" } "alice" "#c"
+
+                        send owner =
+                            update ComposerSend { room | composer = "hello", runtimeOwnerStamp = Just owner }
+                                |> Tuple.first
+                                |> .runtimeDomainPending
+
+                        first =
+                            send testRuntimeOwner
+
+                        second =
+                            send { testRuntimeOwner | ownerRef = "test_owner_000000000000000000000001" }
+                    in
+                    Expect.all
+                        [ \_ -> Expect.notEqual Nothing first
+                        , \_ -> Expect.notEqual Nothing second
+                        , \_ -> Expect.notEqual first second
+                        ]
+                        ()
             , test "volatile guest transport admission clears only the submitted draft without claiming server acceptance" <|
                 \_ ->
                     let

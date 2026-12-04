@@ -34815,8 +34815,24 @@ makeRuntimeDomainOutbound model action =
             let
                 nextClock =
                     model.eventClock + 1
+
+                -- The journal survives a reload, but the Elm clock starts
+                -- over. The runtime mints a new random owner reference.
+                journalRef =
+                    "journal-" ++ String.left 96 stamp.ownerRef ++ "-" ++ String.fromInt nextClock
+
+                requestRef =
+                    case action of
+                        RuntimeDomain.QueueMessage _ _ _ _ _ _ ->
+                            journalRef
+
+                        RuntimeDomain.ServiceMemoSend _ _ ->
+                            journalRef
+
+                        _ ->
+                            "domainRequest" ++ String.padLeft 12 '0' (String.fromInt nextClock)
             in
-            case (( Ids.requestIdFromRuntime ("domainRequest" ++ String.padLeft 12 '0' (String.fromInt nextClock)), Ids.ownerRefFromRuntime stamp.ownerRef ), ( Ids.accountGenerationFromInt stamp.accountGeneration, Ids.connectionGenerationFromInt stamp.connectionGeneration )) of
+            case ( ( Ids.requestIdFromRuntime requestRef, Ids.ownerRefFromRuntime stamp.ownerRef ), ( Ids.accountGenerationFromInt stamp.accountGeneration, Ids.connectionGenerationFromInt stamp.connectionGeneration ) ) of
                 ( ( Just requestId, Just ownerRef ), ( Just accountGeneration, Just connectionGeneration ) ) ->
                     let
                         capturedQueueDraft =
