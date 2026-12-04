@@ -17449,7 +17449,7 @@ suite =
                             joinFirst { blank | connection = Live, ourNick = "alice" } "alice" "#c"
 
                         send owner =
-                            update ComposerSend { room | composer = "hello", runtimeOwnerStamp = Just owner }
+                            update ComposerSend { room | activeChannel = Just "#c", composer = "hello", runtimeOwnerStamp = Just owner }
                                 |> Tuple.first
                                 |> .runtimeDomainPending
 
