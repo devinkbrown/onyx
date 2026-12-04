@@ -713,8 +713,7 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
   .onyx-room-bar { gap: 6px; min-height: 52px; padding: 4px 6px 4px 14px; }
   .onyx-room-glyph, .onyx-room-avatar, .onyx-shell .onyx-room-name { display: none; }
   .onyx-shell .onyx-room-summary { min-height: 44px; font-size: 13.5px; }
-  .onyx-room-topic--empty,
-  .onyx-room-summary:has(.onyx-room-topic--empty) .onyx-room-sep { display: none; }
+  .onyx-room-topic--empty { display: none; }
   .onyx-shell .onyx-room-tools .onyx-convo-tool { width: 44px; height: 44px; }
   .onyx-shell .onyx-room-tools .onyx-room-more-toggle { display: inline-grid; }
   .onyx-room-more { display: none; }
@@ -905,7 +904,7 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
 }
 
 @media (max-width: 47.99rem) {
-  .onyx-room-bar .onyx-room-count,
+  .onyx-room-summary:has(.onyx-room-topic:not(.onyx-room-topic--empty)) .onyx-room-count,
   .onyx-room-bar .onyx-room-sep {
     display: none;
   }

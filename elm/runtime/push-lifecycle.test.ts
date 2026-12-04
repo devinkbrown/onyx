@@ -156,4 +156,3 @@ describe('push lifecycle server settlement', () => {
     h.lifecycle.dispose();
   });
 });
-

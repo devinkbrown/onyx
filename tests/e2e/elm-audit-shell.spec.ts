@@ -19,7 +19,14 @@ const scenes: Record<string, Scene> = {
   'messages': async p => { await boot(p); await waitLive(p); await p.getByTestId('nav-messages').locator('visible=true').click(); },
   'room': async p => { await openRoot(p); },
   'room-empty': async p => { await boot(p); await openRoom(p, '#quiet'); },
-  'room-longname': async p => { await boot(p); await openRoom(p, '#design-system-working-group-with-an-overlong-name'); },
+  'room-longname': async p => {
+    await boot(p);
+    await openRoom(p, '#design-system-working-group-with-an-overlong-name');
+    const details = p.getByRole('button', { name: /room details/i });
+    await details.click();
+    await expect(details).toHaveAttribute('aria-expanded', 'true');
+    await p.getByRole('button', { name: 'Done', exact: true }).click();
+  },
   'room-huge': async p => { await openRoot(p, { hugeRoot: true }); },
   'room-members': async p => { await openRoot(p); const toggle = p.getByRole('button', { name: 'Members', exact: true }); if (await toggle.isVisible()) await toggle.click(); await expect(p.locator('#client-members')).toBeVisible(); },
   'room-search': async p => { await openRoot(p); await p.getByRole('button', { name: 'Search', exact: true }).click(); await p.getByRole('searchbox', { name: 'Search messages' }).fill('call'); await settle(p); },
