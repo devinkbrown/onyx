@@ -8,6 +8,7 @@ type ConnectionProbe = {
   credentialsIssued: number;
   resumeAttempts: number;
   resumeConfirmed: number;
+  resumeReplyCode: string;
   legacyConfirmed: number;
   nickConfirmed: number;
   deliveredCanaries: number;
@@ -26,7 +27,7 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
   const canary = 'Recovered attachment room canary';
   await page.addInitScript(({ endpoint, account, room, canary }) => {
     const probe: ConnectionProbe = {
-      registrations: 0, credentialsIssued: 0, resumeAttempts: 0, resumeConfirmed: 0, legacyConfirmed: 0, nickConfirmed: 0, deliveredCanaries: 0, mediaSockets: 0,
+      registrations: 0, credentialsIssued: 0, resumeAttempts: 0, resumeConfirmed: 0, resumeReplyCode: '', legacyConfirmed: 0, nickConfirmed: 0, deliveredCanaries: 0, mediaSockets: 0,
       closeCurrent: () => {},
     };
     Object.defineProperty(window, 'onyxConnectionProbe', { value: probe });
@@ -48,6 +49,10 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
           if (/^(?:@\S+ )?:\S+ NOTICE \S+ :SESSION (?:TOKEN|MTOKEN) /u.test(data)) probe.credentialsIssued += 1;
           if (/^(?:@\S+ )?:\S+ NOTICE \S+ :SESSION RESUME: (?:already attached to this (?:exact |mesh )?session|attached to (?:live |replicated )(?:mesh )?session|(?:exact )?session (?:restored|reclaimed)(?: \(cross-server\))?)\s*$/u.test(data)) probe.resumeConfirmed += 1;
           if (/^(?:@\S+ )?:\S+ NOTICE \S+ :SESSION RESUME: legacy session (?:state cloned into|attached as) a new attachment\s*$/u.test(data)) probe.legacyConfirmed += 1;
+          if (probe.resumeAttempts > 0) {
+            const reply = /(?:^| )(?:(?:FAIL|WARN) SESSION )([A-Z_]+)(?:[ :\r\n]|$)/u.exec(data)?.[1];
+            if (reply) probe.resumeReplyCode = reply;
+          }
           if (data.trimEnd().endsWith(` PRIVMSG ${room} :${canary}`)) probe.deliveredCanaries += 1;
         });
       }
@@ -60,7 +65,7 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
     };
   }, { endpoint, account, room, canary });
 
-  const count = (key: Exclude<keyof ConnectionProbe, 'closeCurrent'>) => page.evaluate((key) =>
+  const count = (key: Exclude<keyof ConnectionProbe, 'closeCurrent' | 'resumeReplyCode'>) => page.evaluate((key) =>
     (window as Window & { onyxConnectionProbe?: ConnectionProbe }).onyxConnectionProbe?.[key] ?? 0, key);
   const signIn = async () => {
     await page.getByTestId('connection-open').click();
@@ -120,7 +125,10 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
       await restore.click({ timeout: 15_000 });
     }
     await expect.poll(() => count('resumeAttempts'), { message: 'exactly one resume command sent' }).toBe(1);
-    await expect.poll(() => count(exact ? 'resumeConfirmed' : 'legacyConfirmed'), { message: 'daemon confirmed resume' }).toBe(1);
+    await expect.poll(() => page.evaluate((exact) => {
+      const probe = (window as Window & { onyxConnectionProbe?: ConnectionProbe }).onyxConnectionProbe;
+      return { confirmed: (exact ? probe?.resumeConfirmed : probe?.legacyConfirmed) ?? 0, replyCode: probe?.resumeReplyCode ?? '' };
+    }, exact), { message: 'daemon confirmed resume' }).toMatchObject({ confirmed: 1 });
     await expect(services.getByRole('status').getByText('The server confirmed the recovery outcome.')).toBeVisible();
     await page.getByRole('button', { name: 'Close Advanced' }).click();
   });

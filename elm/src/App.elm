@@ -47529,7 +47529,7 @@ updateRaw msg initialModel =
                                 )
 
                             _ ->
-                                ( { model | composerError = Just "The draft could not be saved because this connection identity is invalid." }, [] )
+                                ( model, [] )
 
                     else
                         ( model, [] )
