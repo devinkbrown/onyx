@@ -542,8 +542,8 @@ suite =
             , test "save suggestion names customs and bases" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Expect.equal "Mistline" (saveSuggestion True "Mistline" "Ocean")
-                        , \_ -> Expect.equal "Ocean custom" (saveSuggestion False "" "Ocean")
+                        [ \_ -> Expect.equal "Mistline" (saveSuggestion True "Mistline" "Onyx")
+                        , \_ -> Expect.equal "Onyx custom" (saveSuggestion False "" "Onyx")
                         ]
                         ()
             , test "save merge folds session over saved" <|

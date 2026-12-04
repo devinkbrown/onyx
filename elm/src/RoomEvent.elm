@@ -1,7 +1,13 @@
-module RoomEvent exposing (Upcoming, calendarHref, upcoming)
+module RoomEvent exposing (Upcoming, calendarHref, propertyKey, upcoming)
 
 import Invite
 import Url
+
+
+{-| The server-persisted IRCX property for a room event. -}
+propertyKey : String
+propertyKey =
+    "ocean.event"
 
 
 type alias Upcoming =

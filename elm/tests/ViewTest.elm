@@ -6018,7 +6018,7 @@ suite =
                         , \_ ->
                             q
                                 |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Look") ]
-                                |> Query.has [ Selector.text "Ocean · Dark" ]
+                                |> Query.has [ Selector.text "Onyx · Dark" ]
                         , \_ ->
                             q
                                 |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Text size") ]
@@ -6087,7 +6087,7 @@ suite =
                             q
                                 |> Query.findAll
                                     [ Selector.tag "button"
-                                    , Selector.containing [ Selector.text "Ocean · Tide" ]
+                                    , Selector.containing [ Selector.text "Tide" ]
                                     ]
                                 |> Query.first
                                 |> Event.simulate Event.click

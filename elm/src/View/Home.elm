@@ -93,7 +93,7 @@ upcomingEvents model =
         |> List.filterMap
             (\channel ->
                 Dict.get (Ircx.channelPropertyKey channel.name) model.props.channelProps
-                    |> Maybe.andThen (Dict.get "ocean.event")
+                    |> Maybe.andThen (Dict.get RoomEvent.propertyKey)
                     |> Maybe.andThen (RoomEvent.upcoming model.nowMs App.sanitizeEventTitle)
                     |> Maybe.map (\event -> ( channel.name, event ))
             )

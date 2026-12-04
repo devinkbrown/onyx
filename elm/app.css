@@ -2313,7 +2313,7 @@ html, body {
 }
 
 /* ---- Every other built-in look: the shell tokens read the look's own
-   palette (committed inline on <html> by the appearance port). Ocean,
+   palette (committed inline on <html> by the appearance port). Onyx,
    Pearl and "match device" keep their hand-tuned sets above. ---- */
 :root[data-theme]:not([data-theme="system"]):not([data-theme="ocean"]):not([data-theme="pearl"]) {
   --onyx-bg: var(--ink);

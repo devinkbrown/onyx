@@ -85,7 +85,7 @@ suite =
         , test "custom theme header names its base look" <|
             \_ ->
                 query customModel
-                    |> Query.has [ Selector.text "Your custom theme, based on Ocean." ]
+                    |> Query.has [ Selector.text "Your custom theme, based on Onyx." ]
         , test "generate button fires the generate fold" <|
             \_ ->
                 query blank

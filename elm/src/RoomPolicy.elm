@@ -2,6 +2,7 @@ module RoomPolicy exposing (AiFlag(..), Change(..), Deletion, Pending, PendingDe
 
 import Dict exposing (Dict)
 import HistoryPolicy exposing (HistoryPolicy(..))
+import RoomEvent
 
 
 type AiFlag
@@ -25,7 +26,7 @@ type alias Pending =
 
 type Deletion
     = DeleteKey String
-    | ClearPolicyKeys
+    | ClearTrackedKeys
 
 
 type alias PendingDeletion =
@@ -40,27 +41,31 @@ explicit SET form without a value. CLEAR removes all stored properties.
 -}
 deletionFromParams : List String -> Maybe ( String, Deletion )
 deletionFromParams params =
+    let
+        delete room key =
+            trackedDeletionKey key |> Maybe.map (\name -> ( room, DeleteKey name ))
+    in
     case params of
         [ room, verb ] ->
             if String.toUpper verb == "CLEAR" then
-                Just ( room, ClearPolicyKeys )
+                Just ( room, ClearTrackedKeys )
 
             else
                 Nothing
 
         [ room, verb, key ] ->
             if String.toUpper verb == "SET" then
-                canonicalKey key |> Maybe.map (\name -> ( room, DeleteKey name ))
+                delete room key
 
             else if String.isEmpty key then
-                canonicalKey verb |> Maybe.map (\name -> ( room, DeleteKey name ))
+                delete room verb
 
             else
                 Nothing
 
         [ room, verb, key, "" ] ->
             if String.toUpper verb == "SET" then
-                canonicalKey key |> Maybe.map (\name -> ( room, DeleteKey name ))
+                delete room key
 
             else
                 Nothing
@@ -75,8 +80,17 @@ deleteProperties deletion props =
         DeleteKey key ->
             Dict.remove key props
 
-        ClearPolicyKeys ->
-            Dict.filter (\key _ -> canonicalKey key == Nothing) props
+        ClearTrackedKeys ->
+            Dict.filter (\key _ -> trackedDeletionKey key == Nothing) props
+
+
+trackedDeletionKey : String -> Maybe String
+trackedDeletionKey key =
+    if String.toLower key == RoomEvent.propertyKey then
+        Just RoomEvent.propertyKey
+
+    else
+        canonicalKey key
 
 
 historyOptions : List HistoryPolicy

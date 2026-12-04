@@ -42,7 +42,7 @@ boundaries.
 | `elm/src/Nav.elm`, `ConnectGate.elm` | Five-destination navigation (Home, Rooms, Messages, Calls, You) and the connect gate. |
 | `elm/src/Wire.elm`, `Session.elm`, `Isupport.elm`, `Labels.elm`, `Modes.elm`, `Ircx.elm`, `Spine.elm`, `Media.elm` | Pure IRC/IRCv3/IRCX parsing, CAP/SASL/session policy, Event Spine and MEDIA control. |
 | `elm/src/DmCipher.elm`, `Keyring.elm`, `Group*.elm` | Pure crypto-adjacent codecs and validators (DM envelopes, room envelopes, group control/commit/welcome/directory). Keys never live in Elm. |
-| `elm/src/ThemeLook.elm`, `ThemeTokens.elm`, `Theme.elm` | Built-in looks, "match device" (the default when nothing is stored), custom themes. `defaultThemeId = "ocean"` is a THEME name, not the brand. |
+| `elm/src/ThemeLook.elm`, `ThemeTokens.elm`, `Theme.elm` | Built-in looks, "match device" (the default when nothing is stored), custom themes. The Onyx look retains its stored theme ID `ocean` for compatibility. |
 | `elm/src/Route.elm` | Route parser. Keep in sync with `ELM_ROUTE_ENTRYPOINTS` in `tools/materialize-elm-routes.mjs`. |
 | `elm/runtime/` | Private TypeScript runtime, bundled by Vite into `runtime.js` (`window.OnyxRuntime`). Owns the IRC WebSocket (`transport-owner.ts`), credentials, identity, session recovery, private crypto provider, outbox journal, owned IndexedDB stores, drafts, read anchors, scheduled sends, media capture/engine, service-worker lifecycle. Strict tsconfig. |
 | `elm/ports.js` | Browser bridge for Elm ports: history vault (`onyx-vault`), localStorage prefs, uploads, link previews, notifications/Web Push, clipboard, crypto helpers, media socket. Every change needs an `elm/*.smoke.mjs` test. |

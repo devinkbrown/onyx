@@ -13,14 +13,17 @@ E00, E02, E03, E04). Runs not bound to a frozen source cut promote nothing.
   the first unread reply through Home.
 - Room hosts can share an invite, set a purpose, pin a welcome, and publish
   or cancel a timed room event. Upcoming events appear in Home and in room
-  details, where members can download a calendar entry. The public event
-  schedule still needs a host and date.
+  details, where members can download a calendar entry. An isolated Chromium
+  WSS test checked publish, calendar export, and confirmed cancellation from
+  a second connection. The public event schedule still needs a host and date.
 - Private reporting discloses the configured recipient and confirms only
   reports the server stored. An isolated Chromium WSS test signed in,
   submitted a note, and verified that the designated reviewer could read and
   resolve its receipt. The queue requires a staffed account on the live
   network. The [server reporting guide](https://github.com/devinkbrown/onyx-server/blob/main/docs/reference/protocol/community-reporting.md)
   covers configuration and review.
+- Appearance presents the default dark look as Onyx, with Classic Onyx
+  for the gold-accented look. Saved theme choices carry over.
 - The checks passed 3,099 Elm cases, 545 runtime cases, 565 shared cases,
   249 port cases, 40 browser smoke cases, and 145 deployment controller
   cases. The browser audit passed 868 cases with 197 configured skips.

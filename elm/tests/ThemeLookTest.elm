@@ -66,7 +66,7 @@ suite =
                         Expect.equal [ "system", "ocean", "pearl", "tide" ]
                             (List.map .id (buildDefaultLookEntries "tide" customs))
                     , \_ ->
-                        Expect.equal [ "Match device", "Ocean · Dark", "Pearl · Light" ]
+                        Expect.equal [ "Match device", "Onyx · Dark", "Pearl · Light" ]
                             (List.map .label (buildDefaultLookEntries "ocean" customs))
                     , \_ ->
                         Expect.equal [ "system", "ocean", "pearl", "custom:mine" ]

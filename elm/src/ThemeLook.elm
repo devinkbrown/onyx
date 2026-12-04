@@ -58,7 +58,7 @@ defaultThemeId =
 
 
 {-| The "match device" look: no fixed palette — the shell follows
-`prefers-color-scheme` (Ocean tokens in the dark, Pearl tokens in the
+`prefers-color-scheme` (Onyx tokens in the dark, Pearl tokens in the
 light). It is the default when nothing is stored. -}
 systemThemeId : String
 systemThemeId =
@@ -92,7 +92,7 @@ publicThemeIds =
 
 publicThemeLabels : List ( String, String )
 publicThemeLabels =
-    [ ( "ocean", "Ocean · Dark" ), ( "pearl", "Pearl · Light" ) ]
+    [ ( defaultThemeId, "Onyx · Dark" ), ( "pearl", "Pearl · Light" ) ]
 
 
 isPublicThemeId : String -> Bool
@@ -117,11 +117,11 @@ type alias ThemeMeta =
 
 themeMeta : List ThemeMeta
 themeMeta =
-    [ { id = "ocean", label = "Ocean", description = "The flagship — mineral night, quiet cyan signal, and matte, focused surfaces.", scheme = "dark", signatureBg = "deep-current", swatch = [ "#65adf5", "#b4bfca", "#343b43" ] }
-    , { id = "tide", label = "Ocean · Tide", description = "Shallow sunlit water — lifted azure surfaces, a more luminous crest, pale sand-cyan shallows.", scheme = "dark", signatureBg = "caustics", swatch = [ "#00b8ed", "#5dcbd1", "#12262e" ] }
-    , { id = "abyss", label = "Ocean · Abyss", description = "The deep trench — near-black water, restrained azure that glows, high-contrast sea-foam.", scheme = "dark", signatureBg = "bioluminescence", swatch = [ "#0091cb", "#51a0ad", "#050c10" ] }
-    , { id = "reef", label = "Ocean · Reef", description = "Living reef — azure current warmed by living coral. A touch more colour.", scheme = "dark", signatureBg = "caustics", swatch = [ "#0094bc", "#f19173", "#081a21" ] }
-    , { id = "onyx", label = "Onyx", description = "Black banded stone, gold inlay, moonstone sheen — the older cut.", scheme = "dark", signatureBg = "gold-veins", swatch = [ "#6996c5", "#c9a24a", "#0d0f12" ] }
+    [ { id = defaultThemeId, label = "Onyx", description = "The flagship — mineral night, quiet cyan signal, and matte, focused surfaces.", scheme = "dark", signatureBg = "deep-current", swatch = [ "#65adf5", "#b4bfca", "#343b43" ] }
+    , { id = "tide", label = "Tide", description = "Shallow sunlit water — lifted azure surfaces, a more luminous crest, pale sand-cyan shallows.", scheme = "dark", signatureBg = "caustics", swatch = [ "#00b8ed", "#5dcbd1", "#12262e" ] }
+    , { id = "abyss", label = "Abyss", description = "The deep trench — near-black water, restrained azure that glows, high-contrast sea-foam.", scheme = "dark", signatureBg = "bioluminescence", swatch = [ "#0091cb", "#51a0ad", "#050c10" ] }
+    , { id = "reef", label = "Reef", description = "Living reef — azure current warmed by living coral. A touch more colour.", scheme = "dark", signatureBg = "caustics", swatch = [ "#0094bc", "#f19173", "#081a21" ] }
+    , { id = "onyx", label = "Classic Onyx", description = "Black banded stone, gold inlay, moonstone sheen — the older cut.", scheme = "dark", signatureBg = "gold-veins", swatch = [ "#6996c5", "#c9a24a", "#0d0f12" ] }
     , { id = "obsidian", label = "Obsidian", description = "Pure AMOLED black, cool steel sheen. The deepest cut of the stone.", scheme = "dark", signatureBg = "bioluminescence", swatch = [ "#6a9eca", "#7fa5b8", "#07090a" ] }
     , { id = "pearl", label = "Pearl", description = "The light cut — warm paper, ink text, gold inlay.", scheme = "light", signatureBg = "paper-grain", swatch = [ "#0065b0", "#896100", "#dbd6cc" ] }
     , { id = "ink", label = "Ink", description = "Monochrome brushwork — bone-white on the deepest black, one red seal.", scheme = "dark", signatureBg = "ink-wash", swatch = [ "#c9c3bc", "#bbb7b1", "#08090c" ] }
@@ -285,7 +285,7 @@ builtinLook meta extra =
     }
 
 
-{-| Ocean / Pearl, plus the active look when it is outside that public
+{-| Onyx / Pearl, plus the active look when it is outside that public
 set (mirroring `buildDefaultLookEntries`).
 -}
 buildDefaultLookEntries : String -> List CustomThemeRef -> List LookEntry

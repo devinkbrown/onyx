@@ -330,7 +330,7 @@ suite =
                         update StudioCancelSave drafting
                 in
                 Expect.all
-                    [ \_ -> Expect.equal "Ocean custom" drafting.studioSaveName
+                    [ \_ -> Expect.equal "Onyx custom" drafting.studioSaveName
                     , \_ -> Expect.equal "custom:wake" saved.themeId
                     , \_ -> Expect.equal 1 (List.length saved.studioCustoms)
                     , \_ -> Expect.equal True (hasOutbound (AppearanceStoreTheme { id = "custom:wake" }) out)

@@ -1235,6 +1235,37 @@ suite =
                         , \_ -> Expect.equal [] plainOut
                         ]
                         ()
+            , test "canceling a room event waits for the matching server confirmation" <|
+                \_ ->
+                    let
+                        ready =
+                            [ ":irc.example 001 me :Welcome"
+                            , ":irc.example 005 me IRCX CHANTYPES=# :supported"
+                            , ":irc.example 818 me #c ocean.event :1767229200|Party"
+                            ]
+                                |> List.foldl (\line model -> Tuple.first (feed model line)) { blank | ourNick = "me", caps = [ "labeled-response" ] }
+
+                        ( pending, effects ) =
+                            clearChannelEvent ready "#c"
+
+                        label =
+                            Labels.nextClientLabel (floor ready.nowMs) (ready.labelCounter + 1)
+
+                        afterUnrelated =
+                            feed pending ":irc.example 819 me #c :End of properties" |> Tuple.first
+
+                        confirmed =
+                            feed afterUnrelated ("@label=" ++ label ++ " :irc.example 819 me #c :End of properties") |> Tuple.first
+
+                        eventOf model =
+                            Dict.get "#c" model.props.channelProps |> Maybe.andThen (Dict.get "ocean.event")
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ "@label=" ++ label ++ " PROP #c ocean.event :\u{000D}\n" ] (sendLines effects)
+                        , \_ -> Expect.equal (Just "1767229200|Party") (eventOf afterUnrelated)
+                        , \_ -> Expect.equal Nothing (eventOf confirmed)
+                        ]
+                        ()
             , test "channel operator status follows the learned PREFIX order and oper needs the room" <|
                 \_ ->
                     let
@@ -12783,13 +12814,13 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal [ "@label=" ++ label ++ " PROP #C HISTORY-POLICY :\u{000D}\n" ] (sendLines effects)
                     , \_ -> Expect.equal (cached ready) (cached unrelated)
-                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached refused, refused.rawPolicyDeletions )
-                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached expired, expired.rawPolicyDeletions )
-                    , \_ -> Expect.equal (Dict.remove "history-policy" (cached ready), Dict.empty) ( cached confirmed, confirmed.rawPolicyDeletions )
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached refused, refused.pendingPropDeletions )
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached expired, expired.pendingPropDeletions )
+                    , \_ -> Expect.equal (Dict.remove "history-policy" (cached ready), Dict.empty) ( cached confirmed, confirmed.pendingPropDeletions )
                     , \_ -> Expect.equal False (Set.member "#c" confirmedBeforeSnapshot.props.synced)
                     , \_ -> Expect.equal True (Set.member "#c" confirmed.props.synced)
-                    , \_ -> Expect.equal (cached confirmed, Dict.empty) ( cached batchConfirmed, batchConfirmed.rawPolicyDeletions )
-                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached batchRefused, batchRefused.rawPolicyDeletions )
+                    , \_ -> Expect.equal (cached confirmed, Dict.empty) ( cached batchConfirmed, batchConfirmed.pendingPropDeletions )
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached batchRefused, batchRefused.pendingPropDeletions )
                     , \_ -> Expect.equal (Dict.singleton "ocean.display-name" "A room") (cached cleared)
                     , \_ ->
                         Expect.equal [ "PROP #C HISTORY-POLICY :\u{000D}\n" ]

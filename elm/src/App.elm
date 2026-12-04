@@ -74,6 +74,7 @@ import Regex
 import Retention
 import RoomMedia exposing (RoomMediaFilter(..))
 import RoomDirectory
+import RoomEvent
 import RoomPolicy
 import Route exposing (Route)
 import SavedSearches
@@ -610,7 +611,7 @@ type alias Model =
     , seenReactionEventIds : List String
     , pendingPropWrites : Dict String String
     , roomPolicyWrite : Maybe RoomPolicy.Pending
-    , rawPolicyDeletions : Dict String RoomPolicy.PendingDeletion
+    , pendingPropDeletions : Dict String RoomPolicy.PendingDeletion
     , readMarkers : Dict String String
     , viewedReadMarkers : Dict String String
     , guestRoomReadPosition : Maybe GuestRoomReadPosition
@@ -1715,7 +1716,7 @@ resolveThemeApply id customs =
         Just valid ->
             if ThemeLook.isSystemThemeId valid then
                 -- Match device: no pinned colour-scheme; app.css picks
-                -- Ocean or Pearl tokens from `prefers-color-scheme`.
+                -- Onyx or Pearl tokens from `prefers-color-scheme`.
                 { dataTheme = ThemeLook.systemThemeId, scheme = "" }
 
             else if ThemeLook.isCustomThemeId valid then
@@ -3671,7 +3672,7 @@ init nick url =
     , seenReactionEventIds = []
     , pendingPropWrites = Dict.empty
     , roomPolicyWrite = Nothing
-    , rawPolicyDeletions = Dict.empty
+    , pendingPropDeletions = Dict.empty
     , readMarkers = Dict.empty
     , viewedReadMarkers = Dict.empty
     , guestRoomReadPosition = Nothing
@@ -4292,7 +4293,7 @@ blank =
     , seenReactionEventIds = []
     , pendingPropWrites = Dict.empty
     , roomPolicyWrite = Nothing
-    , rawPolicyDeletions = Dict.empty
+    , pendingPropDeletions = Dict.empty
     , readMarkers = Dict.empty
     , viewedReadMarkers = Dict.empty
     , guestRoomReadPosition = Nothing
@@ -6294,7 +6295,7 @@ foldLine model message =
             -- pending desired value drops with the denial.
             case message.params of
                 _ :: channel :: _ ->
-                    case refuseRawPolicyDeletion model message of
+                    case refusePropDeletion model message of
                         Just remaining ->
                             ( remaining, [] )
 
@@ -6306,7 +6307,7 @@ foldLine model message =
 
         "819" ->
             if Dict.member "label" message.tags then
-                ( confirmRawPolicyDeletion model message, [] )
+                ( confirmPropDeletion model message, [] )
 
             else
                 ( { model | props = Ircx.foldPropLine model.isupport.chantypes model.props message }, [] )
@@ -10776,7 +10777,7 @@ quarantineOwnerChange model =
             , roomPolicyWrite = Nothing
             , access = Ircx.blankAccessState
             , accessDesk = AccessDesk.blank
-            , rawPolicyDeletions = Dict.empty
+            , pendingPropDeletions = Dict.empty
             , lastReadAt = Dict.empty
             , viewUnreadDividerId = Dict.empty
             , composer = ""
@@ -13205,7 +13206,7 @@ sendRawSlashCommand model target text =
             in
             case Wire.validateClientLine line of
                 Ok _ ->
-                    sendRawWithPolicyTracking
+                    sendRawWithPropTracking
                         (invalidateDeskForRawAccess line
                             { model | composer = "", composerDrafts = Dict.remove (ircCaseKey model target) model.composerDrafts, composerError = Nothing }
                         )
@@ -13219,8 +13220,8 @@ sendRawSlashCommand model target text =
             ( model, [] )
 
 
-sendRawWithPolicyTracking : Model -> String -> ( Model, List Outbound )
-sendRawWithPolicyTracking model line =
+sendRawWithPropTracking : Model -> String -> ( Model, List Outbound )
+sendRawWithPropTracking model line =
     let
         command =
             Wire.parseIrcMessage line
@@ -13229,7 +13230,7 @@ sendRawWithPolicyTracking model line =
         && Session.hasCapability model.caps "labeled-response"
         && model.isupport.ircx
         && model.serverPrefix /= Nothing
-        && Dict.size model.rawPolicyDeletions < Labels.maxPendingLabeledSends then
+        && Dict.size model.pendingPropDeletions < Labels.maxPendingLabeledSends then
         case RoomPolicy.deletionFromParams command.params of
             Just ( room, deletion ) ->
                 -- IRCX also accepts member entities in the form room:nick.
@@ -13245,10 +13246,10 @@ sendRawWithPolicyTracking model line =
                         Ok tagged ->
                             ( { model
                                 | labelCounter = counter
-                                , rawPolicyDeletions =
+                                , pendingPropDeletions =
                                     Dict.insert label
                                         { room = room, deletion = deletion, deadline = model.nowMs + roomPolicyWriteTimeoutMs }
-                                        model.rawPolicyDeletions
+                                        model.pendingPropDeletions
                               }
                             , [ SendLine tagged ]
                             )
@@ -15869,16 +15870,16 @@ roomPolicyWriteTimeoutMs =
 {-| A PROP deletion ends with the same 819 as a property read. Match the
 command's correlation label as well as the server, recipient, and room.
 -}
-takeRawPolicyDeletion : Model -> Wire.IrcMessage -> Maybe ( RoomPolicy.PendingDeletion, Model )
-takeRawPolicyDeletion model message =
+takePropDeletion : Model -> Wire.IrcMessage -> Maybe ( RoomPolicy.PendingDeletion, Model )
+takePropDeletion model message =
     case ( Dict.get "label" message.tags, message.params ) of
         ( Just label, _ :: room :: _ ) ->
             if eventFromTrustedServerToUs model message then
-                Dict.get label model.rawPolicyDeletions
+                Dict.get label model.pendingPropDeletions
                     |> Maybe.andThen
                         (\pending ->
                             if Ircx.channelPropertyKey room == Ircx.channelPropertyKey pending.room then
-                                Just ( pending, { model | rawPolicyDeletions = Dict.remove label model.rawPolicyDeletions } )
+                                Just ( pending, { model | pendingPropDeletions = Dict.remove label model.pendingPropDeletions } )
 
                             else
                                 Nothing
@@ -15891,9 +15892,9 @@ takeRawPolicyDeletion model message =
             Nothing
 
 
-confirmRawPolicyDeletion : Model -> Wire.IrcMessage -> Model
-confirmRawPolicyDeletion model message =
-    case takeRawPolicyDeletion model message of
+confirmPropDeletion : Model -> Wire.IrcMessage -> Model
+confirmPropDeletion model message =
+    case takePropDeletion model message of
         Just ( pending, remaining ) ->
             let
                 props =
@@ -15913,9 +15914,9 @@ confirmRawPolicyDeletion model message =
             model
 
 
-refuseRawPolicyDeletion : Model -> Wire.IrcMessage -> Maybe Model
-refuseRawPolicyDeletion model message =
-    takeRawPolicyDeletion model message
+refusePropDeletion : Model -> Wire.IrcMessage -> Maybe Model
+refusePropDeletion model message =
+    takePropDeletion model message
         |> Maybe.map (\( _, remaining ) -> logNumeric remaining message)
 
 
@@ -15937,8 +15938,8 @@ clearRoomPolicySnapshot room model =
                         (Maybe.map (Dict.filter (\key _ -> RoomPolicy.canonicalKey key == Nothing)))
                         props.channelProps
             }
-        , rawPolicyDeletions =
-            Dict.filter (\_ pending -> Ircx.channelPropertyKey pending.room /= target) model.rawPolicyDeletions
+        , pendingPropDeletions =
+            Dict.filter (\_ pending -> Ircx.channelPropertyKey pending.room /= target) model.pendingPropDeletions
     }
 
 
@@ -16264,7 +16265,7 @@ scheduleChannelEvent model channel unix rawTitle =
         ( model, [] )
 
     else
-        requestPropWrite model channel "ocean.event" (String.fromInt unix ++ "|" ++ clean)
+        requestPropWrite model channel RoomEvent.propertyKey (String.fromInt unix ++ "|" ++ clean)
 
 
 {-| Clear a channel event (mirroring `clearChannelEvent`: the prop
@@ -16272,7 +16273,11 @@ deletes locally and publishes the empty trailing value on a live IRCX
 link — `PROP <channel> ocean.event :`). -}
 clearChannelEvent : Model -> String -> ( Model, List Outbound )
 clearChannelEvent model channel =
-    requestPropWrite model channel "ocean.event" ""
+    if model.connection == Live && model.isupport.ircx then
+        sendRawWithPropTracking model (Wire.formatIrcLine "PROP" [ channel, RoomEvent.propertyKey, "" ])
+
+    else
+        ( model, [] )
 
 
 {-| Run `/event` (mirroring the oracle arm: offline the dispatch never
@@ -38028,10 +38033,10 @@ resolveLabeledWrapperChild label raw ( model, outs ) =
     in
     case correlated.command of
         "819" ->
-            ( confirmRawPolicyDeletion model correlated, outs )
+            ( confirmPropDeletion model correlated, outs )
 
         "913" ->
-            ( refuseRawPolicyDeletion model correlated |> Maybe.withDefault model, outs )
+            ( refusePropDeletion model correlated |> Maybe.withDefault model, outs )
 
         "801" ->
             settleWrappedAccessReply model correlated outs
@@ -39560,10 +39565,10 @@ divertHistoryBatch model message =
                             standardReply =
                                 List.member message.command [ "FAIL", "WARN" ] && Wire.parseStandardReply message /= Nothing
 
-                            policyDeletionReply =
+                            propDeletionReply =
                                 List.member message.command [ "819", "913" ]
                                     && (collector.responseLabel
-                                            |> Maybe.map (\label -> Dict.member label model.rawPolicyDeletions)
+                                            |> Maybe.map (\label -> Dict.member label model.pendingPropDeletions)
                                             |> Maybe.withDefault False
                                        )
 
@@ -39573,7 +39578,7 @@ divertHistoryBatch model message =
                                     && (model.accessDesk.pending |> Maybe.andThen .label) == collector.responseLabel
                         in
                         if collector.kind == LabeledResponse
-                            && (standardReply || policyDeletionReply || accessReply)
+                            && (standardReply || propDeletionReply || accessReply)
                             && List.length collector.raws < maxHistoryBatchRows then
                             Just { model | historyBatches = Dict.insert ref { collector | raws = appendCappedBatchRows collector.raws [ message ] } model.historyBatches }
 
@@ -45272,7 +45277,7 @@ updateRaw msg initialModel =
                         , roomPolicyWrite = Nothing
                         , access = Ircx.blankAccessState
                         , accessDesk = AccessDesk.blank
-                        , rawPolicyDeletions = Dict.empty
+                        , pendingPropDeletions = Dict.empty
                         , mediaEventsSubscribed = False
                         , physicalConnectionGeneration = model.physicalConnectionGeneration + 1
                         , mediaControlView = Nothing
@@ -46018,7 +46023,7 @@ updateRaw msg initialModel =
                 ticked =
                     { policyTimed
                         | nowMs = toFloat (Time.posixToMillis posix)
-                        , rawPolicyDeletions = Dict.filter (\_ pending -> pending.deadline > tickMs) policyTimed.rawPolicyDeletions
+                        , pendingPropDeletions = Dict.filter (\_ pending -> pending.deadline > tickMs) policyTimed.pendingPropDeletions
                         , accessDesk = expireAccessDesk tickMs policyTimed.accessDesk
                         , identifyReplyAccount = if identifyStuck then Nothing else model.identifyReplyAccount
                         , identifyReplyStartedMs = if identifyStuck then 0 else model.identifyReplyStartedMs

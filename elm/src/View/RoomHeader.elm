@@ -497,7 +497,7 @@ roomHosting model channel =
 
         event =
             Dict.get (Ircx.channelPropertyKey channel.name) model.props.channelProps
-                |> Maybe.andThen (Dict.get "ocean.event")
+                |> Maybe.andThen (Dict.get RoomEvent.propertyKey)
                 |> Maybe.andThen (RoomEvent.upcoming model.nowMs App.sanitizeEventTitle)
 
         inputValue field =

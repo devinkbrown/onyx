@@ -630,10 +630,10 @@ suite =
         , describe "appearance look groups"
             [ test "ocean active: one tab stop per radiogroup, ocean checked once" <|
                 \_ ->
-                    Expect.all (themeGroupChecks "Ocean · Dark") (View.Appearance.view { blank | themeId = "ocean" } |> Query.fromHtml)
+                    Expect.all (themeGroupChecks "Onyx · Dark") (View.Appearance.view { blank | themeId = "ocean" } |> Query.fromHtml)
             , test "tide active: one tab stop per radiogroup, tide checked once" <|
                 \_ ->
-                    Expect.all (themeGroupChecks "Ocean · Tide") (View.Appearance.view { blank | themeId = "tide" } |> Query.fromHtml)
+                    Expect.all (themeGroupChecks "Tide") (View.Appearance.view { blank | themeId = "tide" } |> Query.fromHtml)
             , test "the Look group keeps only its fixed looks when an extra look is active" <|
                 \_ ->
                     View.Appearance.view { blank | themeId = "tide" }
@@ -651,7 +651,7 @@ suite =
                             q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "appearance-current-look") ]
                     in
                     Expect.all
-                        [ \_ -> current |> Query.has [ Selector.text "Current look: ", Selector.text "Ocean · Tide", Selector.text " (chosen under Advanced, All looks)" ]
+                        [ \_ -> current |> Query.has [ Selector.text "Current look: ", Selector.text "Tide", Selector.text " (chosen under Advanced, All looks)" ]
                         , \_ -> current |> Query.findAll [ Selector.attribute (Attr.attribute "role" "radio") ] |> Query.count (Expect.equal 0)
                         , \_ -> current |> Query.findAll [ Selector.attribute (Attr.tabindex 0) ] |> Query.count (Expect.equal 0)
                         ]
@@ -661,7 +661,7 @@ suite =
                     View.Appearance.view { blank | themeId = "ocean" }
                         |> Query.fromHtml
                         |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "appearance-current-look") ]
-                        |> Query.has [ Selector.text "Ocean · Dark" ]
+                        |> Query.has [ Selector.text "Onyx · Dark" ]
             ]
         , describe "appearance wiring"
             [ test "quiet-hours and translation selects have linked labels" <|

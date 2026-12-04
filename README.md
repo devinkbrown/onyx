@@ -38,7 +38,7 @@ over secure WebSocket.
   devices. The new device-trust review is pending independent security review.
 - **History on your device.** Conversations are kept in the browser's IndexedDB
   (400 messages per conversation by default, adjustable), with on-device search.
-- **Looks.** Ocean, Pearl, "match device" (the default), Graphite, Sepia, Mist,
+- **Looks.** Onyx, Pearl, "match device" (the default), Graphite, Sepia, Mist,
   Plum, High contrast and more, plus custom themes in Appearance. Themes apply
   before first paint and are checked for AA contrast.
 - **Installable PWA** that picks up new deploys automatically when it's safe to

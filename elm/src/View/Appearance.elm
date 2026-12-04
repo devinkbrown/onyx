@@ -53,7 +53,7 @@ view : Model -> Html Msg
 view model =
     let
         -- Each theme lives in exactly one radiogroup, fixed regardless of
-        -- the selection: "Look" holds Match device + Ocean + Pearl, "All
+        -- the selection: "Look" holds Match device + Onyx + Pearl, "All
         -- looks" holds everything else. Moving a chip between groups on
         -- select would shift focus onto a different theme's button.
         looks =

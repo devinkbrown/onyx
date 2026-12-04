@@ -76,7 +76,7 @@ modes. History isn't synced between devices.
 
 ## Appearance
 
-Under **You → Appearance**: pick a look (Ocean, Pearl, Match device, Graphite,
+Under **You → Appearance**: pick a look (Onyx, Pearl, Match device, Graphite,
 Sepia, Mist, Plum, High contrast, and more), text size, density and motion.
 "Match device" is the default and follows your system's light or dark setting.
 You can also build custom themes. Your choice applies before the page paints.

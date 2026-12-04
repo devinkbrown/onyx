@@ -59,7 +59,7 @@ test.describe('every built-in look', () => {
       // The look is distinguishable from the default.
       if (id !== 'ocean') {
         const ocean = { bg: 'rgb(14, 21, 24)' };
-        expect(p.bg, `${id}: not the Ocean background`).not.toBe(ocean.bg);
+        expect(p.bg, `${id}: not the default Onyx background`).not.toBe(ocean.bg);
       }
       // Open a room for a representative screenshot.
       await page.getByTestId('nav-rooms').locator('visible=true').click();
@@ -94,7 +94,7 @@ test('THEME-appearance picking a look on /appearance restyles the page and the a
   await page.getByRole('radio', { name: 'Pearl · Light look' }).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('pearl');
   await expect.poll(apBg).toBe('rgb(246, 243, 236)');
-  await page.getByRole('radio', { name: 'Ocean · Dark look' }).click();
+  await page.getByRole('radio', { name: 'Onyx · Dark look' }).click();
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('ocean');
   await expect.poll(apBg).toBe('rgb(14, 21, 24)');
   // Advanced: all looks, including the curated ones.
