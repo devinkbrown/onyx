@@ -5,7 +5,7 @@ The submit event carries only the account name; the ports runtime reads and
 clears the password field before issuing IDENTIFY.
 -}
 
-import App exposing (ConnectionState(..), Model, Msg(..))
+import App exposing (ConnectionState(..), Model, Msg(..), ReclaimPhase(..))
 import Dict
 import Html exposing (Attribute, Html, button, dd, div, dl, dt, form, h2, input, label, p, span, text)
 import Html.Attributes exposing (attribute, class, disabled, for, id, maxlength, name, placeholder, type_, value)
@@ -43,10 +43,15 @@ dialog model =
                 , status model
                 , case model.accountName of
                     Just account ->
-                        div [ class "onyx-connect-account" ]
-                            [ p [] [ text ("Signed in as " ++ account ++ ".") ]
-                            , button [ type_ "button", onClick ConnectionAccountSettings ] [ text "Account settings" ]
-                            ]
+                        if Maybe.map .phase model.sessionReclaim == Just Restoring then
+                            div [ class "onyx-connect-account", attribute "role" "status" ]
+                                [ p [] [ text ("Restoring your session as " ++ account ++ ".") ] ]
+
+                        else
+                            div [ class "onyx-connect-account" ]
+                                [ p [] [ text ("Signed in as " ++ account ++ ".") ]
+                                , button [ type_ "button", onClick ConnectionAccountSettings ] [ text "Account settings" ]
+                                ]
 
                     Nothing ->
                         div []

@@ -1451,6 +1451,9 @@ suite =
                         ( fresh, freshOut ) =
                             update (SessionCredentialStateReceived issued) waiting
 
+                        ( _, liveCredentialOut ) =
+                            update (SessionCredentialStateReceived { issued | issuance = Session.CredentialUnknown }) waiting
+
                         ( restored, _ ) =
                             feed waiting ":alice!u@h JOIN #root"
 
@@ -1463,6 +1466,7 @@ suite =
                     Expect.all
                         [ \_ -> Expect.equal Nothing fresh.passwordLoginRoom
                         , \_ -> Expect.equal True (List.member joinInvite freshOut)
+                        , \_ -> Expect.equal True (List.member joinInvite liveCredentialOut)
                         , \_ -> Expect.equal Nothing restoredWithCredential.passwordLoginRoom
                         , \_ -> Expect.equal False (List.member joinInvite restoredOut)
                         ]

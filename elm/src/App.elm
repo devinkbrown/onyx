@@ -42699,10 +42699,15 @@ updateRaw msg initialModel =
                         , sessionCredentialsRemembered = state.remembered
                         , sessionTokenIssuanceRequested = state.issuance == Session.CredentialPending
                     }
+
+                newCredentialIssued =
+                    model.sessionCredentialIssuance == Session.CredentialPending
+                        && state.issuance /= Session.CredentialPending
+                        && List.any (\credential -> not (List.member credential model.sessionTokens.credentials)) state.credentials
             in
             case model.passwordLoginRoom of
                 Just room ->
-                    if model.accountName /= Nothing && model.sessionCredentialIssuance == Session.CredentialPending && state.issuance == Session.CredentialIdle && not (List.isEmpty state.credentials) then
+                    if model.accountName /= Nothing && newCredentialIssued then
                         let
                             settled =
                                 { next | passwordLoginRoom = Nothing }
@@ -42956,9 +42961,8 @@ updateRaw msg initialModel =
                         else
                             ( sessionReady, [] )
 
-                    -- IDENTIFY succeeds through the private runtime's owner
-                    -- proof; the server does not send the client its own
-                    -- ACCOUNT notification or change its guest nick.
+                    -- Password sign-in reaches Elm through the runtime's
+                    -- owner proof. Older servers can retain the guest nick.
                     ( named, nickEffects ) =
                         case ( model.identifyReplyAccount, stamp.accountId, previousStamp ) of
                             ( Just requested, Just account, Just previous ) ->
