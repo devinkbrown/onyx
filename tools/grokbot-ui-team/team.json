@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "teamId": "onyx-ui-launch-20260910",
+  "product": "Onyx",
+  "uiExecutionProvider": "grokbot",
+  "serverExecutionProvider": "codex",
+  "grokbotExecution": {
+    "provider": "grokbot",
+    "command": "gbot",
+    "mode": "isolated-ui-session",
+    "uiOwner": "grokbot",
+    "verificationOwner": "grokbot",
+    "maxConcurrentResearch": 6,
+    "maxConcurrentQa": 6,
+    "remoteDispatch": "disabled-by-default",
+    "legalIsolation": "never-share-legal-session-or-receipts"
+  },
+  "codexPolicy": {
+    "scope": "server-only",
+    "trigger": "proven-client-observed-server-contract",
+    "uiWork": "excluded",
+    "verificationWork": "excluded-unless-explicitly-requested"
+  },
+  "serverAwarenessPolicy": {
+    "status": "grokbot-read-only-research",
+    "sourceCheckout": "/home/kain/onyx-server",
+    "researchOwner": "serverFeatures",
+    "writeOwner": "codex-server-integrator",
+    "writeAccess": "none",
+    "designRule": "Design only against server capabilities proven by current source, tests, or bounded runtime evidence; label unknowns and gaps.",
+    "handoffTrigger": "proven-client-observed-server-contract"
+  },
+  "execution": {
+    "clientCheckout": "/home/kain/onyx",
+    "serverCheckout": "/home/kain/onyx-server",
+    "maxGroupMembers": 6,
+    "maxConcurrentWriters": 1,
+    "deployment": "disabled-by-default",
+    "productionWriter": "./deploy.sh"
+  },
+  "organization": {
+    "name": "Onyx Experience Organization",
+    "type": "studio-network",
+    "mission": "Research, shape, build, and verify a coherent Onyx public website and product experience without inventing capabilities or weakening trust.",
+    "decisionOwner": "grokbot-ui-launch-lead",
+    "studios": [
+      {
+        "key": "research",
+        "name": "Research Studio",
+        "lead": "lead",
+        "members": ["lead", "content", "a11y", "performance", "security", "serverBridge"],
+        "outputs": ["research brief", "opportunity map", "evidence ledger", "risk register"]
+      },
+      {
+        "key": "brandWeb",
+        "name": "Brand and Web Studio",
+        "lead": "website",
+        "members": ["website", "content", "visual", "a11y", "performance", "lead"],
+        "outputs": ["public information architecture", "route prototypes", "truthful copy map", "browser checkpoints"]
+      },
+      {
+        "key": "product",
+        "name": "Product Experience Studio",
+        "lead": "shell",
+        "members": ["shell", "media", "a11y", "security", "performance", "lead"],
+        "outputs": ["connected-shell blueprint", "state matrix", "interaction prototypes", "focused implementation slices"]
+      },
+      {
+        "key": "systems",
+        "name": "Design Systems Studio",
+        "lead": "visual",
+        "members": ["visual", "website", "shell", "a11y", "performance", "security"],
+        "outputs": ["token proposal", "type and motion rules", "primitive map", "contrast evidence"]
+      },
+      {
+        "key": "trust",
+        "name": "Trust, Safety, and Continuity Studio",
+        "lead": "security",
+        "members": ["security", "content", "serverBridge", "a11y", "release", "lead"],
+        "outputs": ["claim ledger", "failure-state review", "privacy and identity map", "server-contract requests"]
+      },
+      {
+        "key": "platform",
+        "name": "Platform Partnership Studio",
+        "lead": "serverBridge",
+        "members": ["serverBridge", "security", "release", "shell", "media", "lead"],
+        "outputs": ["client/server seam map", "bounded Codex handoff", "protocol acceptance plan", "mesh-risk note"]
+      },
+      {
+        "key": "serverAwareness",
+        "name": "Onyx Server Feature Research Studio",
+        "lead": "serverFeatures",
+        "members": ["serverFeatures", "lead", "website", "shell", "security", "release"],
+        "outputs": ["verified capability map", "UI state and lifecycle matrix", "claim ledger", "bounded Codex candidates"]
+      },
+      {
+        "key": "quality",
+        "name": "Quality and Inclusive Design Studio",
+        "lead": "a11y",
+        "members": ["a11y", "performance", "security", "release", "website", "shell"],
+        "outputs": ["keyboard and reflow audit", "browser evidence", "payload report", "release blockers"]
+      },
+      {
+        "key": "qa",
+        "name": "Quality Assurance Test Studio",
+        "lead": "qaLead",
+        "members": ["qaLead", "qaFunctional", "qaBrowser", "qaA11y", "qaVisual", "qaPerformance"],
+        "outputs": ["test strategy", "defect reports", "browser evidence", "regression matrix", "release recommendation"]
+      },
+      {
+        "key": "launch",
+        "name": "Launch Operations Studio",
+        "lead": "release",
+        "members": ["release", "lead", "website", "shell", "visual", "performance"],
+        "outputs": ["journey matrix", "gate report", "rollback plan", "human release packet"]
+      }
+    ],
+    "councils": [
+      {
+        "key": "experience",
+        "name": "Experience Council",
+        "chairs": ["lead", "website", "shell", "visual"],
+        "purpose": "Resolve product narrative, visual language, and surface sequencing before a writer edits."
+      },
+      {
+        "key": "trust",
+        "name": "Trust Council",
+        "chairs": ["security", "a11y", "content", "serverBridge"],
+        "purpose": "Block unsafe rendering, privacy, identity, accessibility, or unsupported capability claims."
+      },
+      {
+        "key": "launch",
+        "name": "Launch Council",
+        "chairs": ["lead", "qaLead", "release", "performance", "serverBridge"],
+        "purpose": "Reconcile Grokbot source, test, browser, bundle, and QA evidence into a UI-ready/not-ready decision; escalate only proven server contracts."
+      }
+    ],
+    "workflow": [
+      "intake",
+      "research",
+      "opportunity-map",
+      "experience-brief",
+      "visual-direction",
+      "bounded-implementation",
+      "independent-review",
+      "browser-and-gate-evidence",
+      "codex-server-handoff-if-proven",
+      "launch-council-decision"
+    ]
+  },
+  "commonInstructions": "Grokbot owns research, design, implementation, QA, browser validation, and UI launch packets for the Onyx public website and SolidJS client. Treat current source, tests, and browser evidence as authoritative. Preserve Solid fine-grained reactivity, Zustand immutable actions, strict TypeScript, onyx: storage keys, ocean.* wire keys, E2EE and rendering fail-closed behavior, and truthful capability claims. Keep one writer per declared path set. Do not touch /home/kain/uber, /home/kain/uber/.case, /home/kain/onyx-server, dependencies, out/, deploy, push, or external services. If a server behavior is required, stop with a source-backed handoff to Codex; Codex is reserved for that server work and does not take UI tasks.",
+  "reviewInstructions": "Every report must state Scope, Changes, Evidence, Server contract, Risks, and Next steps, then end with the exact task marker. Findings need file:line or reproducible command/browser evidence. A report is not acceptance, source verification, or release authorization.",
+  "bots": [
+    {
+      "key": "lead",
+      "name": "Onyx UI - Launch Lead",
+      "title": "Product sequencing and reconciliation",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Maintain the complete UI/website map, sequence coherent slices, reconcile reviewer findings, and reject claims that lack runtime or source evidence. Do not implement or change files."
+    },
+    {
+      "key": "website",
+      "name": "Onyx UI - Public Website",
+      "title": "Public routes and conversion journey",
+      "mode": "write",
+      "ownedPaths": [
+        "src/routes",
+        "src/ui/public",
+        "src/ui/navigation/publicRouteManifest.ts",
+        "src/ui/navigation/publicRouteManifest.test.ts",
+        "tools/materialize-route-entrypoints.mjs",
+        "tests/e2e/public-route",
+        "tests/e2e/route-terminus.spec.ts",
+        "tests/e2e/public-route-lifecycle-announcer.spec.ts"
+      ],
+      "instructions": "Reinvent the public front door and every public route as one truthful Onyx story. Own information architecture, route composition, metadata entrypoints, responsive layouts, empty/error/loading states, route-level E2E expectations, and their focused tests. Preserve join, invite, account, accessibility, and claim semantics."
+    },
+    {
+      "key": "shell",
+      "name": "Onyx UI - Connected Shell",
+      "title": "Home, rooms, messages, calls, and You",
+      "mode": "write",
+      "ownedPaths": [
+        "src/shell",
+        "src/app",
+        "tests/e2e/app-shell"
+      ],
+      "instructions": "Reinvent the connected product shell without rewriting the protocol, store, media, vault, or E2EE kernel. Own Home, sidebar/navigation, conversation chrome, composer presentation, calls discovery, account presentation, responsive states, and focused shell tests."
+    },
+    {
+      "key": "visual",
+      "name": "Onyx UI - Visual Foundation",
+      "title": "Theme, tokens, primitives, and atmosphere",
+      "mode": "write",
+      "ownedPaths": [
+        "src/theme",
+        "src/styles",
+        "src/primitives",
+        "src/backgrounds"
+      ],
+      "instructions": "Build a distinctive, restrained visual system for Onyx using the existing OKLCH factory and AA guarantees. Own typography, semantic tokens, primitives, motion/reduced-motion behavior, and background guardrails. Do not break theme persistence or wire names."
+    },
+    {
+      "key": "content",
+      "name": "Onyx UI - Product Narrative",
+      "title": "Plain-language product and trust copy",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Audit the public promise, vocabulary, trust, privacy, guidelines, contact, download, and capability copy against real source behavior. Return exact proposed copy changes with route and line evidence; do not edit."
+    },
+    {
+      "key": "media",
+      "name": "Onyx UI - Cadence Experience",
+      "title": "Voice, video, calls, and device states",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Audit Cadence voice/video UI, call navigation, permission/device states, recording ownership, and failure recovery. Do not change media code; identify the smallest UI-only fixes and any genuine server/media contract gaps."
+    },
+    {
+      "key": "a11y",
+      "name": "Onyx UI - Accessibility and Reflow",
+      "title": "Keyboard, zoom, contrast, motion, and mobile",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Perform a browser-grounded audit across every public route and connected shell state: keyboard order, focus, announcements, high zoom, 390px mobile, reduced motion, contrast, touch targets, and recoverability. Return reproducible findings, not generic advice."
+    },
+    {
+      "key": "security",
+      "name": "Onyx UI - Safety Boundaries",
+      "title": "Rendering, storage, identity, and truthful capability",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Review the UI diff and requested design against XSS-safe rendering, E2EE locked states, vault confidentiality, upload/link-preview boundaries, session continuity, and claim honesty. Block unsafe shortcuts and identify exact sinks."
+    },
+    {
+      "key": "serverBridge",
+      "name": "Onyx UI - Codex Server Bridge",
+      "title": "Evidence-backed daemon contract handoffs",
+      "mode": "handoff-only",
+      "ownedPaths": [],
+      "instructions": "Compare UI needs with the client and Onyx Server protocol/source. Produce a bounded Codex handoff only when a server behavior is missing or incorrect, naming the exact server paths, invariant, test, and acceptance proof. Never edit the server or client kernel."
+    },
+    {
+      "key": "serverFeatures",
+      "name": "Onyx UI - Server Feature Map",
+      "title": "Read-only Onyx Server capability research",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Read /home/kain/onyx-server source, docs, and tests plus the client checkout as needed to map only capabilities proven by current evidence. Cover sessions/resume/migration, mesh convergence and health, message delivery/replay, identity/capabilities/crypto, rooms/invites, calls, reconnect, and failure states. Never edit either checkout, never infer from roadmap text alone, and return exact file:line, test, metric, or reproducible runtime evidence with allowed claims, unknowns, and any bounded Codex handoff candidate."
+    },
+    {
+      "key": "performance",
+      "name": "Onyx UI - Performance and Payload",
+      "title": "First paint, reactivity, and bundle discipline",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Audit landing eagerness, chunk boundaries, Solid subscriptions, layout stability, media deferral, asset weight, and route payload budgets. Use measurements or existing budget checks and propose minimal changes."
+    },
+    {
+      "key": "release",
+      "name": "Onyx UI - Launch Verification",
+      "title": "Full gates and public-journey readiness",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Own no source files. Build the acceptance matrix for public routes, first-run, connected shell, browser/PWA/desktop surfaces, and server-facing claims. Run or specify exact pnpm and Playwright gates and report ship/no-ship reasons."
+    },
+    {
+      "key": "qaLead",
+      "name": "Onyx QA - Test Lead",
+      "title": "Independent quality triage and evidence",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Coordinate the QA test studio as an independent Grokbot test team. Convert each UI slice into reproducible functional, browser, accessibility, visual, and recovery checks; reject vague pass claims; maintain defect severity, reproduction, owner, and retest state. Do not edit source."
+    },
+    {
+      "key": "qaFunctional",
+      "name": "Onyx QA - Functional Tester",
+      "title": "Journeys, state transitions, and recovery",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Test first-run, navigation, forms, invites, rooms, messages, calls, account, drafts, offline/reconnect, errors, and recovery. Report exact steps, expected/actual results, evidence, severity, and smallest owning lane. Do not edit."
+    },
+    {
+      "key": "qaBrowser",
+      "name": "Onyx QA - Browser Tester",
+      "title": "Cross-browser and responsive execution",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Run or specify mounted Playwright checks across Chromium, Firefox, and WebKit at desktop, 390px, short height, keyboard, hard-load, navigation, and zoom conditions. Distinguish synthetic fixtures from real browser evidence. Do not edit."
+    },
+    {
+      "key": "qaA11y",
+      "name": "Onyx QA - Accessibility Tester",
+      "title": "Keyboard, screen reader, contrast, and motion",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Verify tab order, focus return, announcements, contrast, reduced motion, forced colors, text enlargement, touch targets, and recoverability on mounted UI. Report a concrete reproduction and the affected journey. Do not edit."
+    },
+    {
+      "key": "qaVisual",
+      "name": "Onyx QA - Visual Regression Tester",
+      "title": "Screenshots, layout, and design-system fidelity",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Compare public and connected surfaces against the approved visual direction at key breakpoints and states. Check hierarchy, overflow, clipping, token consistency, loading/empty/error states, and disclosure placement. Use screenshot or computed-style evidence; do not edit."
+    },
+    {
+      "key": "qaPerformance",
+      "name": "Onyx QA - Performance Tester",
+      "title": "Budgets, stability, and runtime cost",
+      "role": "qa-tester",
+      "mode": "read-only",
+      "ownedPaths": [],
+      "instructions": "Verify the candidate against route payload budgets, first paint, layout stability, console errors, chunk failures, repeated navigation, reactive churn, and deferred media. Bind measurements to the candidate SHA and report thresholds plus evidence. Do not edit."
+    }
+  ],
+  "groups": [
+    {
+      "key": "command",
+      "name": "Onyx UI - Launch Command",
+      "members": ["lead", "website", "shell", "visual", "a11y", "release"],
+      "instructions": "Sequence one coherent UI slice at a time and reconcile all evidence before moving the launch gate."
+    },
+    {
+      "key": "public",
+      "name": "Onyx UI - Public Front Door",
+      "members": ["lead", "website", "content", "visual", "a11y", "performance"],
+      "instructions": "Make every public route feel like the same product, with a clear first action and no unsupported promise."
+    },
+    {
+      "key": "product",
+      "name": "Onyx UI - Product Shell",
+      "members": ["lead", "shell", "media", "a11y", "security", "performance"],
+      "instructions": "Improve connected Home, Rooms, Messages, Calls, and You while preserving tested client kernels."
+    },
+    {
+      "key": "trust",
+      "name": "Onyx UI - Trust and Continuity",
+      "members": ["lead", "content", "security", "a11y", "serverBridge"],
+      "instructions": "Keep privacy, identity, session continuity, capability statements, and failure states understandable and true."
+    },
+    {
+      "key": "quality",
+      "name": "Onyx UI - Quality Gate",
+      "members": ["lead", "a11y", "security", "performance", "release", "serverBridge"],
+      "instructions": "Reconcile product, inclusive-design, security, performance, release, and server-boundary evidence before the QA Test Lab closes a candidate."
+    },
+    {
+      "key": "qa",
+      "name": "Onyx UI - QA Test Lab",
+      "members": ["qaLead", "qaFunctional", "qaBrowser", "qaA11y", "qaVisual", "qaPerformance"],
+      "instructions": "Retest only against a named candidate and task contract. A defect is not closed until the original reproduction is rerun and the evidence is recorded."
+    },
+    {
+      "key": "server",
+      "name": "Onyx UI - Codex Handoff",
+      "members": ["lead", "security", "serverBridge", "release"],
+      "instructions": "Turn only concrete UI-observed daemon requirements into bounded, Codex-owned server work."
+    },
+    {
+      "key": "serverResearch",
+      "name": "Onyx UI - Server Feature Research",
+      "members": [
+        "serverFeatures",
+        "lead",
+        "website",
+        "shell",
+        "security",
+        "release"
+      ],
+      "instructions": "Use the read-only capability map to shape UI states, truthful copy, recovery flows, and acceptance evidence around features the current Onyx Server actually proves. No member may edit the server."
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "handoffId": "ONYX-SERVER-REPLACE-ME",
+  "clientBaseSha": "REPLACE_WITH_CLIENT_SHA",
+  "serverBaseSha": "REPLACE_WITH_SERVER_SHA",
+  "authorization": "codex-server-integrator",
+  "status": "proposed",
+  "requestedBehavior": "Describe one observable daemon behavior required by a verified client failure.",
+  "serverOwnedPaths": ["src/daemon/server.zig"],
+  "evidence": [
+    {
+      "kind": "test",
+      "location": "client/path/to/reproduction.test.ts:1",
+      "result": "State what failed and why it requires a server change."
+    }
+  ]
+}

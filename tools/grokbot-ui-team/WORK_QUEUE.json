@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "teamId": "onyx-ui-launch-20260910",
+  "owner": "grokbot",
+  "serverPolicy": {
+    "status": "excluded",
+    "owner": "codex-server-integrator",
+    "trigger": "only a source-backed client-observed contract"
+  },
+  "serverAwareness": {
+    "status": "required",
+    "owner": "serverFeatures",
+    "sourceCheckout": "/home/kain/onyx-server",
+    "writeAccess": "none",
+    "requiredOutput": "A source-and-test-grounded capability map consumed by UI, QA, trust, release, and handoff lanes."
+  },
+  "codexPolicy": {
+    "scope": "server-only",
+    "uiTasks": "excluded",
+    "routineUiVerification": "grokbot-owned"
+  },
+  "usagePolicy": {
+    "objective": "maximize useful UI progress per Grokbot turn",
+    "parallelReadOnly": 6,
+    "serialWriters": 1,
+    "reuseEvidence": true,
+    "retestOnlyChangedSlices": true,
+    "batchRelatedReads": true,
+    "stopOnNoDelta": true,
+    "neverRepeat": "a passing gate or audit without a changed candidate"
+  },
+  "excludedBots": ["serverBridge"],
+  "items": [
+    {
+      "id": "UI-RESEARCH-001",
+      "studio": "research",
+      "bot": "lead",
+      "kind": "research",
+      "status": "active",
+      "paths": ["src/index.tsx", "src/routes", "docs"],
+      "objective": "Maintain the complete public route, first-run, connected-shell, and trust-surface map with source-backed opportunities and dependencies."
+    },
+    {
+      "id": "UI-SERVER-FEATURES-001",
+      "studio": "serverAwareness",
+      "bot": "serverFeatures",
+      "kind": "research",
+      "status": "active",
+      "paths": [],
+      "objective": "Read the current Onyx Server source, docs, tests, and bounded runtime evidence to map real client-visible capabilities, lifecycle states, recovery behavior, unsupported claims, and any proven Codex handoff candidates for the UI team."
+    },
+    {
+      "id": "UI-WEB-001",
+      "studio": "brandWeb",
+      "bot": "website",
+      "kind": "implementation",
+      "status": "queued",
+      "paths": ["src/routes", "src/ui/public", "src/ui/navigation/publicRouteManifest.ts", "tools/materialize-route-entrypoints.mjs", "tests/e2e/public-route", "tests/e2e/route-terminus.spec.ts", "tests/e2e/public-route-lifecycle-announcer.spec.ts"],
+      "objective": "Own the route and metadata authority slice, including hard-load/client parity and the public information architecture."
+    },
+    {
+      "id": "UI-CONTENT-001",
+      "studio": "brandWeb",
+      "bot": "content",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["src/routes", "docs/PUBLIC_COMPANY_SITE.md", "docs/PUBLIC_LAUNCH_ROADMAP.md"],
+      "objective": "Reconcile public promises, page jobs, help destinations, trust language, and roadmap status against current source behavior."
+    },
+    {
+      "id": "UI-VISUAL-001",
+      "studio": "systems",
+      "bot": "visual",
+      "kind": "implementation",
+      "status": "queued",
+      "paths": ["src/theme", "src/styles", "src/primitives", "src/backgrounds"],
+      "objective": "Apply the approved visual direction through semantic tokens, typography, primitives, responsive composition, and reduced-motion rules."
+    },
+    {
+      "id": "UI-SHELL-001",
+      "studio": "product",
+      "bot": "shell",
+      "kind": "implementation",
+      "status": "queued",
+      "paths": ["src/shell", "src/app", "tests/e2e/app-shell"],
+      "objective": "Reinvent connected navigation and conversation presentation while preserving selection, unread, draft, call, and recovery semantics."
+    },
+    {
+      "id": "UI-MEDIA-001",
+      "studio": "product",
+      "bot": "media",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["src/shell", "src/app", "src/lib/platform.ts", "tests/e2e"],
+      "objective": "Map voice/video/device states and call ownership across navigation; identify UI-only fixes and refuse unsupported hardware claims."
+    },
+    {
+      "id": "UI-TRUST-001",
+      "studio": "trust",
+      "bot": "security",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["src/shell", "src/lib/preview", "src/lib/upload", "src/lib/e2ee"],
+      "objective": "Protect encrypted rendering, link-preview consent, attachment confidentiality, identity, storage, and truthful capability boundaries."
+    },
+    {
+      "id": "UI-A11Y-001",
+      "studio": "quality",
+      "bot": "a11y",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["src", "tests/e2e"],
+      "objective": "Define mounted keyboard, focus, zoom, contrast, motion, forced-colors, touch, and recovery evidence for every major surface."
+    },
+    {
+      "id": "UI-PERF-001",
+      "studio": "quality",
+      "bot": "performance",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["src", "tests/e2e", "vite.config.ts", "package.json"],
+      "objective": "Measure route payload, first paint, layout stability, deferred media, reactivity cost, chunk failure, and navigation recovery."
+    },
+    {
+      "id": "UI-RELEASE-001",
+      "studio": "launch",
+      "bot": "release",
+      "kind": "research",
+      "status": "queued",
+      "paths": ["tests/e2e", "docs", "package.json", "playwright.config.ts"],
+      "objective": "Keep a candidate-bound launch matrix that separates source, unit, browser, connected, device, package, deployment, and rollback evidence."
+    },
+    {
+      "id": "UI-QA-LEAD-001",
+      "studio": "qa",
+      "bot": "qaLead",
+      "kind": "qa-triage",
+      "status": "queued",
+      "paths": ["tests/e2e", "src"],
+      "objective": "Turn every implementation packet into a defect taxonomy, ownership map, retest plan, and regression matrix."
+    },
+    {
+      "id": "UI-QA-FUNCTIONAL-001",
+      "studio": "qa",
+      "bot": "qaFunctional",
+      "kind": "qa-functional",
+      "status": "queued",
+      "paths": ["tests/e2e", "src/routes", "src/shell", "src/app"],
+      "objective": "Exercise first-run, invites, forms, navigation, rooms, messages, calls, account, drafts, offline/reconnect, and failure recovery."
+    },
+    {
+      "id": "UI-QA-BROWSER-001",
+      "studio": "qa",
+      "bot": "qaBrowser",
+      "kind": "qa-browser",
+      "status": "queued",
+      "paths": ["tests/e2e", "playwright.config.ts"],
+      "objective": "Run mounted Chromium, Firefox, and WebKit journeys at desktop, 390px, short height, hard-load, navigation, and real zoom conditions."
+    },
+    {
+      "id": "UI-QA-A11Y-001",
+      "studio": "qa",
+      "bot": "qaA11y",
+      "kind": "qa-accessibility",
+      "status": "queued",
+      "paths": ["tests/e2e", "src/theme", "src/primitives"],
+      "objective": "Retest tab order, focus return, announcements, contrast, reduced motion, forced colors, text enlargement, and touch targets on mounted UI."
+    },
+    {
+      "id": "UI-QA-VISUAL-001",
+      "studio": "qa",
+      "bot": "qaVisual",
+      "kind": "qa-visual",
+      "status": "queued",
+      "paths": ["tests/e2e", "src/routes", "src/shell", "src/theme"],
+      "objective": "Check screenshots and computed styles for hierarchy, overflow, clipping, token consistency, and honest loading/empty/error disclosures."
+    },
+    {
+      "id": "UI-QA-PERF-001",
+      "studio": "qa",
+      "bot": "qaPerformance",
+      "kind": "qa-performance",
+      "status": "queued",
+      "paths": ["tests/e2e", "package.json", "vite.config.ts"],
+      "objective": "Bind payload and runtime measurements to the candidate SHA and verify repeated navigation, console cleanliness, chunk recovery, and budget thresholds."
+    }
+  ]
+}
