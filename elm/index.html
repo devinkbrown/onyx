@@ -375,8 +375,8 @@
     },
     onFeatureReadiness: function (state) { app.ports.runtimeFeatureReadiness.send(state); },
     onCapabilityResolution: function (state) { app.ports.runtimeCapabilityResolution.send(state); },
-    onConnectionState: function (state, url) {
-      if (state === "live") app.ports.wsOpened.send({ url: url });
+    onConnectionState: function (state, url, binaryMedia) {
+      if (state === "live") app.ports.wsOpened.send({ url: url, binaryMedia: binaryMedia });
       else if (state === "offline") app.ports.wsClosed.send({ clean: false, reason: "connection closed" });
     }
   };

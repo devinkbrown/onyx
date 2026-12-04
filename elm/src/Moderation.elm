@@ -1,5 +1,6 @@
 module Moderation exposing
     ( ModerationKind(..)
+    , PanelSection(..)
     , Draft
     , NormalizedAction(..)
     , ReviewCopy
@@ -41,6 +42,13 @@ maxMaskLength =
 maxReasonLength : Int
 maxReasonLength =
     200
+
+
+type PanelSection
+    = Blocks
+    | People
+    | Access
+    | Activity
 
 
 {-| Reviewable action kinds. -}

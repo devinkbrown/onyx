@@ -253,7 +253,7 @@ port wsLines : ({ at : Int, lines : List String } -> msg) -> Sub msg
 port wsFrames : (Decode.Value -> msg) -> Sub msg
 
 
-port wsOpened : ({ url : String } -> msg) -> Sub msg
+port wsOpened : (Decode.Value -> msg) -> Sub msg
 
 
 port wsClosed : ({ clean : Bool, reason : String } -> msg) -> Sub msg
@@ -1348,6 +1348,17 @@ runtimeSessionTokenSaslStatusMessage value =
         |> Result.withDefault App.SessionCredentialsIgnored
 
 
+wsOpenedMessage : Decode.Value -> App.Msg
+wsOpenedMessage =
+    Decode.decodeValue
+        (Decode.map2
+            (\url binaryMedia -> App.WsOpenedWithTransport { url = url, binaryMedia = binaryMedia })
+            (Decode.field "url" Decode.string)
+            (Decode.oneOf [ Decode.field "binaryMedia" Decode.bool, Decode.succeed False ])
+        )
+        >> Result.withDefault App.SessionCredentialsIgnored
+
+
 runtimeCapturePreparedMessage : Decode.Value -> App.Msg
 runtimeCapturePreparedMessage value =
     let
@@ -2423,7 +2434,7 @@ subscriptions model =
         , uploadDone App.UploadDone
         , uploadProgress App.UploadProgress
         , previewDone App.PreviewArrived
-        , wsOpened App.WsOpened
+        , wsOpened wsOpenedMessage
         , wsClosed App.WsClosed
         , notifyPermissionChanged App.NotifyPermissionChanged
         , visibilityChanged (\state -> App.VisibilityChanged { visible = state.visible, focused = state.focused })

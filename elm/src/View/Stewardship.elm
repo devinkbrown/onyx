@@ -26,7 +26,7 @@ roomCareButton : Model -> String -> Html Msg
 roomCareButton model channel =
     case Dict.get (App.ircCaseKey model channel) model.channels of
         Nothing ->
-            div [] []
+            text ""
 
         Just room ->
             if Stewardship.isConsumerStewardshipRoom (Stewardship.memberCount (stewardMembersOf model channel)) then
@@ -39,7 +39,7 @@ roomCareButton model channel =
                     [ text "Room care" ]
 
             else
-                div [] []
+                text ""
 
 
 {-| The shell-level Room-care sheet for the opened room. A room that

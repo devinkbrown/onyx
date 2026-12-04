@@ -1397,6 +1397,45 @@ suite =
                         , \_ -> Expect.equal True (List.member (RuntimeDomain.ResumeSession (Ids.credentialRefToRuntime credentialRef) False) (runtimeActions recoveryOut))
                         ]
                         ()
+            , test "signing into an already registered socket discovers the account’s conversations" <|
+                \_ ->
+                    let
+                        guestOwner =
+                            { testRuntimeOwner | ownerRef = "guest_owner_000000000000000000000001", accountId = Nothing, accountGeneration = 0 }
+
+                        guest =
+                            { blank
+                                | connection = Live
+                                , runtimeOwnerStamp = Just guestOwner
+                                , caps = [ "draft/chathistory", "labeled-response", "standard-replies" ]
+                                , serverPrefix = Just "irc.example"
+                                , historyTargetsPending = True
+                                , historyTargetsLabel = Just "guest-targets"
+                                , lastHistoryTargetsSweepAt = Just 1000
+                            }
+
+                        ( signedIn, outbound ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) guest
+
+                        ( _, repeated ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) signedIn
+
+                        countRequests effects =
+                            List.filter (\effect -> case effect of
+                                SendLine line ->
+                                    String.contains "CHATHISTORY TARGETS timestamp=1970-01-01T00:00:00.000Z" line
+
+                                _ ->
+                                    False
+                            ) effects
+                                |> List.length
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal 1 (countRequests outbound)
+                        , \_ -> Expect.equal 0 (countRequests repeated)
+                        , \_ -> Expect.notEqual (Just "guest-targets") signedIn.historyTargetsLabel
+                        ]
+                        ()
             , test "session bearer text never reaches the service log, inbox, or rows" <|
                 \_ ->
                     let
@@ -2333,29 +2372,48 @@ suite =
                         , \_ -> Expect.equal Nothing updated.activeChannel
                         ]
                         ()
-            , test "transport-unavailable capture reports its bounded reason without dispatching media" <|
+            , test "the room call opens a provisional stage and a failed join has an outcome" <|
                 \_ ->
                     let
-                        ( updated, effects ) =
-                            update
-                                (RuntimeCapturePrepared
-                                    { ownerRef = testRuntimeOwner.ownerRef
-                                    , connectionGeneration = testRuntimeOwner.connectionGeneration
-                                    , accountGeneration = testRuntimeOwner.accountGeneration
-                                    , conversationId = "#room"
-                                    , captureRef = "capture_reference_0000001"
-                                    , kind = "voice"
-                                    , available = False
-                                    , reason = Just "transport-unavailable"
-                                    , deviceRef = Nothing
-                                    , callRef = Nothing
-                                    }
-                                )
-                                { blank | runtimeOwnerStamp = Just testRuntimeOwner, activeChannel = Just "#room" }
+                        room =
+                            liveRoom "me" "#room"
+
+                        joined =
+                            { room | accountName = Just "alice", runtimeOwnerStamp = Just testRuntimeOwner }
+
+                        capture =
+                            { ownerRef = testRuntimeOwner.ownerRef
+                            , connectionGeneration = testRuntimeOwner.connectionGeneration
+                            , accountGeneration = testRuntimeOwner.accountGeneration
+                            , conversationId = "#room"
+                            , captureRef = "capture_reference_0000001"
+                            , kind = "voice"
+                            , available = True
+                            , reason = Nothing
+                            , deviceRef = Nothing
+                            , callRef = Nothing
+                            }
+
+                        ( pending, effects ) =
+                            update (RuntimeCapturePrepared capture) joined
+
+                        ( refused, refusedEffects ) =
+                            update (RuntimeCapturePrepared { capture | available = False, reason = Just "transport-unavailable" }) joined
+
+                        ( stale, staleEffects ) =
+                            update (RuntimeCapturePrepared { capture | connectionGeneration = testRuntimeOwner.connectionGeneration + 1 }) joined
                     in
                     Expect.all
-                        [ \_ -> Expect.equal (Just "transport-unavailable") updated.composerError
-                        , \_ -> Expect.equal [] (runtimeActions effects)
+                        [ \_ -> Expect.equal True pending.callsOpen
+                        , \_ -> Expect.equal Nav.Calls pending.navSection
+                        , \_ -> Expect.equal (Just "#room") pending.calls.channel
+                        , \_ -> Expect.equal Media.HubProvisional (Media.classifyHubPresentation pending.calls.lifecycle pending.calls.startedAt)
+                        , \_ -> Expect.equal [ RuntimeDomain.MediaJoin "#room" "voice" capture.captureRef ] (runtimeActions effects)
+                        , \_ -> Expect.equal True refused.callsOpen
+                        , \_ -> Expect.equal (Just Media.CallFailed) refused.calls.outcome
+                        , \_ -> Expect.equal [] (runtimeActions refusedEffects)
+                        , \_ -> Expect.equal False stale.callsOpen
+                        , \_ -> Expect.equal [] staleEffects
                         ]
                         ()
             , test "input switch is fenced to the call ref captured before browser permission" <|
@@ -2541,6 +2599,31 @@ suite =
                 in
                 Expect.equal [ "alice", "bob", "carol", "me" ]
                     (List.sort (membersOf m2 "#c"))
+        , test "a server operator prefix updates the roster without posting +Y in chat" <|
+            \_ ->
+                let
+                    joined =
+                        joinFirst blank "me" "#root"
+
+                    ( learned, _ ) =
+                        feed joined ":irc.example 005 me PREFIX=(Yov)*@+ :supported"
+
+                    ( rostered, _ ) =
+                        feed learned ":irc.example 353 me = #root :me kain"
+
+                    ( projected, _ ) =
+                        feed rostered ":irc.example MODE #root +Y kain"
+
+                    rank =
+                        Dict.get "#root" projected.channels
+                            |> Maybe.andThen (.members >> Dict.get "kain")
+                            |> Maybe.map (.modes >> Set.member 'Y')
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just True) rank
+                    , \_ -> Expect.equal (Maybe.map .messages (Dict.get "#root" rostered.channels)) (Maybe.map .messages (Dict.get "#root" projected.channels))
+                    ]
+                    ()
         , test "prefixed nicks keep their status modes" <|
             \_ ->
                 let

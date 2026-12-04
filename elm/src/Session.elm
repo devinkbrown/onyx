@@ -612,7 +612,7 @@ productCaps =
     , { id = "draft/read-marker", label = "Read markers", hint = "Multi-device read position" }
     , { id = "draft/multiline", label = "Multiline", hint = "Long messages as batches" }
     , { id = "onyx/e2ee", label = "Onyx E2EE", hint = "Encrypted DM tags" }
-    , { id = "onyx/media", label = "Onyx media", hint = "Voice/video plane" }
+    , { id = "onyx/media", label = "Onyx media", hint = "Voice and video calls" }
     , { id = "draft/webpush", label = "Web Push", hint = "Closed-tab notifications" }
     ]
 

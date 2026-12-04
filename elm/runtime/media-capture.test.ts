@@ -83,7 +83,7 @@ describe('media capture activity ownership', () => {
 
 describe('media capture expiry during the permission prompt', () => {
   afterEach(() => { vi.useRealTimers(); });
-  const setup = () => {
+  const setup = (audioContextFactory?: () => AudioContext) => {
     vi.useFakeTimers();
     const owner = makeOwner();
     const captured = streamWithTrack();
@@ -92,7 +92,7 @@ describe('media capture expiry during the permission prompt', () => {
     const broker = createMediaCapture({
       ownerSnapshot: () => owner, isCurrent: candidate => candidate.ownerRef === owner.ownerRef,
       mediaDevices: { getUserMedia: () => new Promise<MediaStream>(resolve => { resolveCapture = resolve; }) } as unknown as MediaDevices,
-      now: () => clock, lifetimeMs: 10_000,
+      now: () => clock, lifetimeMs: 10_000, ...(audioContextFactory ? { audioContextFactory } : {}),
     });
     const intent = { ref: 'capture-reference-slow-grant', owner, kind: 'voice' as const, room: '#room' };
     const advance = async (ms: number) => { clock += ms; await vi.advanceTimersByTimeAsync(ms); };
@@ -118,6 +118,38 @@ describe('media capture expiry during the permission prompt', () => {
     await h.advance(30_000);
     h.resolve(h.captured.stream);
     await expect(claiming).resolves.toMatchObject({ stream: h.captured.stream });
+    h.broker.dispose();
+  });
+
+  it('ends a claim and stops the microphone if the audio context never starts', async () => {
+    const close = vi.fn(async () => {});
+    const h = setup(() => ({
+      state: 'suspended',
+      resume: () => new Promise<void>(() => {}),
+      close,
+    }) as unknown as AudioContext);
+    h.broker.prepareFromGesture(h.intent);
+    const claiming = h.broker.claim(h.intent.ref, h.owner, h.intent.room);
+    await h.advance(30_000);
+    h.resolve(h.captured.stream);
+    await h.advance(0);
+    expect(h.captured.track.readyState).toBe('live');
+    await h.advance(10_001);
+    await expect(claiming).resolves.toBeNull();
+    expect(h.captured.track.readyState).toBe('ended');
+    expect(close).toHaveBeenCalledOnce();
+    h.broker.dispose();
+  });
+
+  it('settles a cancelled claim before permission resolves and stops any late stream', async () => {
+    const h = setup();
+    h.broker.prepareFromGesture(h.intent);
+    const claiming = h.broker.claim(h.intent.ref, h.owner, h.intent.room);
+    h.broker.release(h.intent.ref, h.owner, h.intent.room);
+    await expect(claiming).resolves.toBeNull();
+    h.resolve(h.captured.stream);
+    await h.advance(0);
+    expect(h.captured.track.readyState).toBe('ended');
     h.broker.dispose();
   });
 

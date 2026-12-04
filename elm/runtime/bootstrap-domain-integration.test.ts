@@ -129,6 +129,32 @@ describe('browser runtime domain envelope', () => {
     else Reflect.deleteProperty(globalThis.navigator,'mediaDevices');
   });
 
+  it('reports media only on a WebSocket that negotiated the binary media protocol', () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    const endpoint = 'wss://media-diagnostics.fixture.test/ws';
+    const status = vi.fn();
+    const runtime = createBrowserRuntime({
+      networkId: 'media-diagnostics', endpointId: 'diagnostics', trustedEndpoints: [], initialUrl: endpoint,
+      onLines: () => {}, onConnectionState: status,
+    });
+    dispose = () => runtime.dispose();
+
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const irc = FixtureWebSocket.instances.at(-1)!;
+    expect(irc.offeredProtocols).toContain('onyx.irc-media.v1');
+    irc.open();
+    expect(status).toHaveBeenLastCalledWith('live', endpoint, false);
+    irc.close();
+
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const media = FixtureWebSocket.instances.at(-1)!;
+    Object.defineProperty(media, 'protocol', { value: 'onyx.irc-media.v1' });
+    media.open();
+    expect(status).toHaveBeenLastCalledWith('live', endpoint, true);
+    media.close();
+    expect(status).toHaveBeenLastCalledWith('offline', endpoint, false);
+  });
+
   it.each(['unset', 'timeout', 'pending'] as const)('confirms the newest read-marker write with a %s lookup', async (outcome) => {
     Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
     memoryLocalStorage();

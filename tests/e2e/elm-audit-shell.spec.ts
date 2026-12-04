@@ -29,6 +29,29 @@ const scenes: Record<string, Scene> = {
   },
   'room-huge': async p => { await openRoot(p, { hugeRoot: true }); },
   'room-members': async p => { await openRoot(p); const toggle = p.getByRole('button', { name: 'Members', exact: true }); if (await toggle.isVisible()) await toggle.click(); await expect(p.locator('#client-members')).toBeVisible(); },
+  'room-moderation': async p => {
+    const wire = await openRoot(p);
+    const toggle = p.getByRole('button', { name: 'Members', exact: true });
+    if (await toggle.isVisible()) await toggle.click();
+    const roster = p.getByRole('region', { name: 'Members' });
+    await expect(roster.getByRole('button', { name: 'View network profile for jun' })).toBeVisible();
+    await expect(roster.getByRole('button', { name: 'Moderation' })).toHaveCount(0);
+    wire.push(':irc.onyx.test MODE #root +o kai');
+    const opener = roster.getByRole('button', { name: 'Moderation', exact: true });
+    await expect(opener).toBeVisible();
+    await expect(roster.getByText('Active blocks', { exact: true })).toHaveCount(0);
+    await opener.click();
+    const dialog = p.getByRole('dialog', { name: 'Room moderation' });
+    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole('heading', { name: 'Active blocks' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'People', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: 'Invite someone' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Active blocks' })).toHaveCount(0);
+    await p.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await opener.click();
+  },
   'room-search': async p => { await openRoot(p); await p.getByRole('button', { name: 'Search', exact: true }).click(); await p.getByRole('searchbox', { name: 'Search messages' }).fill('call'); await settle(p); },
   'room-pins': async p => { await openRoot(p); await openRoomTool(p, 'ribbon-pins'); await expect(p.getByRole('dialog', { name: 'Pinned messages', exact: true })).toBeVisible(); },
   'room-media': async p => { await openRoot(p); await openRoomTool(p, 'ribbon-room-media'); await expect(p.getByRole('dialog', { name: 'Pictures, files, and links', exact: true })).toBeVisible(); },

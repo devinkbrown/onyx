@@ -149,7 +149,7 @@ export interface BrowserRuntimeConfig {
    * continue to be delivered immediately through onLines. */
   readonly onFrames?: (batch: { readonly owner: { readonly ownerRef: string; readonly networkId: string; readonly accountId: string | null;
     readonly accountGeneration: number; readonly connectionGeneration: number }; readonly frames: readonly PublicIngressFrame[] }) => void;
-  readonly onConnectionState?: (state: 'offline' | 'connecting' | 'live', url: string) => void;
+  readonly onConnectionState?: (state: 'offline' | 'connecting' | 'live', url: string, binaryMedia: boolean) => void;
   readonly onCredentialState?: (state: { readonly credentials: readonly CredentialMetadata[]; readonly issuance: 'idle' | 'pending' | 'unknown'; readonly remembered: boolean }) => void;
   readonly onPrivateReportState?: (state: PrivateReportState & { readonly ownerRef: string; readonly accountGeneration: number; readonly connectionGeneration: number }) => void;
   readonly onOwnerState?: (state: { readonly ownerRef: string; readonly networkId: string; readonly accountId: string | null; readonly accountGeneration: number; readonly connectionGeneration: number }) => void;
@@ -953,6 +953,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   };
   const trustedEndpoints = new Set(config.trustedEndpoints.map(value => makeEndpointId(value)).filter((value): value is EndpointId => value !== null));
   const storage = (() => { try { return globalThis.localStorage; } catch { return null; } })();
+  const tabStorage = (() => { try { return globalThis.sessionStorage; } catch { return undefined; } })();
   const identity = createIdentityOwner({ ownerSnapshot: snapshot, isCurrent,storage,
     issuerEndpointId:()=>endpointId,isTrustedIssuer:(network,endpoint)=>network===networkId&&endpoint===endpointId&&trustedEndpoints.has(endpoint),
     isAuthContextCurrent:(ref,context)=>{const saved=saslContexts.get(ref);const mechanisms=capabilityValues.get('sasl')??'';
@@ -1173,7 +1174,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     onBinary: () => {},
     onState: (state, sourceOwner) => {
       if(state==='offline'&&physicalStarted&&isCurrent(sourceOwner))retirePhysicalOwner(sourceOwner);
-      config.onConnectionState?.(state, currentUrl);
+      config.onConnectionState?.(state, currentUrl, state === 'live' && transport.supportsBinaryMedia());
     },
   });
   closeForCapabilityFailure=()=>retirePhysicalOwner(snapshot(),true);
@@ -1509,6 +1510,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const roomGates = new Map<string,'paused-membership-change'|'ready'|'recovery-required'>();
   credentials = createCredentialOwner({
     storage,
+    ...(tabStorage ? { tabStorage } : {}),
     ownerSnapshot: snapshot,
     isCurrent,
     issuerEndpoint: () => endpointId,
@@ -2941,6 +2943,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(!accountWasProven)privateAccountSecurity?.retireOwner(previous);
     retireMediaOwner(previous,snapshot());
     workerTargets.clear();workerActivations.clear();pushConsentRefs.clear();
+    if (previous.accountId !== null) credentials.clearTabCredential(previous);
     credentials.retire(previous);
     retireRecoveryIssuanceForOwner(previous);
     if (learnedPrefix && accountId) {

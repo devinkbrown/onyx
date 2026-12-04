@@ -458,16 +458,14 @@ html, body {
   min-height: 0;
 }
 
-.onyx-rail, .onyx-roster {
+.onyx-rail {
   background: var(--onyx-panel);
   overflow-y: auto;
   padding: 12px;
 }
 
 .onyx-rail { border-right: 1px solid var(--onyx-line); }
-.onyx-roster { border-left: 1px solid var(--onyx-line); }
-
-.onyx-rail h2, .onyx-roster h2 {
+.onyx-rail h2 {
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
@@ -475,8 +473,6 @@ html, body {
   color: var(--onyx-faint);
   margin: 0 0 8px;
 }
-
-.onyx-roster-group h2 { margin-top: 12px; }
 
 .onyx-rail ul, .onyx-roster ul, .onyx-thread {
   list-style: none;
@@ -1394,16 +1390,6 @@ html, body {
 .onyx-steward-btn:disabled { opacity: 0.45; cursor: default; }
 .onyx-steward-btn-primary { background: var(--onyx-accent); border-color: var(--onyx-accent); color: var(--onyx-accent-ink); font-weight: 700; }
 .onyx-steward-btn-danger { background: transparent; border-color: var(--onyx-bad); color: var(--onyx-bad); }
-.onyx-roster-care {
-  background: transparent;
-  border: 1px solid var(--onyx-line);
-  border-radius: 6px;
-  color: var(--onyx-dim);
-  cursor: pointer;
-  font-size: 12px;
-  margin-bottom: 8px;
-  padding: 2px 10px;
-}
 .onyx-message { position: relative; }
 .onyx-msg-menu-trigger {
   background: transparent;
@@ -2183,16 +2169,201 @@ html, body {
   .onyx-react-close, .onyx-react-pop .onyx-react-choice { min-width: var(--hit); min-height: var(--hit); }
 }
 
-/* ---- Members: one full-width row control per member. ---- */
+/* ---- Room member list ---- */
+.onyx-roster {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--onyx-panel);
+  border-left: 1px solid var(--onyx-line);
+}
+.onyx-roster-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 60px;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--onyx-line);
+}
+.onyx-roster-head h2 { margin: 0; color: var(--onyx-text); font-size: var(--fs-lg); font-weight: 650; }
+.onyx-roster-count {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  background: var(--onyx-panel-2);
+  color: var(--onyx-dim);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.onyx-roster-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 10px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.onyx-roster-empty { padding: 12px 16px; color: var(--onyx-dim); font-size: var(--fs-sm); }
+.onyx-roster-group + .onyx-roster-group { margin-top: 14px; }
+.onyx-roster-group h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 3px;
+  padding: 0 8px;
+  color: var(--onyx-dim);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+}
+.onyx-roster-group-count { font-variant-numeric: tabular-nums; }
 .onyx-member { display: block; padding: 0; }
 .onyx-member-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--onyx-text); text-align: left; cursor: pointer; }
 .onyx-member-row:hover, .onyx-member-row:focus-visible { background: var(--onyx-panel-2); }
 .onyx-member-row .onyx-member-nick { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); }
-.onyx-member-badge { flex: none; font-size: 11px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--onyx-dim); border: 1px solid var(--onyx-line); border-radius: var(--r-pill); padding: 1px 6px; }
 .onyx-member-presence-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--onyx-ok); }
 .onyx-member-presence-dot.is-away { background: transparent; border: 1.5px solid var(--onyx-faint); }
 .onyx-away .onyx-member-nick { color: var(--onyx-dim); }
+.onyx-roster-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--onyx-line);
+}
+.onyx-roster-footer:not(:has(button)) { display: none; }
+.onyx-roster-footer button, .onyx-roster-close {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--onyx-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.onyx-roster-footer button { flex: 1 1 auto; }
+.onyx-roster-close { display: none; min-width: 44px; margin-left: auto; }
+.onyx-roster-footer button:hover, .onyx-roster-close:hover { background: var(--onyx-panel-2); }
 @media (hover: none), (max-width: 60rem) { .onyx-member-row { min-height: var(--hit); } }
+
+/* ---- Room moderation ---- */
+.onyx-moderation-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 67;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.onyx-moderation-backdrop { position: absolute; inset: 0; background: var(--onyx-veil); }
+.onyx-moderation-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 680px);
+  height: min(680px, 84dvh);
+  overflow: hidden;
+  border: 1px solid var(--onyx-line-strong);
+  border-radius: var(--r-lg);
+  background: var(--onyx-panel);
+  color: var(--onyx-text);
+  box-shadow: var(--el-2);
+}
+.onyx-moderation-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 12px; }
+.onyx-moderation-panel h2, .onyx-moderation-panel h3, .onyx-moderation-panel p { margin: 0; }
+.onyx-moderation-panel h2 { font-size: 1.25rem; line-height: 1.25; }
+.onyx-moderation-panel h3 { font-size: var(--fs-md); }
+.onyx-moderation-room { color: var(--onyx-dim); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.onyx-moderation-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 0 16px 10px;
+  border-bottom: 1px solid var(--onyx-line);
+}
+.onyx-moderation-panel button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-sm);
+  background: var(--onyx-panel-2);
+  color: var(--onyx-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.onyx-moderation-panel button:disabled { opacity: 0.55; cursor: default; }
+.onyx-moderation-panel button:not(:disabled):hover { border-color: var(--onyx-line-strong); }
+.onyx-moderation-nav button { padding-inline: 3px; border-color: transparent; background: transparent; color: var(--onyx-dim); font-weight: 650; }
+.onyx-moderation-nav button[aria-pressed="true"] { border-color: var(--onyx-line-strong); background: var(--onyx-accent-soft); color: var(--onyx-text); }
+.onyx-moderation-panel .onyx-moderation-close { flex: none; display: grid; place-items: center; width: 44px; padding: 0; background: transparent; }
+.onyx-moderation-content {
+  display: grid;
+  align-content: start;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 20px;
+}
+.onyx-moderation-forms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
+.onyx-moderation-card, .onyx-moderation-content .onyx-room-access {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-md);
+  background: var(--onyx-bg);
+  overflow-wrap: anywhere;
+}
+.onyx-moderation-card-head, .onyx-moderation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.onyx-moderation-card-head { justify-content: space-between; }
+.onyx-moderation-card > button { justify-self: start; }
+.onyx-moderation-card .onyx-steward-label { margin: 0; color: var(--onyx-dim); }
+.onyx-moderation-card .onyx-steward-field { min-height: 44px; width: 100%; min-width: 0; background: var(--onyx-panel); }
+.onyx-moderation-panel .onyx-steward-btn-primary { background: var(--onyx-accent); color: var(--onyx-accent-ink); font-weight: 650; }
+.onyx-moderation-card .onyx-steward-actions { margin: 0; }
+.onyx-moderation-card .chb-check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--fs-sm); }
+.onyx-moderation-card .chb-check input { flex: none; width: 18px; height: 18px; accent-color: var(--onyx-accent); }
+.onyx-moderation-offline { padding: 10px 12px; border-radius: var(--r-sm); background: var(--onyx-accent-soft); font-size: var(--fs-sm); }
+.onyx-moderation-content :is(.moderation-cockpit__hint, .moderation-desk__optional, .moderation-cockpit__protocol p) { color: var(--onyx-dim); font-size: var(--fs-sm); }
+.onyx-moderation-content .moderation-cockpit__protocol summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 650; }
+.onyx-moderation-content .moderation-cockpit__protocol[open] p { margin-block: 8px; }
+.moderation-desk__ban-list, .moderation-desk__log-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.moderation-desk__ban-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--onyx-line);
+}
+.moderation-desk__ban-row > div { min-width: 0; flex: 1 1 170px; }
+.moderation-desk__log-list li { font-size: var(--fs-sm); }
+.onyx-moderation-review-inline { border-color: var(--onyx-line-strong); }
+.moderation-cockpit__modes { display: grid; gap: 6px; }
+.onyx-moderation-panel .moderation-cockpit__mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.moderation-cockpit__mode small { padding: 2px 8px; border-radius: var(--r-pill); background: var(--onyx-panel); color: var(--onyx-dim); }
+.moderation-cockpit__mode[aria-pressed="true"] small { color: var(--onyx-text); background: var(--onyx-accent-soft); }
+@media (max-width: 36rem) {
+  .onyx-moderation-layer { align-items: end; padding: 0; }
+  .onyx-moderation-panel { height: 90dvh; max-height: 100%; border-radius: var(--r-lg) var(--r-lg) 0 0; border-inline: 0; }
+  .onyx-moderation-header { padding: 12px; }
+  .onyx-moderation-nav { padding-inline: 8px; }
+  .onyx-moderation-content { padding: 12px 12px max(16px, env(safe-area-inset-bottom)); }
+  .onyx-moderation-forms { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---- Collections: unread pill / @ pill only; no member count on rows. ---- */
 .onyx-rail-conversation .onyx-rail-count { display: none; }

@@ -28,7 +28,7 @@ const owner = branded<OwnerSnapshot>(makeOwnerSnapshot({
 }));
 const issuer = branded(makeEndpointId('wss://irc.example/'));
 
-function harness(trustedEndpoint = true) {
+function harness(trustedEndpoint = true, tabStorage?: CredentialStorageAdapter, endpoint = issuer) {
   let current = owner;
   let seq = 0;
   const values = new Map<string, string>();
@@ -40,10 +40,11 @@ function harness(trustedEndpoint = true) {
   const states: CredentialState[] = [];
   const service = createCredentialOwner({
     storage,
+    ...(tabStorage ? { tabStorage } : {}),
     ownerSnapshot: () => current,
     isCurrent: (snapshot) => snapshot.ownerRef === current.ownerRef,
-    issuerEndpoint: () => issuer,
-    isTrustedEndpoint: (endpoint) => trustedEndpoint && endpoint === issuer,
+    issuerEndpoint: () => endpoint,
+    isTrustedEndpoint: (candidate) => trustedEndpoint && candidate === endpoint,
     randomRef: () => `ref_${String(++seq).padStart(20, '0')}`,
     now: () => 1000,
     emit: (state) => states.push(state),
@@ -103,6 +104,48 @@ describe('private credential owner (replacement for the retired OnyxPorts bearer
     expect(h.sent.at(-1)).toBe(`SESSION RESUME ${secret}`);
     expect(h.values.size).toBe(0);
     h.service.dispose();
+  });
+
+  it('recovers exact credentials after a tab reload only for the proven account and issuer', () => {
+    const tabStorage = harness().storage;
+    const first = harness(false, tabStorage);
+    const secret = 'srm2l.' + '1'.repeat(32) + '.' + '2'.repeat(32);
+    first.service.learnServerPrefix('irc.example', owner);
+    first.service.issueBundle(owner, first.transport);
+    const barrier = first.sent.at(-1)!.slice('PING :'.length);
+    first.service.consumePrivateLine(`:irc.example NOTICE me :SESSION TOKEN ${secret}`, 'irc.example', owner);
+    first.service.consumePrivateLine(`:irc.example PONG :${barrier}`, 'irc.example', owner);
+    expect(first.values.size).toBe(0);
+    expect(first.service.state()).toMatchObject({ remembered: false });
+    first.service.dispose();
+
+    const otherIssuer = harness(false, tabStorage, branded(makeEndpointId('wss://other.example/')));
+    otherIssuer.service.learnServerPrefix('other.example', owner);
+    expect(otherIssuer.service.state().credentials).toEqual([]);
+    otherIssuer.service.dispose();
+
+    const next = harness(false, tabStorage);
+    const guest = { ...owner, accountId: null, ownerRef: branded(makeOwnerRef('BBBBBBBBBBBBBBBBBBBBBB')) };
+    const other = { ...owner, accountId: branded(makeAccountId('bob')), ownerRef: branded(makeOwnerRef('CCCCCCCCCCCCCCCCCCCCCC')) };
+    for (const snapshot of [guest, other]) {
+      next.setCurrent(snapshot);
+      next.service.learnServerPrefix('irc.example', snapshot);
+      expect(next.service.state().credentials).toEqual([]);
+      next.service.retire(snapshot);
+    }
+    next.setCurrent(owner);
+    next.service.learnServerPrefix('irc.example', owner);
+    const [restored] = next.service.state().credentials;
+    expect(restored).toMatchObject({ credentialKind: 'local-exact', remembered: false });
+    expect(next.service.resume(owner, restored!.credentialRef, next.transport).kind).toBe('transport-admitted');
+    expect(next.sent.at(-1)).toBe(`SESSION RESUME ${secret}`);
+    next.service.clearTabCredential(owner);
+    next.service.dispose();
+
+    const signedOut = harness(false, tabStorage);
+    signedOut.service.learnServerPrefix('irc.example', owner);
+    expect(signedOut.service.state().credentials).toEqual([]);
+    signedOut.service.dispose();
   });
 
   it('expires a pending issuance as unknown after its bounded barrier timeout', () => {

@@ -18,7 +18,7 @@ Hard rules, mirroring the oracle:
 
 import App exposing (Msg(..))
 import Html exposing (Html, button, div, h2, h3, h4, header, input, label, li, p, section, span, strong, text, ul)
-import Html.Attributes exposing (attribute, checked, class, disabled, step, type_, value)
+import Html.Attributes exposing (attribute, checked, class, disabled, id, step, tabindex, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
 import Media exposing (CallHub, HubPresentation(..), TranscriptEntry)
 import RuntimeDomain
@@ -339,10 +339,10 @@ hubIntro presentation label =
         HubProvisional ->
             case label of
                 Just where_ ->
-                    "Joining " ++ where_ ++ ". Media is not established yet — connection status stays honest while the session starts."
+                    "Joining " ++ where_ ++ "…"
 
                 Nothing ->
-                    "Joining the call. Media is not established yet — connection status stays honest while the session starts."
+                    "Joining the call…"
 
         HubEstablished ->
             case label of
@@ -444,12 +444,14 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
     in
     section
         [ class "onyx-calls"
+        , id "room-call-stage"
+        , tabindex -1
         , attribute "data-call-presentation" (presentationWord presentation)
         , attribute "aria-label" "Calls"
         ]
         [ header [ class "onyx-calls-header" ]
             [ div [ class "onyx-calls-kicker" ] [ text "Calls" ]
-            , p [ class "onyx-calls-status", attribute "data-testid" "calls-hub-status" ]
+            , p [ class "onyx-calls-status", attribute "role" "status", attribute "data-testid" "calls-hub-status" ]
                 [ span [ class "onyx-calls-pip", attribute "data-state" (presentationWord presentation) ] []
                 , span [] [ text (statusLabel presentation) ]
                 , case label of
@@ -530,6 +532,7 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
             div [ class "onyx-calls-controls" ]
                 [ button
                     [ class "onyx-calls-mute"
+                    , disabled (presentation /= HubEstablished)
                     , onClick CallToggleMute
                     ]
                     [ text
@@ -542,6 +545,7 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
                     ]
                 , button
                     [ class "onyx-calls-deafen"
+                    , disabled (presentation /= HubEstablished)
                     , onClick CallToggleDeafen
                     ]
                     [ text

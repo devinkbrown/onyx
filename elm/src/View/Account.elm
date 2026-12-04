@@ -533,13 +533,27 @@ now; disconnected shows the connect prompt instead). -}
 capsSection : Model -> Html Msg
 capsSection model =
     let
+        connectionService row =
+            if row.id == "onyx/media" && model.binaryMediaTransport then
+                { row | status = Active }
+
+            else if row.id == "draft/webpush" && model.webPushOn then
+                { row | status = Active }
+
+            else if row.id == "draft/webpush" && not (String.isEmpty model.isupport.vapid) then
+                { row | status = Available }
+
+            else
+                row
+
         rows =
             Session.buildCapabilityMatrix { negotiated = model.caps, available = model.capAvailable }
+                |> List.map connectionService
     in
     section [ class "onyx-account-section", id "acct-caps-title", tabindex -1 ]
         [ h3 [ class "onyx-account-section__title" ] [ text "Session capabilities" ]
         , p [ class "onyx-account-hint" ]
-            [ text "These are browser and server connection capabilities, not native-app features. Active means this connection is using it now." ]
+            [ text "Features available on this connection and in this browser." ]
         , p [ class "onyx-account-hint", attribute "data-testid" "capability-matrix-summary", attribute "role" "status" ]
             [ text
                 (if model.connection == Live then
@@ -560,7 +574,7 @@ capsSection model =
 
 capRow : Session.CapRow -> Html Msg
 capRow row =
-    li [ class "onyx-account-cap", attribute "data-testid" "capability-matrix-row", attribute "data-cap-status" (capStatusLabel row.status) ]
+    li [ class "onyx-account-cap", attribute "data-testid" "capability-matrix-row", attribute "data-cap-id" row.id, attribute "data-cap-status" (capStatusLabel row.status) ]
         [ strong [] [ text row.label ]
         , text " · "
         , span [ class "onyx-account-cap-status" ] [ text (capStatusLabel row.status) ]

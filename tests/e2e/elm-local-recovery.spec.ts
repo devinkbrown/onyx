@@ -93,7 +93,8 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
     await listAttachments.click();
     await expect(restore).toBeEnabled();
     if (exact) {
-      expect(await page.evaluate(() => localStorage.getItem('onyx:session-credentials-v2') === null)).toBe(true);
+      expect(await page.evaluate(() => localStorage.getItem('onyx:session-credentials-v2') === null
+        && sessionStorage.getItem('onyx:tab-session-credential-v2') !== null)).toBe(true);
     } else {
       await services.getByRole('button', { name: 'Remember future attachment credentials on this device', exact: true }).click();
       await expect(services.getByText(/^session\.remember — accepted/u)).toBeVisible();
@@ -102,8 +103,12 @@ test(exact ? 'Restores an authenticated attachment and sends a room message'
   });
 
   await test.step('Reconnect and recover the saved session', async () => {
-    await page.evaluate(() => (window as Window & { onyxConnectionProbe?: ConnectionProbe }).onyxConnectionProbe?.closeCurrent());
-    await expect.poll(() => count('registrations'), { timeout: 30_000, message: 'socket registers again after disconnect' }).toBe(2);
+    if (exact) {
+      await page.goto(`/app/?ws=${encodeURIComponent(endpoint)}&nick=ElmLabReload`);
+    } else {
+      await page.evaluate(() => (window as Window & { onyxConnectionProbe?: ConnectionProbe }).onyxConnectionProbe?.closeCurrent());
+    }
+    await expect.poll(() => count('registrations'), { timeout: 30_000, message: 'socket registers again after disconnect' }).toBe(exact ? 1 : 2);
     await expect(page.locator('.onyx-conn-live')).toBeVisible();
     await signIn();
     await openAdvanced();

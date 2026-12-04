@@ -30,7 +30,6 @@ import HistoryPolicy
 import Ircx
 import Json.Decode as Decode
 import Media
-import RuntimeDomain
 import RoomPolicy
 import RoomEvent
 import Nav
@@ -209,6 +208,7 @@ tools model isRoom =
             button
                 [ class "onyx-client-panel-toggle onyx-convo-tool"
                 , type_ "button"
+                , id "room-members-toggle"
                 , attribute "aria-controls" "client-members"
                 , attribute "aria-expanded" (boolString model.clientMembersOpen)
                 , attribute "aria-label" "Members"
@@ -271,7 +271,7 @@ callButton model =
             , class "onyx-call-toggle onyx-call-toggle--leave onyx-convo-tool"
             , attribute "aria-label" "Leave call"
             , attribute "title" "Leave call"
-            , onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaLeave (Just room)))
+            , onClick CallLeave
             ]
             [ icon "call-end", span [ class "onyx-tool-label" ] [ text "Leave call" ] ]
 

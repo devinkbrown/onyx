@@ -300,7 +300,8 @@ test('Elm browser identifies a private account and sends an authenticated canary
   await expect(page.getByText('Delivery outcome unknown. Check the conversation before sending this message again.', { exact: true })).toBeVisible();
   await expect.poll(() => journalRowsInState(room, ['delivery-unknown'])).toBe(1);
 
-  // Start a fresh app session in the same browser profile without a room deep link.
+  // Exercise the Home fallback with no saved session, in the same browser profile.
+  await page.evaluate(() => sessionStorage.removeItem('onyx:tab-session-credential-v2'));
   sent.length = 0;
   await page.goto(`/app/?ws=${encodeURIComponent(localWs)}&nick=ElmLabResume`);
   await expect(page.locator('.onyx-conn-live')).toBeVisible({ timeout: 45_000 });
@@ -380,7 +381,10 @@ test('Elm browser identifies a private account and sends an authenticated canary
 
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Members', exact: true }).click();
-  const access = page.getByRole('region', { name: 'Room access rules' });
+  await page.getByRole('button', { name: 'Moderation', exact: true }).click();
+  const moderation = page.getByRole('dialog', { name: 'Room moderation' });
+  await moderation.getByRole('button', { name: 'Access', exact: true }).click();
+  const access = moderation.getByRole('region', { name: 'Room access rules' });
   await access.getByRole('button', { name: 'Load access rules' }).click();
   await expect(access.getByText('No access rules.', { exact: true })).toBeVisible();
   await expect(access.getByRole('option', { name: 'Founder', exact: true })).toHaveCount(1);
@@ -406,6 +410,7 @@ test('Elm browser identifies a private account and sends an authenticated canary
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.keyboard.press('Escape');
   await expect(access).toBeHidden();
+  await page.getByRole('button', { name: 'Close members', exact: true }).click();
   await composer.fill(rejectedCanary);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const rejectedSends = () => parseFrames(sent).filter(frame => frame.command === 'PRIVMSG' && frame.params[1] === rejectedCanary);

@@ -213,6 +213,8 @@ banOpModel =
     { blank
         | connection = Live
         , activeChannel = Just "#c"
+        , navSection = Nav.Rooms
+        , moderationPanel = Just { room = "#c", section = Moderation.Blocks }
         , channels = Dict.singleton "#c" (banChannelWith (Set.singleton 'o'))
         , banList =
             Dict.singleton "#c"
@@ -2597,9 +2599,9 @@ suite =
                         query channelModel
                 in
                 Expect.all
-                    [ \_ -> Query.has [ Selector.text "Moderators (1)" ] q
-                    , \_ -> Query.has [ Selector.text "Voiced (1)" ] q
-                    , \_ -> Query.has [ Selector.text "Members (1)" ] q
+                    [ \_ -> Query.find [ Selector.tag "h3", Selector.containing [ Selector.text "Moderators" ] ] q |> Query.has [ Selector.text "1" ]
+                    , \_ -> Query.find [ Selector.tag "h3", Selector.containing [ Selector.text "Voiced" ] ] q |> Query.has [ Selector.text "1" ]
+                    , \_ -> Query.find [ Selector.tag "h3", Selector.containing [ Selector.text "Members" ] ] q |> Query.has [ Selector.text "1" ]
                     ]
                     ()
         , test "roster marks away members and resolves learned ranks" <|
@@ -2614,9 +2616,8 @@ suite =
                 Expect.all
                     [ \_ -> Query.has [ Selector.class "onyx-away" ] q
                     , \_ ->
-                        Query.findAll [ Selector.class "onyx-member-badge" ] q
-                            |> Query.first
-                            |> Query.has [ Selector.text "Mod" ]
+                        Query.find [ Selector.class "onyx-roster-group", Selector.containing [ Selector.text "Moderators" ] ] q
+                            |> Query.has [ Selector.text "alice" ]
                     ]
                     ()
         , test "You dialog names the nick without a badge" <|
@@ -3052,7 +3053,7 @@ suite =
                         ()
             ]
         , describe "moderation desk forms"
-            [ test "op sees member and mask forms with oracle copy" <|
+            [ test "People and Blocks have separate forms for moderators" <|
                 \_ ->
                     let
                         prefs =
@@ -3078,6 +3079,9 @@ suite =
                             }
 
                         q =
+                            query { desked | moderationPanel = Just { room = "#c", section = Moderation.People } }
+
+                        blocks =
                             query desked
                     in
                     Expect.all
@@ -3091,10 +3095,7 @@ suite =
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-action-select") ] q
                                 |> Query.has [ Selector.text "Remove", Selector.text "Block" ]
                         , \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-member-form") ] q
-                                |> Query.has [ Selector.text "No expiry is available for this room action; a moderator can lift a block later." ]
-                        , \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-form") ] q
+                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-form") ] blocks
                                 |> Query.has [ Selector.text "Block a mask" ]
                         , \_ ->
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-member-submit") ] q
@@ -3120,10 +3121,13 @@ suite =
                             }
 
                         q =
+                            query { desked | moderationPanel = Just { room = "#c", section = Moderation.People } }
+
+                        blocks =
                             query desked
 
                         reasoned =
-                            query { desked | moderationDesk = { member = "alice", action = "op", reason = "", mask = "", invite = "" } }
+                            query { desked | moderationPanel = Just { room = "#c", section = Moderation.People }, moderationDesk = { member = "alice", action = "op", reason = "", mask = "", invite = "" } }
                     in
                     Expect.all
                         [ \_ ->
@@ -3135,7 +3139,7 @@ suite =
                                 |> Event.simulate (Event.input "spam")
                                 |> Event.expect (ModerationDeskReason "spam")
                         , \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-mask") ] q
+                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-mask") ] blocks
                                 |> Event.simulate (Event.input "*!*@bad.example")
                                 |> Event.expect (ModerationDeskMask "*!*@bad.example")
                         , \_ ->
@@ -3145,7 +3149,7 @@ suite =
                             Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "desk-member-reason") ] reasoned
                                 |> Query.count (Expect.equal 0)
                         , \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-form") ] q
+                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-ban-form") ] blocks
                                 |> Query.find [ Selector.tag "button", Selector.containing [ Selector.text "Review block" ] ]
                                 |> Query.has [ Selector.disabled True ]
                         ]
@@ -3155,7 +3159,7 @@ suite =
                     query banVoiceModel
                         |> Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "desk-member-form") ]
                         |> Query.count (Expect.equal 0)
-            , test "invite row sends gated invites with the people hint" <|
+            , test "invite row sends gated invites" <|
                 \_ ->
                     let
                         prefs =
@@ -3174,12 +3178,12 @@ suite =
                             }
 
                         q =
-                            query desked
+                            query { desked | moderationPanel = Just { room = "#c", section = Moderation.People } }
                     in
                     Expect.all
                         [ \_ ->
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-invite-form") ] q
-                                |> Query.has [ Selector.text "Invite someone", Selector.text "People here: alice, bob" ]
+                                |> Query.has [ Selector.text "Invite someone" ]
                         , \_ ->
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-invite-nick") ] q
                                 |> Query.has [ Selector.attribute (Attr.attribute "placeholder" "Nickname") ]
@@ -3192,7 +3196,7 @@ suite =
                                 |> Query.has [ Selector.disabled True ]
                         , \_ ->
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "desk-invite-submit") ]
-                                (query { desked | moderationDesk = { member = "", action = "kick", reason = "", mask = "", invite = "carol" } })
+                                (query { desked | moderationPanel = Just { room = "#c", section = Moderation.People }, moderationDesk = { member = "", action = "kick", reason = "", mask = "", invite = "carol" } })
                                 |> Event.simulate Event.click
                                 |> Event.expect (ModerationDeskSubmitInvite "#c")
                         ]
@@ -3204,7 +3208,11 @@ suite =
                             banChannelWith (Set.singleton 'o')
 
                         desked =
-                            { banOpModel | ourNick = "me", channels = Dict.singleton "#c" { room | modes = "+mi" } }
+                            { banOpModel
+                                | ourNick = "me"
+                                , channels = Dict.singleton "#c" { room | modes = "+mi" }
+                                , moderationPanel = Just { room = "#c", section = Moderation.Access }
+                            }
 
                         q =
                             query desked
@@ -3226,12 +3234,13 @@ suite =
                                 |> Query.has [ Selector.disabled True ]
                         ]
                         ()
-            , test "rail, activity log, and protocol disclosure mirror the cockpit" <|
+            , test "Activity shows only this room’s server log and known modes" <|
                 \_ ->
                     let
                         logged =
                             { banOpModel
                                 | ourNick = "me"
+                                , moderationPanel = Just { room = "#c", section = Moderation.Activity }
                                 , moderationLog =
                                     [ { at = 1000, action = "KICK", target = "bob", by = "alice", channel = "#c" }
                                     , { at = 2000, action = "BAN", target = "*!*@bad.example", by = "alice", channel = "#other" }
@@ -3243,10 +3252,7 @@ suite =
                     in
                     Expect.all
                         [ \_ ->
-                            Query.has [ Selector.text "Room moderation", Selector.text "Last room update" ] q
-                        , \_ ->
-                            query banOpModel
-                                |> Query.has [ Selector.text "None yet" ]
+                            Query.has [ Selector.text "Room moderation" ] q
                         , \_ ->
                             Query.has [ Selector.text "Server activity", Selector.text "alice kick bob" ] q
                         , \_ ->
@@ -3254,14 +3260,14 @@ suite =
                         , \_ ->
                             Query.has [ Selector.text "Technical details", Selector.text "MODE #c (no modes set)" ] q
                         , \_ ->
-                            query banOpModel
-                                |> Query.has [ Selector.text "No recent server-echoed moderation activity in this room." ]
+                            query { banOpModel | moderationPanel = Just { room = "#c", section = Moderation.Activity } }
+                                |> Query.has [ Selector.text "No recent moderation activity in this room." ]
                         , \_ ->
                             query { banOpModel | connection = Offline }
-                                |> Query.has [ Selector.text "Reconnect to send room changes. Drafts stay on this device." ]
+                                |> Query.has [ Selector.text "Reconnect to send room changes." ]
                         ]
                         ()
-            , test "non-moderators get the read-only fallback" <|
+            , test "the roster exposes moderation entry only for authorized members" <|
                 \_ ->
                     let
                         q =
@@ -3269,7 +3275,14 @@ suite =
                     in
                     Expect.all
                         [ \_ ->
-                            Query.has [ Selector.text "You can view this room’s context, but only room moderators can change its rules or invite people." ] q
+                            Query.hasNot [ Selector.id "room-moderation-open" ] q
+                        , \_ ->
+                            query { banOpModel | moderationPanel = Nothing }
+                                |> Query.find [ Selector.id "room-moderation-open" ]
+                                |> Event.simulate Event.click
+                                |> Event.expect (ModerationPanelOpen "#c")
+                        , \_ ->
+                            Query.hasNot [ Selector.id "room-moderation" ] (query { banOpModel | moderationPanel = Nothing })
                         , \_ ->
                             Query.findAll [ Selector.attribute (Attr.attribute "data-testid" "desk-invite-form") ] q
                                 |> Query.count (Expect.equal 0)
@@ -6138,6 +6151,34 @@ suite =
                 \_ ->
                     query blank
                         |> Query.hasNot [ Selector.attribute (Attr.attribute "data-testid" "account-panel") ]
+            , test "connection diagnostics use the negotiated media transport and advertised Web Push key" <|
+                \_ ->
+                    let
+                        support =
+                            blank.isupport
+
+                        connected =
+                            { blank
+                                | accountName = Just "kai"
+                                , accountOpen = True
+                                , connection = Live
+                                , caps = [ "server-time" ]
+                                , binaryMediaTransport = True
+                                , isupport = { support | vapid = "advertised-key" }
+                            }
+
+                        capability model cap expectedStatus =
+                            query model
+                                |> Query.find [ Selector.attribute (Attr.attribute "data-cap-id" cap) ]
+                                |> Query.has [ Selector.attribute (Attr.attribute "data-cap-status" expectedStatus) ]
+                    in
+                    Expect.all
+                        [ \_ -> capability connected "onyx/media" "active"
+                        , \_ -> capability connected "draft/webpush" "available"
+                        , \_ -> capability { connected | webPushOn = True } "draft/webpush" "active"
+                        , \_ -> capability { connected | binaryMediaTransport = False } "onyx/media" "missing"
+                        ]
+                        ()
             , test "open panel shows overview devices and session sections" <|
                 \_ ->
                     let

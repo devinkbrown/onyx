@@ -33,6 +33,7 @@ export interface CredentialStorageAdapter {
 }
 export interface CredentialOwnerDependencies {
   readonly storage: CredentialStorageAdapter | null;
+  readonly tabStorage?: CredentialStorageAdapter;
   readonly ownerSnapshot: () => OwnerSnapshot;
   readonly isCurrent: (snapshot: OwnerSnapshot) => boolean;
   readonly issuerEndpoint: () => EndpointId;
@@ -80,6 +81,7 @@ interface Issuance {
 }
 
 const STORAGE_KEY = 'onyx:session-credentials-v2';
+const TAB_STORAGE_KEY = 'onyx:tab-session-credential-v2';
 const LEGACY_KEY = 'onyx:credentials';
 const MAX_SECRET_CHARS = 4096;
 const MAX_STORAGE_CHARS = 96 * 1024;
@@ -215,20 +217,22 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       === canonicalTupleKey([current.networkId, current.accountId ?? '', current.ownerRef, String(current.accountGeneration), String(current.connectionGeneration)]);
   };
 
-  function restoreRemembered(owner: OwnerSnapshot, issuer: EndpointId): void {
+  function readRecord(storage: CredentialStorageAdapter | undefined | null, key: string): Record<string, unknown> | null {
+    try {
+      const raw = storage?.getItem(key);
+      if (!raw || raw.length > MAX_STORAGE_CHARS) return null;
+      const value: unknown = JSON.parse(raw);
+      return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    } catch { return null; }
+  }
+
+  function restoreBundle(owner: OwnerSnapshot, issuer: EndpointId, record: unknown, remembered: boolean): boolean {
     const scope = ownerKey(owner, issuer);
-    if (!scope || !deps.storage || !ownerIsCurrent(owner)) return;
-    let parsed: unknown;
-    let raw: string | null;
-    try { raw = deps.storage.getItem(STORAGE_KEY); } catch { return; }
-    if (raw === null || raw.length > MAX_STORAGE_CHARS) return;
-    try { parsed = JSON.parse(raw); } catch { return; }
-    if (!parsed || typeof parsed !== 'object') return;
-    const record = (parsed as Record<string, unknown>)[scope];
-    if (!record || typeof record !== 'object') return;
+    if (!scope || !ownerIsCurrent(owner) || !record || typeof record !== 'object') return false;
     const bundle = record as Partial<Bundle>;
     if (bundle.schemaVersion !== 2 || bundle.networkId !== owner.networkId || bundle.accountId !== owner.accountId || bundle.issuerEndpointId !== issuer || !bundle.local
-      || typeof bundle.local !== 'object' || !knownCredentialKind(bundle.local.kind) || typeof bundle.local.secret !== 'string') return;
+      || typeof bundle.local !== 'object' || !knownCredentialKind(bundle.local.kind) || typeof bundle.local.secret !== 'string'
+      || (!remembered && bundle.local.kind !== 'local-exact')) return false;
     const add = (entry: unknown, slot: 'TOKEN' | 'MTOKEN') => {
       if (!entry || typeof entry !== 'object') return;
       const stored = entry as Record<string, unknown>;
@@ -239,14 +243,27 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       const expiryValid = stored.expiresAtMs === null || (typeof stored.expiresAtMs === 'number' && Number.isSafeInteger(stored.expiresAtMs) && stored.expiresAtMs >= 0
         && stored.expiresAtMs > deps.now());
       const valid = recognizedKind === claimedKind && (slot === 'TOKEN' ? claimedKind.startsWith('local-') : claimedKind.startsWith('mesh-')) && expiryValid;
-      if (!valid) return;
-      const metadata: CredentialMetadata = { credentialRef: ref, credentialKind: claimedKind, issuerEndpointId: issuer, expiresAtMs: stored.expiresAtMs as number | null, restorable: true, remembered: true };
+      if (!valid || (!remembered && !claimedKind.endsWith('-exact'))) return false;
+      const metadata: CredentialMetadata = { credentialRef: ref, credentialKind: claimedKind, issuerEndpointId: issuer, expiresAtMs: stored.expiresAtMs as number | null, restorable: true, remembered };
       holdings.set(ref, { ...metadata, ownerKey: scope, ownerRef: owner.ownerRef, networkId: owner.networkId, accountId: owner.accountId ?? '', secret: stored.secret });
+      return true;
     };
-    add(bundle.local, 'TOKEN');
-    if (bundle.mesh !== null && bundle.mesh !== undefined) add(bundle.mesh, 'MTOKEN');
-    rememberedScopes.add(scope);
+    const localRestored = add(bundle.local, 'TOKEN');
+    const meshRestored = (remembered || localRestored) && add(bundle.mesh, 'MTOKEN');
+    if (!localRestored && !meshRestored) return false;
+    if (remembered) rememberedScopes.add(scope);
+    return true;
   }
+
+  function clearTabBundle(networkId: string, accountId: string | null, issuer: EndpointId, credential?: string): void {
+    const record = readRecord(deps.tabStorage, TAB_STORAGE_KEY) as Partial<Bundle> | null;
+    if (record?.networkId !== networkId || record.accountId !== accountId || record.issuerEndpointId !== issuer) return;
+    try {
+      if (!credential || record.local?.secret === credential) deps.tabStorage?.removeItem(TAB_STORAGE_KEY);
+      else if (record.mesh?.secret === credential) deps.tabStorage?.setItem(TAB_STORAGE_KEY, JSON.stringify({...record, mesh: null}));
+    } catch { /* the live private holding is still retired */ }
+  }
+
 
   function state(owner = deps.ownerSnapshot()): CredentialState {
     const issuer = deps.issuerEndpoint();
@@ -359,6 +376,15 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
     if (!scope) { issuanceUnknown = true; publish(owner); return true; }
     const consented = rememberedScopes.has(scope);
     const persistenceSucceeded = !consented || rememberBundle(owner, done.issuerEndpointId, done.local, done.mesh);
+    if (!consented && done.local.kind === 'local-exact') {
+      const tabBundle: Bundle = {
+        schemaVersion: 2, networkId: owner.networkId, accountId: owner.accountId, issuerEndpointId: done.issuerEndpointId,
+        local: done.local, mesh: done.mesh?.kind === 'mesh-exact' ? done.mesh : null, writtenAtMs: deps.now(),
+      };
+      try { deps.tabStorage?.setItem(TAB_STORAGE_KEY, JSON.stringify(tabBundle)); } catch { /* the live holding still works */ }
+    } else {
+      clearTabBundle(owner.networkId, owner.accountId, done.issuerEndpointId);
+    }
     // Replace this issuer's entire bundle; absent MTOKEN clears any prior mesh
     // credential so exact claims from different issuances can never mix.
     for (const [ref, holding] of holdings) if (holding.ownerKey === scope) holdings.delete(ref);
@@ -372,12 +398,15 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
   return Object.freeze({
     learnServerPrefix(prefix: string, owner: OwnerSnapshot): boolean {
       if (!ownerIsCurrent(owner) || !prefix || /[\s\r\n\u0000-\u001f\u007f]/.test(prefix)) return false;
-      const ownerKey = canonicalTupleKey([owner.ownerRef, String(owner.accountGeneration), String(owner.connectionGeneration)]);
-      if (learnedPrefix === prefix && learnedOwnerKey === ownerKey) return true;
+      const ownerGenerationKey = canonicalTupleKey([owner.ownerRef, String(owner.accountGeneration), String(owner.connectionGeneration)]);
+      if (learnedPrefix === prefix && learnedOwnerKey === ownerGenerationKey) return true;
       learnedPrefix = prefix;
-      learnedOwnerKey = ownerKey;
+      learnedOwnerKey = ownerGenerationKey;
       const issuer = deps.issuerEndpoint();
-      restoreRemembered(owner, issuer);
+      const scope = ownerKey(owner, issuer);
+      if (scope && !restoreBundle(owner, issuer, readRecord(deps.storage, STORAGE_KEY)?.[scope], true)) {
+        restoreBundle(owner, issuer, readRecord(deps.tabStorage, TAB_STORAGE_KEY), false);
+      }
       if (owner.accountId !== null) {
         const detached = detachedHoldings;
         detachedHoldings = [];
@@ -437,6 +466,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
         } catch { return false; }
         rememberedScopes.delete(scope);
         for (const [ref, holding] of holdings) if (holding.ownerKey === scope) holdings.set(ref, { ...holding, remembered: false });
+        clearTabBundle(owner.networkId, owner.accountId, issuer);
       } else {
         rememberedScopes.add(scope);
         const items = Array.from(holdings.values()).filter(item => item.ownerKey === scope && item.restorable);
@@ -446,6 +476,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
         const localEntry = { secret: local.secret, kind: local.credentialKind, expiresAtMs: local.expiresAtMs };
         const meshEntry = mesh ? { secret: mesh.secret, kind: mesh.credentialKind, expiresAtMs: mesh.expiresAtMs } : null;
         if (!rememberBundle(owner, issuer, localEntry, meshEntry)) return false;
+        clearTabBundle(owner.networkId, owner.accountId, issuer);
         for (const item of items) holdings.set(item.credentialRef, { ...item, remembered: true });
       }
       publish(owner);
@@ -513,6 +544,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
           const live=holdings.get(credentialRef);
           if(live===item)holdings.delete(credentialRef);
           const scope=item.ownerKey;
+          clearTabBundle(item.networkId, item.accountId, item.issuerEndpointId, secret);
           if(rememberedScopes.has(scope)&&deps.storage){
             try{
               const store=JSON.parse(deps.storage.getItem(STORAGE_KEY)??'{}') as Record<string,unknown>;
@@ -543,6 +575,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       const item = holdings.get(credentialRef);
       if (!item || item.ownerKey !== ownerKey(owner, item.issuerEndpointId)) return false;
       holdings.delete(credentialRef);
+      clearTabBundle(item.networkId, item.accountId, item.issuerEndpointId, item.secret);
       const scope = item.ownerKey;
       const remaining = Array.from(holdings.values()).filter(value => value.ownerKey === scope && value.restorable);
       if (rememberedScopes.has(scope)) {
@@ -582,6 +615,9 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       if (!ownerIsCurrent(owner)) return;
       if (owner.accountId !== null) detachedHoldings = [...holdings.values()].filter(item => item.ownerRef === owner.ownerRef && item.restorable && !item.remembered);
       retire(owner);
+    },
+    clearTabCredential(owner: OwnerSnapshot): void {
+      clearTabBundle(owner.networkId, owner.accountId, deps.issuerEndpoint());
     },
     clearDetached(): void { detachedHoldings = []; },
     retire,

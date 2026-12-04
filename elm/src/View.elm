@@ -48,6 +48,7 @@ import View.Trust exposing (trustPageForRoute)
 import View.Rail exposing (rail)
 import View.Roadmap
 import View.Roster exposing (roster)
+import View.Bans exposing (moderationPanel)
 import View.Scheduled exposing (scheduledSheet)
 import View.Search exposing (panel)
 import View.Browser exposing (browser)
@@ -319,6 +320,7 @@ shellColumn model =
                , messageMenuLayer model
                , reactionPickerLayer model
                , stewardPanel model
+               , moderationPanel model
                , guestClaim model
                , browser model
                , scheduledSheet model

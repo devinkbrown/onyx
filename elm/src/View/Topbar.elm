@@ -206,7 +206,11 @@ callBar model =
                         "Calling…"
 
                     _ ->
-                        "In a call"
+                        if model.calls.startedAt == Nothing then
+                            "Connecting to call…"
+
+                        else
+                            "In a call"
         in
         div
             [ class "onyx-call-bar"

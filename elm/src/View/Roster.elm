@@ -10,43 +10,74 @@ exotic server letter ranks instead of dropping.
 import App exposing (Member, Model, Msg(..))
 import Avatar
 import Dict
-import Html exposing (Html, button, div, h2, li, section, span, text, ul)
-import Html.Attributes exposing (attribute, class, classList, id)
+import Html exposing (Html, button, div, h2, li, section, h3, span, text, ul)
+import Html.Attributes exposing (attribute, class, classList, id, title, type_)
 import Html.Events exposing (onClick)
 import Html.Lazy as Lazy
 import Modes
 import View.Stewardship exposing (roomCareButton)
-import View.Bans exposing (banPanel)
 
 
 roster : Model -> Html Msg
 roster model =
-    section [ class "onyx-roster", id "client-members", attribute "aria-label" "Members" ]
-        [ h2 [] [ text "Members" ]
-        , case model.activeChannel of
+    let
+        channel =
+            model.activeChannel
+                |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels)
+
+        count =
+            Maybe.map (.members >> Dict.size >> String.fromInt) channel
+    in
+    section [ class "onyx-roster", id "client-members", attribute "aria-labelledby" "room-members-title" ]
+        [ div [ class "onyx-roster-head" ]
+            [ h2 [ id "room-members-title" ] [ text "Members" ]
+            , case count of
+                Just total ->
+                    span [ class "onyx-roster-count", attribute "aria-label" (total ++ " people in this room") ] [ text total ]
+
+                Nothing ->
+                    text ""
+            , button
+                [ type_ "button", class "onyx-roster-close", attribute "aria-label" "Close members", onClick CloseClientMembers ]
+                [ span [ class "onyx-icon", attribute "data-icon" "close", attribute "aria-hidden" "true" ] [] ]
+            ]
+        , case channel of
             Nothing ->
-                div [ class "onyx-empty-small" ] [ text "—" ]
+                div [ class "onyx-roster-empty" ] [ text "The member list is unavailable." ]
 
-            Just name ->
-                case Dict.get (App.ircCaseKey model name) model.channels of
-                    Nothing ->
-                        div [ class "onyx-empty-small" ] [ text "—" ]
+            Just room ->
+                div [ class "onyx-roster-body" ]
+                    [ if Dict.isEmpty room.members then
+                        div [ class "onyx-roster-empty" ] [ text "No members listed yet." ]
 
-                    Just channel ->
-                        div []
-                            [ roomCareButton model name
-                            , Lazy.lazy4 rosterGroups
-                                channel.name
-                                channel.members
-                                model.isupport.prefixOrder
-                                model.isupport.modeToPrefix
-                            , banPanel model name
+                      else
+                        Lazy.lazy3 rosterGroups room.members model.isupport.prefixOrder model.isupport.modeToPrefix
+                    ]
+        , case channel of
+            Nothing ->
+                text ""
+
+            Just room ->
+                div [ class "onyx-roster-footer" ]
+                    [ roomCareButton model room.name
+                    , if App.canOpenModerationPanel model room.name then
+                        button
+                            [ type_ "button"
+                            , id "room-moderation-open"
+                            , class "onyx-roster-moderation"
+                            , attribute "aria-haspopup" "dialog"
+                            , onClick (ModerationPanelOpen room.name)
                             ]
+                            [ text "Moderation" ]
+
+                      else
+                        text ""
+                    ]
         ]
 
 
-rosterGroups : String -> Dict.Dict String Member -> List Char -> Dict.Dict Char Char -> Html Msg
-rosterGroups channelName channelMembers prefixOrder modeToPrefix =
+rosterGroups : Dict.Dict String Member -> List Char -> Dict.Dict Char Char -> Html Msg
+rosterGroups channelMembers prefixOrder modeToPrefix =
     let
         withRoles =
             List.map
@@ -68,45 +99,19 @@ rosterGroups channelName channelMembers prefixOrder modeToPrefix =
 
                         members ->
                             [ div [ class "onyx-roster-group" ]
-                                [ h2 [] [ text (Modes.groupLabelFor key ++ " (" ++ String.fromInt (List.length members) ++ ")") ]
-                                , ul [] (List.map (\( role, m ) -> rosterRow channelName role m) members)
+                                [ h3 []
+                                    [ span [] [ text (Modes.groupLabelFor key) ]
+                                    , span [ class "onyx-roster-group-count" ] [ text (String.fromInt (List.length members)) ]
+                                    ]
+                                , ul [] (List.map (\( role, m ) -> rosterRow role m) members)
                                 ]
                             ]
                 )
         )
 
 
-{-| Short role badge for a member row ("Owner", "Mod", …). -}
-roleBadge : Modes.ResolvedRole -> String
-roleBadge role =
-    case role.key of
-        "netop" ->
-            "Staff"
-
-        "founder" ->
-            "Founder"
-
-        "owner" ->
-            "Owner"
-
-        "admin" ->
-            "Admin"
-
-        "op" ->
-            "Mod"
-
-        "halfop" ->
-            "Helper"
-
-        "voice" ->
-            "Voice"
-
-        _ ->
-            role.label
-
-
-rosterRow : String -> Modes.ResolvedRole -> Member -> Html Msg
-rosterRow channel role member =
+rosterRow : Modes.ResolvedRole -> Member -> Html Msg
+rosterRow role member =
     li
         [ classList
             [ ( "onyx-member", True )
@@ -126,12 +131,7 @@ rosterRow channel role member =
                 , extraClass = ""
                 , hidden = True
                 }
-            , span [ class "onyx-member-nick" ] [ text member.nick ]
-            , if String.isEmpty (String.trim role.symbol) then
-                text ""
-
-              else
-                span [ class "onyx-member-badge", attribute "title" role.label ] [ text (roleBadge role) ]
+            , span [ class "onyx-member-nick", title member.nick ] [ text member.nick ]
             , span [ class "onyx-member-presence-dot", classList [ ( "is-away", member.away ) ], attribute "aria-hidden" "true" ] []
             ]
         ]

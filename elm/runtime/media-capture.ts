@@ -5,7 +5,18 @@ export type CaptureKind = 'voice' | 'camera' | 'screen';
 export interface GestureCaptureIntent { readonly ref: string; readonly owner: OwnerSnapshot; readonly kind: CaptureKind; readonly room: string; /** Private browser ID resolved from the current device directory. */ readonly deviceId?: string }
 export interface CaptureReadiness { readonly available: boolean; readonly reason: 'permission-required' | 'unsupported' | 'stale-owner' | 'expired' | 'device-missing' | 'capture-failed' | 'transport-unavailable' | 'activation-barrier' | null }
 export interface CaptureLease { readonly stream: MediaStream; readonly audioContext: AudioContext | null; readonly deviceId: string | null }
-interface CaptureEntry { readonly intent: GestureCaptureIntent; readonly generation: number; stream: MediaStream | null; promise: Promise<MediaStream> | null; pending: boolean; audioContext: AudioContext | null; audioReady: Promise<void> | null; audioError: unknown | null; expiresAt: number; expiryTimer: ReturnType<typeof setTimeout> | null; claimed: boolean }
+interface CaptureEntry {
+  readonly intent: GestureCaptureIntent;
+  readonly cancel: () => void;
+  stream: MediaStream | null;
+  promise: Promise<MediaStream | null> | null;
+  pending: boolean;
+  audioContext: AudioContext | null;
+  audioReady: Promise<void> | null;
+  expiresAt: number;
+  expiryTimer: ReturnType<typeof setTimeout> | null;
+  claimed: boolean;
+}
 
 /** Private gesture-to-capture bridge. Stream and context references stay in JS. */
 export function createMediaCapture(deps: {
@@ -26,7 +37,6 @@ export function createMediaCapture(deps: {
   const devices = deps.mediaDevices ?? (typeof navigator !== 'undefined' ? navigator.mediaDevices : null);
   const now = deps.now ?? (() => performance.now());
   const entries = new Map<string, CaptureEntry>();
-  let generation = 0;
   let disposed = false;
   const lifetime = Math.max(1000, Math.min(deps.lifetimeMs ?? 10_000, 30_000));
   // While getUserMedia is pending, the browser permission prompt may be open.
@@ -37,6 +47,7 @@ export function createMediaCapture(deps: {
     && a.connectionGeneration === b.connectionGeneration && a.networkId === b.networkId && a.accountId === b.accountId
     && a.physicalRef === b.physicalRef;
   const stop = (entry: CaptureEntry) => {
+    entry.cancel();
     if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
     entry.expiryTimer = null;
     for (const track of entry.stream?.getTracks() ?? []) { try { track.stop(); } catch { /* stop best effort */ } }
@@ -55,8 +66,10 @@ export function createMediaCapture(deps: {
     if (intent.kind !== 'screen' && !devices.getUserMedia) return { available: false, reason: 'unsupported' };
     const prior = entries.get(intent.ref);
     if (prior) stop(prior);
-    const entry: CaptureEntry = { intent, generation: ++generation, stream: null, promise: null, pending: true, audioContext: null, audioReady: null,
-      audioError: null, expiresAt: now() + pendingCeiling, expiryTimer: null, claimed: false };
+    let cancel!: () => void;
+    const cancelled = new Promise<null>(resolve => { cancel = () => resolve(null); });
+    const entry: CaptureEntry = { intent, cancel, stream: null, promise: null, pending: true, audioContext: null, audioReady: null,
+      expiresAt: now() + pendingCeiling, expiryTimer: null, claimed: false };
     entries.set(intent.ref, entry);
     const armExpiry = (ms: number) => {
       if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
@@ -69,7 +82,7 @@ export function createMediaCapture(deps: {
       // synchronously in the trusted call-control handler.
       if (intent.kind !== 'screen' && deps.audioContextFactory) {
         entry.audioContext = deps.audioContextFactory();
-        entry.audioReady = entry.audioContext.resume().then(() => undefined).catch(error => { entry.audioError = error; throw error; });
+        entry.audioReady = entry.audioContext.resume();
         void entry.audioReady.catch(() => {});
       }
       const audio: MediaTrackConstraints | boolean = intent.deviceId
@@ -82,18 +95,21 @@ export function createMediaCapture(deps: {
       const streamPromise = intent.kind === 'screen'
         ? devices.getDisplayMedia!({ video: true, audio: false })
         : devices.getUserMedia!(constraints);
-      entry.promise = streamPromise.then(async stream => {
+      const prepare = streamPromise.then(async stream => {
         if (!valid(entry, intent.owner, intent.room)) { for (const track of stream.getTracks()) track.stop(); throw new Error('Capture intent expired'); }
         entry.stream = stream;
-        // The short claim window starts once the stream exists. A claim already
-        // waiting on this promise has no timer left to arm.
-        if (!entry.claimed) armExpiry(lifetime);
+        // Permission may take a while. Once granted, limit how long an
+        // inactive audio context can keep the call and microphone pending.
+        armExpiry(lifetime);
         await entry.audioReady;
         if (!valid(entry, intent.owner, intent.room)) { stop(entry); throw new Error('Capture owner changed'); }
         return stream;
-      }).catch(error => { stop(entry); if (entries.get(intent.ref) === entry) entries.delete(intent.ref); throw error; })
-        .finally(() => { entry.pending = false; });
-      void entry.promise.catch(() => {});
+      }).catch(() => {
+        stop(entry);
+        if (entries.get(intent.ref) === entry) entries.delete(intent.ref);
+        return null;
+      });
+      entry.promise = Promise.race([prepare, cancelled]).finally(() => { entry.pending = false; });
       return { available: true, reason: null };
     } catch { stop(entry); entries.delete(intent.ref); return { available: false, reason: 'capture-failed' }; }
   };
@@ -107,9 +123,8 @@ export function createMediaCapture(deps: {
       if (now() > entry.expiresAt || !valid(entry, owner, room)) { stop(entry); entries.delete(ref); return null; }
       entry.claimed = true;
       try {
-        const stream = entry.stream ?? await entry.promise;
-        if (!stream) { stop(entry); return null; }
-        await entry.audioReady;
+        const stream = await entry.promise;
+        if (!stream) return null;
         if (!valid(entry, owner, room)) { stop(entry); return null; }
         if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
         entry.expiryTimer = null;

@@ -1,71 +1,125 @@
-module View.Bans exposing (banPanel)
+module View.Bans exposing (moderationPanel)
 
-{-| Moderation block-list panel — the room's authoritative ban list with
-review-first unbans (mirroring `BanListPanel.tsx`: op-gated fetch,
-verbatim status strings, mask rows with setters, and a confirm step
-that re-checks authority before the lift sends `MODE -b`).
-
-The panel renders only where we moderate; elsewhere it is empty (the
-oracle mounts its equivalent inside the moderation cockpit rather than
-inline, so non-moderators never see the surface at all).
--}
-
-import App exposing (BanAddForm, BanEntry, BanListView(..), ConnectionState(..), Model, Msg(..), UnbanReview, banListViewFor, isChannelOp)
+import App exposing (BanAddForm, BanEntry, BanListView(..), ConnectionState(..), Model, Msg(..), UnbanReview, banListViewFor)
 import Dict
-import Html exposing (Html, button, code, div, h4, input, label, li, option, p, section, select, span, text, ul)
+import Html exposing (Html, button, code, div, h2, h3, input, label, li, option, p, section, select, span, text, ul)
 import Html.Attributes exposing (attribute, checked, class, disabled, for, id, placeholder, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
-import Moderation
+import Moderation exposing (PanelSection(..))
 import Modes
 import Prefs
-import String
 import View.AccessDesk
 
 
-banPanel : Model -> String -> Html Msg
-banPanel model channel =
-    if not (isChannelOp model channel) then
-        -- Non-moderators get the read-only context (mirroring the
-        -- cockpit fallback): the boundary copy plus the last known
-        -- mode state, and no rule-changing surface.
-        div [ class "moderation-cockpit__empty-wrap" ]
-            [ p [ class "moderation-cockpit__empty" ]
-                [ text "You can view this room’s context, but only room moderators can change its rules or invite people." ]
-            , protocolDisclosure model channel
+moderationPanel : Model -> Html Msg
+moderationPanel model =
+    case model.moderationPanel of
+        Just panel ->
+            if App.canOpenModerationPanel model panel.room then
+                moderationDialog model panel.room panel.section
+
+            else
+                text ""
+
+        Nothing ->
+            text ""
+
+
+moderationDialog : Model -> String -> PanelSection -> Html Msg
+moderationDialog model room active =
+    let
+        live =
+            model.connection == Live
+
+        tab panelSection name =
+            button
+                [ type_ "button"
+                , attribute "aria-pressed" (if active == panelSection then "true" else "false")
+                , onClick (ModerationPanelSection panelSection)
+                ]
+                [ text name ]
+
+        content =
+            case active of
+                Blocks ->
+                    activeBlocks model room live
+                        :: (reviewDialog model room
+                                ++ [ div [ class "onyx-moderation-forms" ]
+                                        (addForm model room live ++ deskBanForm model room live)
+                                   ]
+                           )
+
+                People ->
+                    [ div [ class "onyx-moderation-forms" ]
+                        (deskMemberForm model room live ++ deskInviteForm model room live)
+                    ]
+
+                Access ->
+                    deskToggles model room live ++ [ View.AccessDesk.view model room ]
+
+                Activity ->
+                    deskActivity model room ++ [ protocolDisclosure model room ]
+    in
+    div [ class "onyx-moderation-layer" ]
+        [ div [ class "onyx-moderation-backdrop", attribute "aria-hidden" "true", onClick ModerationPanelClose ] []
+        , section
+            [ id "room-moderation"
+            , class "onyx-moderation-panel"
+            , attribute "role" "dialog"
+            , attribute "aria-modal" "true"
+            , attribute "aria-labelledby" "room-moderation-title"
             ]
-
-    else
-        let
-            live =
-                model.connection == Live
-
-            view =
-                banListViewFor model channel
-        in
-        section [ class "moderation-desk__bans", attribute "data-testid" "ban-list-panel" ]
-            ([ div [ class "moderation-cockpit__head" ]
+            [ div [ class "onyx-moderation-header" ]
                 [ div []
-                    [ h4 [] [ text "Active blocks" ]
-                    , span [ class "moderation-desk__room" ] [ text channel ]
+                    [ p [ class "onyx-moderation-room" ] [ text room ]
+                    , h2 [ id "room-moderation-title" ] [ text "Room moderation" ]
                     ]
                 , button
-                    [ attribute "data-testid" "ban-list-refresh"
-                    , disabled (not live)
-                    , onClick (BanListRequested channel)
+                    [ type_ "button"
+                    , class "onyx-moderation-close"
+                    , attribute "aria-label" "Close moderation"
+                    , onClick ModerationPanelClose
                     ]
-                    [ text "Refresh list" ]
+                    [ span [ class "onyx-icon", attribute "data-icon" "close", attribute "aria-hidden" "true" ] [] ]
                 ]
-             ]
-                ++ deskRail model channel live
-                ++ statusLine view
-                ++ entryList model channel view
-                ++ addForm model channel live
-                ++ deskForms model channel live
-                ++ [ View.AccessDesk.view model channel ]
-                ++ deskActivity model channel
-                ++ [ protocolDisclosure model channel ]
-                ++ reviewDialog model channel
-            )
+            , div [ class "onyx-moderation-nav", attribute "role" "group", attribute "aria-label" "Moderation sections" ]
+                [ tab Blocks "Blocks", tab People "People", tab Access "Access", tab Activity "Activity" ]
+            , div [ class "onyx-moderation-content" ]
+                ((if live then
+                    []
+
+                  else
+                    [ p [ class "onyx-moderation-offline", attribute "role" "status" ]
+                        [ text "Reconnect to send room changes." ]
+                    ]
+                 )
+                    ++ content
+                )
+            ]
+        ]
+
+
+activeBlocks : Model -> String -> Bool -> Html Msg
+activeBlocks model room live =
+    let
+        view =
+            banListViewFor model room
+    in
+    section [ class "onyx-moderation-card", attribute "data-testid" "ban-list-panel" ]
+        ([ div [ class "onyx-moderation-card-head" ]
+            [ h3 [] [ text "Active blocks" ]
+            , button
+                [ type_ "button"
+                , attribute "data-testid" "ban-list-refresh"
+                , disabled (not live)
+                , onClick (BanListRequested room)
+                ]
+                [ text "Refresh list" ]
+            ]
+         ]
+            ++ statusLine view
+            ++ entryList model room view
+        )
 
 
 addForm : Model -> String -> Bool -> List (Html Msg)
@@ -74,15 +128,16 @@ addForm model channel live =
         form =
             model.banAdd
     in
-    [ section [ class "moderation-desk__ban-add", attribute "data-testid" "ban-add-form" ]
-        ([ div [ class "moderation-cockpit__head" ]
-            [ h4 [] [ text "Add a timed block" ] ]
+    [ section [ class "onyx-moderation-card", attribute "data-testid" "ban-add-form" ]
+        ([ div [ class "onyx-moderation-card-head" ]
+            [ h3 [] [ text "Add a timed block" ] ]
          , label [ class "onyx-steward-label", for "ban-add-mask" ] [ text "Mask" ]
          , input
             [ id "ban-add-mask"
             , class "onyx-steward-field"
             , attribute "data-testid" "ban-add-mask"
             , placeholder "nick!user@host"
+            , attribute "autocomplete" "off"
             , value form.mask
             , disabled form.useExtBan
             , onInput BanAddMask
@@ -93,6 +148,7 @@ addForm model channel live =
             [ id "ban-add-minutes"
             , class "onyx-steward-field"
             , attribute "data-testid" "ban-add-minutes"
+            , attribute "inputmode" "numeric"
             , value form.minutes
             , onInput BanAddMinutes
             ]
@@ -105,7 +161,7 @@ addForm model channel live =
                 , onCheck BanAddUseExtBan
                 ]
                 []
-            , span [] [ text "Extended ban ($a/$c/$g/$m/$r/$z/$o)" ]
+            , span [] [ text "Use an extended mask" ]
             ]
          ]
             ++ extBuilder form
@@ -288,10 +344,12 @@ reviewDialog model channel =
                 []
 
             else
-                [ div [ class "moderation-review", attribute "role" "dialog", attribute "aria-label" ("Review lifting the block on " ++ review.mask) ]
+                [ div [ class "onyx-moderation-card onyx-moderation-review-inline", attribute "role" "group", attribute "aria-label" ("Review lifting the block on " ++ review.mask) ]
                     [ p [] [ text ("Lift the block on " ++ review.mask ++ " in " ++ review.channel ++ "?") ]
-                    , button [ onClick UnbanReviewConfirmed ] [ text "Lift block" ]
-                    , button [ onClick UnbanReviewCancelled ] [ text "Keep block" ]
+                    , div [ class "onyx-moderation-actions" ]
+                        [ button [ type_ "button", onClick UnbanReviewConfirmed ] [ text "Lift block" ]
+                        , button [ type_ "button", onClick UnbanReviewCancelled ] [ text "Keep block" ]
+                        ]
                     ]
                 ]
 
@@ -301,43 +359,6 @@ isReviewFor review channel =
     String.toLower review.channel == String.toLower channel
 
 
-{-| Room authority rail — the boundary note, the live
-authority facts, and the offline coaching (mirroring the cockpit
-`moderation-desk__boundary` rail and offline note).
--}
-deskRail : Model -> String -> Bool -> List (Html Msg)
-deskRail model channel live =
-    [ div [ class "moderation-desk__boundary", attribute "role" "note" ]
-        [ span [] [ text "Room moderation" ]
-        , span [] [ text "These controls affect this room on the server. Personal mute/block lives in Preferences and only affects your device." ]
-        ]
-    , div [ class "moderation-desk__rail", attribute "aria-label" "Room authority" ]
-        [ div []
-            [ span [] [ text "Connected" ]
-            , span [] [ text (if live then "Yes" else "No") ]
-            ]
-        , div []
-            [ span [] [ text "Moderator" ]
-            , span [] [ text "Yes" ]
-            ]
-        , div []
-            [ span [] [ text "Last room update" ]
-            , span [] [ text (deskLastUpdateLabel model channel) ]
-            ]
-        ]
-    ]
-        ++ (if live then
-                []
-
-            else
-                [ p [ class "moderation-desk__offline", attribute "role" "status" ]
-                    [ text "Reconnect to send room changes. Drafts stay on this device." ]
-                ]
-           )
-
-
-{-| Desk safeguard toggles (mirroring `QUICK_MODES`).
--}
 deskToggles : Model -> String -> Bool -> List (Html Msg)
 deskToggles model channel live =
     let
@@ -367,65 +388,44 @@ deskToggles model channel live =
                 , Html.small [] [ text (if on then "On" else "Off") ]
                 ]
     in
-    [ div [ class "moderation-cockpit__modes", attribute "role" "group", attribute "aria-label" "Room safeguards" ]
-        [ toggle 'm' "Moderated" "Only voiced members and moderators can speak."
-        , toggle 'i' "Invite-only" "New people need an invitation to join."
-        , toggle 't' "Protected topic" "Only moderators can change the topic."
+    [ section [ class "onyx-moderation-card" ]
+        [ h3 [] [ text "Room safeguards" ]
+        , div [ class "moderation-cockpit__modes" ]
+            [ toggle 'm' "Moderated" "Only voiced members and moderators can speak."
+            , toggle 'i' "Invite-only" "New people need an invitation to join."
+            , toggle 't' "Protected topic" "Only moderators can change the topic."
+            ]
         ]
     ]
-
-
-{-| Room-desk moderation forms — the safeguard toggles, the
-invite row, and the member-action and ban-mask inputs (mirroring
-`ModerationCockpit`; the action and mask forms stage a review
-draft rather than sending, while invites and toggles send
-directly under the same authority gate).
--}
-deskForms : Model -> String -> Bool -> List (Html Msg)
-deskForms model channel live =
-    deskToggles model channel live
-        ++ deskInviteForm model channel live
-        ++ deskMemberForm model channel live
-        ++ deskBanForm model channel live
 
 
 deskInviteForm : Model -> String -> Bool -> List (Html Msg)
 deskInviteForm model channel live =
     let
-        desk =
-            model.moderationDesk
-
-        candidates =
-            deskCandidates model channel
+        invite =
+            model.moderationDesk.invite
     in
-    [ section [ class "moderation-cockpit__form", attribute "data-testid" "desk-invite-form" ]
-        ([ label [ class "onyx-steward-label", for "desk-invite-nick" ] [ text "Invite someone" ]
-         , input
+    [ section [ class "onyx-moderation-card", attribute "data-testid" "desk-invite-form" ]
+        [ h3 [] [ text "Invite someone" ]
+        , label [ class "onyx-steward-label", for "desk-invite-nick" ] [ text "Nickname" ]
+        , input
             [ id "desk-invite-nick"
             , class "onyx-steward-field"
             , attribute "data-testid" "desk-invite-nick"
             , placeholder "Nickname"
             , attribute "autocomplete" "off"
-            , value desk.invite
+            , value invite
             , onInput ModerationDeskInvite
             ]
             []
-         , button
-            [ attribute "data-testid" "desk-invite-submit"
-            , disabled (String.trim desk.invite == "" || not live)
+        , button
+            [ type_ "button"
+            , attribute "data-testid" "desk-invite-submit"
+            , disabled (String.trim invite == "" || not live)
             , onClick (ModerationDeskSubmitInvite channel)
             ]
             [ text "Send invite" ]
-         ]
-            ++ (if List.isEmpty candidates then
-                    []
-
-                else
-                    [ p [ class "moderation-cockpit__hint" ]
-                        [ text ("People here: " ++ String.join ", " candidates) ]
-                    ]
-               )
-        )
+        ]
     ]
 
 
@@ -435,9 +435,9 @@ deskBanForm model channel live =
         desk =
             model.moderationDesk
     in
-    [ section [ class "moderation-ban-form", attribute "data-testid" "desk-ban-form" ]
-        [ div [ class "moderation-cockpit__head" ]
-            [ h4 [] [ text "Block a mask" ] ]
+    [ section [ class "onyx-moderation-card", attribute "data-testid" "desk-ban-form" ]
+        [ div [ class "onyx-moderation-card-head" ]
+            [ h3 [] [ text "Block a mask" ] ]
         , label [ class "onyx-steward-label", for "desk-ban-mask" ] [ text "Block an address in this room" ]
         , input
             [ id "desk-ban-mask"
@@ -476,8 +476,9 @@ deskMemberForm model channel live =
         showReason =
             desk.action == "kick" || desk.action == "ban"
     in
-    [ section [ class "moderation-member-form", attribute "data-testid" "desk-member-form" ]
-        ([ label [ class "onyx-steward-label", for "desk-member-select" ] [ text "Room member action" ]
+    [ section [ class "onyx-moderation-card", attribute "data-testid" "desk-member-form" ]
+        ([ h3 [] [ text "Room member action" ]
+         , label [ class "onyx-steward-label", for "desk-member-select" ] [ text "Member" ]
          , select
             [ id "desk-member-select"
             , class "onyx-steward-field"
@@ -488,6 +489,7 @@ deskMemberForm model channel live =
             (option [ value "" ] [ text "Choose a member" ]
                 :: List.map (\nick -> option [ value nick ] [ text nick ]) candidates
             )
+         , label [ class "onyx-steward-label", for "desk-action-select" ] [ text "Member action" ]
          , select
             [ id "desk-action-select"
             , class "onyx-steward-field"
@@ -516,8 +518,6 @@ deskMemberForm model channel live =
                         , onInput ModerationDeskReason
                         ]
                         []
-                    , p [ class "moderation-cockpit__hint" ]
-                        [ text "No expiry is available for this room action; a moderator can lift a block later." ]
                     ]
 
                 else
@@ -548,14 +548,18 @@ deskActivity model channel =
                 |> List.filter (\entry -> String.toLower entry.channel == key)
                 |> List.take 12
     in
-    [ section [ class "moderation-desk__log", attribute "aria-label" "Recent room activity" ]
-        ([ h4 [] [ text "Server activity" ]
-         , p [ class "moderation-desk__receipt" ]
-            [ text "Only server-echoed changes appear here. A review is a local draft until confirmed." ]
+    [ section [ class "onyx-moderation-card", attribute "aria-label" "Recent room activity" ]
+        ([ h3 [] [ text "Server activity" ]
+         , case deskLastUpdate model channel of
+            Just stamp ->
+                p [ class "moderation-cockpit__hint" ] [ text ("Last room update " ++ stamp) ]
+
+            Nothing ->
+                text ""
          ]
             ++ (if List.isEmpty entries then
                     [ p [ class "moderation-cockpit__hint" ]
-                        [ text "No recent server-echoed moderation activity in this room." ]
+                        [ text "No recent moderation activity in this room." ]
                     ]
 
                 else
@@ -584,8 +588,8 @@ protocolDisclosure model channel =
                 Just room ->
                     room.modes
     in
-    Html.details [ class "moderation-cockpit__protocol" ]
-        [ Html.summary [] [ text "Technical details" ]
+    Html.details [ class "onyx-moderation-card moderation-cockpit__protocol" ]
+        [ Html.summary [ attribute "tabindex" "0" ] [ text "Technical details" ]
         , p [] [ text "This is a read-only view of the room’s last known mode state. Changes above wait for a server reply before the interface updates." ]
         , Html.code []
             [ text
@@ -605,10 +609,10 @@ protocolDisclosure model channel =
 
 {-| Last room-update stamp (mirroring `selectLastRoomUpdateAt`:
 the ban-list fetch stamp versus the newest log entry, whichever
-is later; `None yet` when neither exists, else the message clock).
+is later).
 -}
-deskLastUpdateLabel : Model -> String -> String
-deskLastUpdateLabel model channel =
+deskLastUpdate : Model -> String -> Maybe String
+deskLastUpdate model channel =
     let
         key =
             String.toLower (String.trim channel)
@@ -652,12 +656,7 @@ deskLastUpdateLabel model channel =
                 ( Nothing, Nothing ) ->
                     Nothing
     in
-    case latest of
-        Nothing ->
-            "None yet"
-
-        Just at ->
-            App.formatRowClock model.zone model.prefs.clock at
+    Maybe.map (App.formatRowClock model.zone model.prefs.clock) latest
 
 
 {-| Desk member candidates (mirroring the cockpit `candidates`:
