@@ -6,6 +6,7 @@ import {
 } from './contracts';
 import type { LocalNamespaceTicket } from './local-workspace-owner';
 import { createReadAnchorStore, type AcceptedMarkerProof, type MarkerProofRef } from './read-anchor-store';
+import { OWNED_READ_ANCHORS, openVaultV5, transactionPromise } from './migrations';
 
 const network = makeNetworkId('network-anchor')!;
 const conversationId = '#room' as ConversationId;
@@ -68,6 +69,80 @@ describe('read anchor store', () => {
     expect(await store.persistAccepted({ ...requestFor(owner, '0123456789abcdef0123456789abcde3'), conversationId, proofRef: proofAt(t2) })).toBe('unchanged');
     expect((await store.get({ ...requestFor(owner, '0123456789abcdef0123456789abcde4'), conversationId }))?.timestamp).toBe(t2);
     store.dispose();
+  });
+
+  it('restores the newest viewed target per account after reopening storage', async () => {
+    const alice = ownerFor('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'alice', 'owner-anchor-a');
+    const bob = ownerFor('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'bob', 'owner-anchor-b');
+    const guest = ownerFor('cccccccccccccccccccccccccccccccc', null, 'owner-anchor-g');
+    const aliceTicket = accountTicket(alice);
+    const tickets = new Map([
+      [alice, aliceTicket],
+      [bob, { ...accountTicket(bob), ownerKey: 'anchor-owner-bob' }],
+      [guest, guestTicket(guest, 'anchor-owner-guest')],
+    ]);
+    const indexedDB = new IDBFactory();
+    let activeOwner = alice;
+    let clock = Date.parse('2026-11-05T12:00:00.000Z');
+    const openStore = () => createReadAnchorStore({
+      indexedDB,
+      now: () => clock,
+      namespaceForRequest: ({ owner }) => tickets.get(owner) ?? null,
+      isNamespaceCurrent: (_ticket, { owner }) => owner === activeOwner,
+      canonicalConversationKey: (_owner, target) => target.toLowerCase(),
+      conversationMappingRevision: () => 'mapping-1',
+      consumeMarkerProof: () => ({
+        timestamp: stamp('2026-11-05T15:00:00.000Z'), targetKey: '#room', mappingRevision: 'mapping-1',
+      }),
+    });
+    const request = (owner: OwnerSnapshot) => requestFor(owner, '0123456789abcdef0123456789abcdef');
+    const viewed = (owner: OwnerSnapshot, target: string, hour: number) => ({
+      ...request(owner),
+      conversationId: target as ConversationId,
+      anchor: { messageId: null, timestamp: stamp(`2026-11-05T${hour}:00:00.000Z`), viewportRef: null, firstUnreadRef: null },
+    });
+
+    const initial = openStore();
+    expect(await initial.persistViewedCandidate(viewed(alice, '#room', 10))).toBe('local-saved');
+    expect(await initial.persistViewedCandidate(viewed(alice, 'Peer', 10))).toBe('local-saved');
+    expect(await initial.persistAccepted({ ...request(alice), conversationId, proofRef: Symbol() })).toBe('persisted-accepted');
+    activeOwner = guest;
+    expect(await initial.persistViewedCandidate(viewed(guest, '#guest', 13))).toBe('local-saved');
+    initial.dispose();
+
+    // Simulate a row saved before the store started recording actual view time.
+    const vault = await openVaultV5({ indexedDB });
+    if (vault.kind !== 'ready') throw new Error('Expected the test vault to open');
+    const tx = vault.database.transaction(OWNED_READ_ANCHORS, 'readwrite');
+    const done = transactionPromise(tx);
+    const bobKey = tickets.get(bob)!.ownerKey;
+    tx.objectStore(OWNED_READ_ANCHORS).put({
+      id: JSON.stringify([bobKey, '#elsewhere', 'viewed']),
+      ownerKey: bobKey, targetKey: '#elsewhere', conversationId: '#elsewhere', kind: 'viewed',
+      timestamp: stamp('2026-11-05T12:00:00.000Z'), messageId: null, viewportRef: null, firstUnreadRef: null,
+    });
+    await done;
+    vault.database.close();
+
+    const reopened = openStore();
+    expect(await reopened.latestViewedConversation(request(guest))).toBeNull();
+    activeOwner = alice;
+    expect(await reopened.latestViewedConversation(request(alice))).toBe('Peer');
+    clock += 1000;
+    const visit = (target: string) => {
+      const candidate = viewed(alice, target, 10);
+      return reopened.persistViewedCandidate({ ...candidate, anchor: { ...candidate.anchor, timestamp: null } });
+    };
+    expect(await visit('#empty')).toBe('local-saved');
+    expect(await reopened.latestViewedConversation(request(alice))).toBe('#empty');
+    expect(await reopened.getViewedCandidate({ ...request(alice), conversationId: '#empty' as ConversationId })).toBeNull();
+    expect(await visit('#room')).toBe('local-saved');
+    expect(await reopened.getViewedCandidate({ ...request(alice), conversationId })).toMatchObject({ timestamp: '2026-11-05T10:00:00.000Z' });
+    const retiringLookup = reopened.latestViewedConversation(request(alice));
+    activeOwner = bob;
+    expect(await retiringLookup).toBeNull();
+    expect(await reopened.latestViewedConversation(request(bob))).toBe('#elsewhere');
+    reopened.dispose();
   });
 
   it('isolates guest anchors by physical owner even when the nick is reused', async () => {

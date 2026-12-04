@@ -134,7 +134,7 @@ async function probeWss(url) {
   });
 }
 function caseRecord(id, scenarioIds, status, reasonCode = null, counts = { executed: 0, passed: 0, failed: 0 }) {
-  return { id, scenarioIds, driver: id === 'foundation' || id === 'foundation-auth' || id === 'foundation-binary' || id.endsWith('-browser-bootstrap') ? 'elm-browser' : status === 'blocked' ? 'plan' : 'raw-tls', status, assertions: counts, reasonCode, evidenceRefs: [] };
+  return { id, scenarioIds, driver: status === 'blocked' ? 'plan' : 'raw-tls', status, assertions: counts, reasonCode, evidenceRefs: [] };
 }
 function browserSpecs(report) {
   const found = [];
@@ -162,9 +162,9 @@ function safeBrowserFailure(spec, runnerCode) {
   return 'browser_assertion_failed';
 }
 /** Group stages run serially; a skipped later stage is blocked, never passed. */
-function groupBrowserCases(report, runnerCode) {
+function groupBrowserCases(report, runnerCode, groupCrossNode) {
   const specs = browserSpecs(report);
-  return Object.entries(GROUP_SPEC_TITLES).map(([id, title]) => {
+  return Object.entries(GROUP_SPEC_TITLES).filter(([id]) => !groupCrossNode || !['group-third-device-review', 'group-fourth-device-review'].includes(id)).map(([id, title]) => {
     const spec = specs.find((entry) => entry.title === title);
     if (spec?.status === 'passed') return { ...caseRecord(id, GROUP_CASES[id], 'pass', null, { executed: 1, passed: 1, failed: 0 }), driver: 'elm-browser' };
     if (spec?.status === 'skipped') return { ...caseRecord(id, GROUP_CASES[id], 'blocked', 'browser_stage_not_run'), driver: 'elm-browser' };
@@ -176,8 +176,10 @@ function groupBrowserCases(report, runnerCode) {
 }
 function browserCase(report, runnerCode, title, id, scenarios) {
   const spec = browserSpecs(report).find((entry) => entry.title === title);
-  if (spec?.status === 'passed') return caseRecord(id, scenarios, 'pass', null, { executed: 1, passed: 1, failed: 0 });
-  return caseRecord(id, scenarios, 'fail', safeBrowserFailure(spec, runnerCode), { executed: 1, passed: 0, failed: 1 });
+  const record = spec?.status === 'passed'
+    ? caseRecord(id, scenarios, 'pass', null, { executed: 1, passed: 1, failed: 0 })
+    : caseRecord(id, scenarios, 'fail', safeBrowserFailure(spec, runnerCode), { executed: 1, passed: 0, failed: 1 });
+  return { ...record, driver: 'elm-browser' };
 }
 
 async function main() {
@@ -190,11 +192,13 @@ async function main() {
   const results = [];
   const envRoot = await mkdtemp(join(tmpdir(), 'onyx-lab-env-')); await chmod(envRoot, 0o700); await mkdir(join(envRoot, 'home'), { mode: 0o700 });
   const env = cleanEnv(envRoot);
+  const firefox = process.env.ONYX_FIREFOX_EXECUTABLE;
   let source = { head: 'unknown', dirty: true, manifestHash: 'unavailable' };
   let stage = { path: '', hash: 'unavailable' };
   let serverInfo = { binarySha256: 'unavailable', version: 'unknown', sourceGitHead: null, sourceDirty: true, sourceManifestSha256: 'unavailable', sourceBinding: 'unverified', buildReceipt: null };
   let topology = { kind: args['--topology'] || 'two', nodes: [], edges: [] };
   let rawResults = [];
+  let historyFixture = null;
   try {
     source = await gitInfo();
     if (plan) {
@@ -238,48 +242,87 @@ async function main() {
         else await waitForTopology(topology.nodes, children, args['--topology']);
         let foundationAccount = null;
         let memberAccount = null;
+        let thirdAccount = null;
+        let fourthAccount = null;
+        const groupCrossNode = args['--suite'] === 'group' && args['--topology'] === 'line3';
+        const memberNode = groupCrossNode ? 2 : 0;
         if (args['--suite'] === 'group') {
           foundationAccount = await provisionFoundationAccount(portSet.tls[0]);
-          memberAccount = await provisionFoundationAccount(portSet.tls[0]);
+          memberAccount = await provisionFoundationAccount(portSet.tls[memberNode]);
+          if (!groupCrossNode) {
+            thirdAccount = await provisionFoundationAccount(portSet.tls[0]);
+            fourthAccount = await provisionFoundationAccount(portSet.tls[0]);
+          }
         }
         if (args['--suite'] === 'foundation') {
           rawResults = await runFoundationWire(portSet.tls[0]);
           foundationAccount = await provisionFoundationAccount(portSet.tls[0]);
         }
         if (args['--suite'] === 'sessions') rawResults = await runSessionScenarios(topology.nodes, children, args['--topology'], args['--scenario'], { operAccount, operPassword });
-        if (args['--suite'] === 'history') rawResults = await runHistoryScenarios(topology.nodes, children, args['--topology']);
+        if (args['--suite'] === 'history') {
+          const history = await runHistoryScenarios(topology.nodes, children, args['--topology']);
+          rawResults = history.cases;
+          historyFixture = history.browserFixture;
+        }
         const firstWss = await probeWss(`wss://${LOOPBACK}:${portSet.ws[0]}/`);
-        if (!firstWss) results.push(caseRecord(args['--suite'] === 'group' ? 'group-wss-preflight' : 'foundation-wss-preflight', ['tls-wss'], 'blocked', reason.tls));
+        const groupPeerWss = groupCrossNode ? `wss://${LOOPBACK}:${portSet.ws[memberNode]}/` : null;
+        if (!firstWss || groupPeerWss && !await probeWss(groupPeerWss)) results.push(caseRecord(args['--suite'] === 'group' ? 'group-wss-preflight' : 'foundation-wss-preflight', ['tls-wss'], 'blocked', reason.tls));
         else {
-          https = await serve({ root: stage.path, key: certs.key, cert: certs.cert });
+          https = await serve({ root: stage.path, key: certs.key, cert: certs.cert,
+            websocketPorts: groupPeerWss ? [portSet.ws[0], portSet.ws[memberNode]] : [portSet.ws[0]] });
           const reportPath = join(run.root, 'browser-report.json');
           const suiteName = { foundation: 'foundation', sessions: 'session', history: 'history', group: 'group' }[args['--suite']];
-          const suiteSpec = `tests/e2e/elm-local-${suiteName}.spec.ts`;
-          const playwright = await runTrackedCommand('pnpm', ['exec', 'playwright', 'test', '--config=tests/e2e/elm-local.config.ts', suiteSpec, '--reporter=json'], { cwd: ROOT, env: {
+          const suiteSpecs = firefox && suiteName === 'foundation'
+            ? ['tests/e2e/elm-local-recovery.spec.ts']
+            : [`tests/e2e/elm-local-${suiteName}.spec.ts`];
+          if (!firefox && suiteName === 'foundation') suiteSpecs.push('tests/e2e/elm-local-recovery.spec.ts');
+          const playwright = await runTrackedCommand('pnpm', ['exec', 'playwright', 'test', '--config=tests/e2e/elm-local.config.ts', ...suiteSpecs, '--reporter=json'], { cwd: ROOT, env: {
             ...env, ONYX_ELM_LAB_BASE: https.url, ONYX_ELM_LAB_WS: `wss://${LOOPBACK}:${portSet.ws[0]}/`, ONYX_ELM_LAB_NICK: 'ElmLabGuest', ONYX_ELM_LAB_CERT_BYPASS: '1', ONYX_ELM_LAB_OUTPUT_DIR: join(run.root, 'playwright-results'),
+            ONYX_ELM_LAB_EXACT: args['--scenario'] === 'exact' ? '1' : '0',
             ...(foundationAccount ? { ONYX_ELM_LAB_ACCOUNT: foundationAccount.account, ONYX_ELM_LAB_PASSWORD: foundationAccount.password } : {}),
             ...(memberAccount ? { ONYX_ELM_LAB_ACCOUNT_B: memberAccount.account, ONYX_ELM_LAB_PASSWORD_B: memberAccount.password } : {}),
+            ...(thirdAccount ? { ONYX_ELM_LAB_ACCOUNT_C: thirdAccount.account, ONYX_ELM_LAB_PASSWORD_C: thirdAccount.password } : {}),
+            ...(fourthAccount ? { ONYX_ELM_LAB_ACCOUNT_D: fourthAccount.account, ONYX_ELM_LAB_PASSWORD_D: fourthAccount.password } : {}),
+            ONYX_ELM_LAB_HISTORY_DENIED_ROOM: historyFixture?.deniedChannel ?? '',
+            ONYX_ELM_LAB_HISTORY_ROOM: historyFixture?.channel ?? '',
+            ONYX_ELM_LAB_HISTORY_PREFIX: historyFixture?.prefix ?? '',
+            ...(groupPeerWss ? { ONYX_ELM_LAB_GROUP_PEER_WS: groupPeerWss } : {}),
             // Opt-in, redacted group diagnostics (verbs and counts only), confined to /tmp.
             ...(args['--suite'] === 'group' && process.env.ONYX_ELM_LAB_GROUP_DEBUG_DIR?.startsWith('/tmp/') ? { ONYX_ELM_LAB_GROUP_DEBUG_DIR: process.env.ONYX_ELM_LAB_GROUP_DEBUG_DIR, ONYX_ELM_LAB_GROUP_SCREENSHOTS: process.env.ONYX_ELM_LAB_GROUP_SCREENSHOTS === '1' ? '1' : '0' } : {}),
-            ONYX_CHROMIUM_EXECUTABLE: '/usr/bin/chromium', PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath,
-          }, timeout: args['--suite'] === 'group' ? 900_000 : 180_000 });
+            ...(firefox ? { ONYX_FIREFOX_EXECUTABLE: firefox } : {}),
+            PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath,
+          }, timeout: args['--suite'] === 'group' ? 900_000 : args['--suite'] === 'foundation' ? 300_000 : 180_000 });
           children.push(playwright.child);
           try { await new Promise((resolvePromise) => https.server.close(resolvePromise)); } catch { /* already closed */ } finally { https = null; }
           const report = await readFile(reportPath, 'utf8').catch(() => '');
           let parsed = null; try { parsed = JSON.parse(report); } catch { /* blocked result below */ }
           if (args['--suite'] === 'group') {
-            results.push(...groupBrowserCases(parsed, playwright.code));
+            results.push(...groupBrowserCases(parsed, playwright.code, groupCrossNode));
           } else if (args['--suite'] === 'foundation') {
-            results.push(browserCase(parsed, playwright.code, 'Elm browser registers over the isolated local WSS listener', 'foundation', ['elm-browser-registration', 'cap-005', 'irc-frame-without-crlf']));
-            results.push(browserCase(parsed, playwright.code, 'Elm browser identifies a private account and sends an authenticated canary', 'foundation-auth', ['elm-private-identify', 'authenticated-send', 'owner-scoped-outbox']));
+            if (args['--scenario'] === 'exact') {
+              results.push(browserCase(parsed, playwright.code, 'Restores an authenticated attachment and sends a room message',
+                'foundation-browser-recovery', ['elm-browser-registration', 'elm-private-identify', 'reusable-session', 'authenticated-send']));
+            } else {
+              results.push(browserCase(parsed, playwright.code, 'Explicitly continues in a new legacy attachment',
+                'foundation-browser-recovery', ['elm-browser-registration', 'elm-private-identify', 'legacy-attachment-recovery', 'authenticated-send']));
+            }
+            if (!firefox) {
+              results.push(browserCase(parsed, playwright.code, 'Elm browser registers over the isolated local WSS listener', 'foundation', ['elm-browser-registration', 'cap-005', 'irc-frame-without-crlf', 'extended-room-directory']));
+              results.push(browserCase(parsed, playwright.code, 'Elm browser identifies a private account and sends an authenticated canary', 'foundation-auth', ['elm-private-identify', 'authenticated-send', 'owner-scoped-outbox', 'home-resume-after-sign-in', 'room-policy-controls', 'room-access-rules', 'authenticated-send-rejection', 'authenticated-multiline-send', 'authenticated-padded-single-line-send']));
+              results.push(browserCase(parsed, playwright.code, 'the local server terminates a client binary WebSocket frame', 'foundation-binary', ['binary-negative']));
+            }
             results.push(...rawResults);
-            results.push(browserCase(parsed, playwright.code, 'the local server terminates a client binary WebSocket frame', 'foundation-binary', ['binary-negative']));
           } else {
             const bootstrapCase = `${args['--suite']}-browser-bootstrap`;
             const title = args['--suite'] === 'sessions'
               ? 'Elm browser establishes a real WSS connection for the selected session cohort'
               : 'Elm browser establishes a real WSS connection for the selected history cohort';
             results.push(browserCase(parsed, playwright.code, title, bootstrapCase, ['elm-browser-registration']));
+            if (args['--suite'] === 'history') {
+              results.push(browserCase(parsed, playwright.code, 'Elm pages through real server history in order', 'history-browser-pagination', ['history-browser-pagination']));
+              results.push(browserCase(parsed, playwright.code, 'Elm opens an archived search hit through real server history', 'history-browser-archived-search', ['history-browser-archived-search']));
+              results.push(browserCase(parsed, playwright.code, 'Elm releases a targetless real server history refusal', 'history-browser-refusal', ['history-browser-refusal']));
+            }
           }
         }
       }
@@ -296,6 +339,7 @@ async function main() {
     const errorCode = isConfigBlocked ? reason.config : isSourceBlocked ? reason.provenance : isTlsBlocked ? reason.tls : reason.failed;
     if (!results.length || results.at(-1).status !== 'fail') results.push(caseRecord('setup', [], isBlocked ? 'blocked' : 'fail', errorCode, isBlocked ? { executed: 0, passed: 0, failed: 0 } : { executed: 1, passed: 0, failed: 1 }));
   } finally {
+    historyFixture?.close();
     if (https) await new Promise((resolvePromise) => https.server.close(resolvePromise));
     await stopChildren(children);
     if (privateRun) await rm(privateRun.root, { recursive: true, force: true });
@@ -318,13 +362,19 @@ async function main() {
       '--scratch-parent', '/tmp', '--topology', args['--topology'], '--suite', args['--suite'], '--scenario', args['--scenario'], '--receipt', '[path-redacted]'],
     client: { gitHead: source.head, dirty: source.dirty, sourceManifestSha256: source.manifestHash, stageSha256: stage.hash },
     server: serverInfo,
-    environment: { node: process.version, python: 'not-used', openssl: toolVersion('openssl', ['version'], 'OpenSSL', /OpenSSL (\d+\.\d+\.\d+)/), browser: toolVersion('/usr/bin/chromium', ['--version'], 'Chromium', /Chromium (\d+\.\d+\.\d+\.\d+)/), os: process.platform },
+    environment: { node: process.version, python: 'not-used', openssl: toolVersion('openssl', ['version'], 'OpenSSL', /OpenSSL (\d+\.\d+\.\d+)/),
+      browser: firefox
+        ? toolVersion(firefox, ['--version'], 'Firefox', /Firefox (\d+\.\d+(?:\.\d+)?(?:esr)?)/u)
+        : toolVersion('/usr/bin/chromium', ['--version'], 'Chromium', /Chromium (\d+\.\d+\.\d+\.\d+)/),
+      os: process.platform },
     topology,
     cases: results,
     compatibleLabObservation: plan ? 'blocked' : failed ? 'fail' : results.some((entry) => entry.status === 'pass') ? 'pass' : 'blocked',
     currentSourceAcceptance: failed ? 'fail' : plan || blockedByProvenance || blocked ? 'blocked' : 'pass',
-    limitations: [plan ? 'plan-only isolation result; no server or browser behavior was run' : null, blockedByProvenance ? 'supplied server binary is not proven to match current server source' : null, args['--topology'] === 'line3' && args['--suite'] !== 'sessions' ? 'three-node line topology configured; actual link convergence must be asserted by the selected browser scenario' : null,
-      args['--suite'] === 'group' && !plan ? 'both browsers attach to node A; cross-node group delivery is not exercised' : null].filter(Boolean),
+    limitations: [plan ? 'plan-only isolation result; no server or browser behavior was run' : null, blockedByProvenance ? 'supplied server binary is not proven to match current server source' : null, args['--topology'] === 'line3' && !['sessions', 'group'].includes(args['--suite']) ? 'three-node line topology configured; actual link convergence must be asserted by the selected browser scenario' : null,
+      args['--suite'] === 'group' && !plan
+        ? args['--topology'] === 'line3' ? 'group has two members; larger encrypted rooms are not exercised' : 'four browsers attach to node A; cross-node group delivery is not exercised'
+        : null].filter(Boolean),
     teardown: { trackedChildrenStopped: children.every((child) => child.exitCode !== null || child.signalCode !== null), tempRemoved: true },
   };
   if (args['--suite'] === 'group' && !plan) await writeGroupReceipt(receiptPath, receipt);

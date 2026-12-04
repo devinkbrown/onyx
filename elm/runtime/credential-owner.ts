@@ -203,6 +203,9 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
   let issuance: Issuance | null = null;
   let issuanceTimer: ReturnType<typeof setTimeout> | null = null;
   let issuanceUnknown = false;
+  // Keep one tab's disconnected attachment private until the same account
+  // is proven again on its issuing endpoint.
+  let detachedHoldings: Holding[] = [];
   let disposed = false;
 
   const ownerIsCurrent = (snapshot: OwnerSnapshot): boolean => {
@@ -251,7 +254,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
     return {
       owner,
       credentials: Array.from(holdings.values()).filter(item => item.networkId === owner.networkId && item.accountId === (owner.accountId ?? '')
-        && (item.issuerEndpointId === issuer || (item.credentialKind.startsWith('mesh-') && deps.isTrustedEndpoint?.(issuer) === true)))
+        && (item.credentialKind.startsWith('mesh-') ? deps.isTrustedEndpoint?.(issuer) === true : item.issuerEndpointId === issuer))
         .map(({ credentialRef, credentialKind, issuerEndpointId, expiresAtMs, restorable, remembered }) => ({ credentialRef, credentialKind, issuerEndpointId, expiresAtMs, restorable, remembered })),
       remembered: scope !== null && rememberedScopes.has(scope),
       issuance: issuance ? 'pending' : issuanceUnknown ? 'unknown' : 'idle',
@@ -306,6 +309,15 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
     const ref = safeRef(deps.randomRef);
     const metadata: CredentialMetadata = { credentialRef: ref, credentialKind: entry.kind, issuerEndpointId: issuer, expiresAtMs: entry.expiresAtMs, restorable: entry.kind !== 'unknown', remembered };
     holdings.set(ref, { ...metadata, ownerKey: scope, ownerRef: owner.ownerRef, networkId: owner.networkId, accountId: owner.accountId ?? '', secret: entry.secret });
+  }
+  function retire(owner: OwnerSnapshot): void {
+    if (issuance?.owner.ownerRef === owner.ownerRef) { issuance = null; issuanceUnknown = true; }
+    if (issuanceTimer !== null) clearTimeout(issuanceTimer);
+    issuanceTimer = null;
+    learnedPrefix = null;
+    learnedOwnerKey = null;
+    for (const [ref, holding] of holdings) if (holding.ownerRef === owner.ownerRef) holdings.delete(ref);
+    publish();
   }
   function handleCredential(line: string, trustedPrefix: string, owner: OwnerSnapshot): boolean {
     const parsed = parseCredentialLine(line);
@@ -364,7 +376,21 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       if (learnedPrefix === prefix && learnedOwnerKey === ownerKey) return true;
       learnedPrefix = prefix;
       learnedOwnerKey = ownerKey;
-      restoreRemembered(owner, deps.issuerEndpoint());
+      const issuer = deps.issuerEndpoint();
+      restoreRemembered(owner, issuer);
+      if (owner.accountId !== null) {
+        const detached = detachedHoldings;
+        detachedHoldings = [];
+        const hasRememberedBundle = [...holdings.values()].some(item => item.ownerRef === owner.ownerRef && item.issuerEndpointId === issuer);
+        if (!hasRememberedBundle) {
+          for (const item of detached) {
+            if (item.accountId === owner.accountId && item.networkId === owner.networkId && item.issuerEndpointId === issuer
+              && (item.expiresAtMs === null || item.expiresAtMs > deps.now())) {
+              mintHolding(owner, issuer, { secret: item.secret, kind: item.credentialKind, expiresAtMs: item.expiresAtMs }, false);
+            }
+          }
+        }
+      }
       publish(owner);
       return true;
     },
@@ -552,21 +578,20 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
       publish(owner);
       return true;
     },
-    retire(owner: OwnerSnapshot): void {
-      if (issuance?.owner.ownerRef === owner.ownerRef) { issuance = null; issuanceUnknown = true; }
-      if (issuanceTimer !== null) clearTimeout(issuanceTimer);
-      issuanceTimer = null;
-      learnedPrefix = null;
-      learnedOwnerKey = null;
-      for (const [ref, holding] of holdings) if (holding.ownerRef === owner.ownerRef) holdings.delete(ref);
-      publish();
+    detach(owner: OwnerSnapshot): void {
+      if (!ownerIsCurrent(owner)) return;
+      if (owner.accountId !== null) detachedHoldings = [...holdings.values()].filter(item => item.ownerRef === owner.ownerRef && item.restorable && !item.remembered);
+      retire(owner);
     },
+    clearDetached(): void { detachedHoldings = []; },
+    retire,
     dispose(): void {
       disposed = true;
       issuance = null;
       if (issuanceTimer !== null) clearTimeout(issuanceTimer);
       issuanceTimer = null;
       learnedPrefix = null;
+      detachedHoldings = [];
       holdings.clear();
       subscribers.clear();
     },

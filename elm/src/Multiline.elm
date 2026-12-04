@@ -9,6 +9,7 @@ module Multiline exposing
     , limitMaxLines
     , parseMultilineLimits
     , planMultilineBatches
+    , singleContentLine
     )
 
 {-| IRCv3 `draft/multiline` send-side planning — Elm port of
@@ -216,6 +217,19 @@ planMultilineBatches text limits =
 
     else
         Just (groupParts (explodeLines bounded rawLines) bounded)
+
+
+{-| A composer draft with surrounding blank lines can still fit one
+PRIVMSG. Preserve any spaces on the substantive line.
+-}
+singleContentLine : String -> Maybe String
+singleContentLine text =
+    case String.split "\n" text |> List.filter (not << String.isEmpty << String.trim) of
+        [ line ] ->
+            Just line
+
+        _ ->
+            Nothing
 
 
 {-| Split on every line-ending form (CRLF, lone CR, LF) so no bare `\r`

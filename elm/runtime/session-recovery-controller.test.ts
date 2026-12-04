@@ -157,16 +157,14 @@ describe('session recovery controller', () => {
     exactWithLogical.service.dispose();
 
     const heldLegacy = fixture({ kind: 'local-logical' });
-    await heldLegacy.service.begin({ context: context(ownerA), credentialRef });
+    expect(await heldLegacy.service.begin({ context: context(ownerA), credentialRef })).toEqual({ kind: 'blocked', reason: 'policy' });
+    expect(heldLegacy.resumeCount).toBe(0);
+    expect(heldLegacy.events.at(-1)).toMatchObject({ status: 'blocked', reason: 'local-policy' });
+    expect((await heldLegacy.service.begin({ context: context(ownerA, requestIdRetry), credentialRef, acceptLegacyNewAttachment: true })).kind).toBe('transport-admitted');
     heldLegacy.service.consumePrivateIngress(ingress(ownerA, 'SESSION RESUME: legacy session attached as a new attachment'));
-    expect(heldLegacy.events.at(-1)).toMatchObject({ status: 'unknown', outcome: 'legacy-new-attachment', reason: 'kind-mismatch' });
+    expect(heldLegacy.events.at(-1)).toMatchObject({ status: 'accepted', outcome: 'legacy-new-attachment' });
     heldLegacy.service.dispose();
 
-    const explicitLegacy = fixture({ kind: 'local-logical' });
-    await explicitLegacy.service.begin({ context: context(ownerA), credentialRef, acceptLegacyNewAttachment: true });
-    explicitLegacy.service.consumePrivateIngress(ingress(ownerA, 'SESSION RESUME: legacy session attached as a new attachment'));
-    expect(explicitLegacy.events.at(-1)).toMatchObject({ status: 'accepted', outcome: 'legacy-new-attachment' });
-    explicitLegacy.service.dispose();
   });
 
   it('accepts only configured same-network redirects, then requires destination account proof before replay', async () => {
@@ -248,7 +246,7 @@ describe('session recovery controller', () => {
 
   it('accepts a local logical sibling attachment and fences a second resume on the same physical owner', async () => {
     const f = fixture({ kind: 'local-logical' });
-    await f.service.begin({ context: context(ownerA), credentialRef });
+    await f.service.begin({ context: context(ownerA), credentialRef, acceptLegacyNewAttachment: true });
     expect(f.service.consumePrivateIngress(ingress(ownerA, 'SESSION RESUME: attached to live session'))).toBe(true);
     expect(f.events.at(-1)).toMatchObject({ status: 'accepted', outcome: 'logical-attached' });
     const second = await f.service.begin({ context: context(ownerA, requestIdRetry), credentialRef: credentialRefOther });
@@ -348,10 +346,10 @@ describe('session recovery controller', () => {
       resolveRedirectNode: () => null, isTrustedEndpoint: () => true, requestRedirect: async () => 'blocked',
       emit: event => f.events.push(event), now: () => 100,
     });
-    expect(await service.begin({ context: context(ownerA), credentialRef: expiredRef })).toEqual({ kind: 'blocked', reason: 'policy' });
+    expect(await service.begin({ context: context(ownerA), credentialRef: expiredRef, acceptLegacyNewAttachment: true })).toEqual({ kind: 'blocked', reason: 'policy' });
     expect(f.events.at(-1)).toMatchObject({ status: 'blocked', reason: 'credential-expired', credentialRef: expiredRef });
     expect(f.forgotten).toEqual([]);
-    expect(await service.begin({ context: context(ownerA, requestIdRetry), credentialRef: liveRef })).toEqual({ kind: 'transport-admitted' });
+    expect(await service.begin({ context: context(ownerA, requestIdRetry), credentialRef: liveRef, acceptLegacyNewAttachment: true })).toEqual({ kind: 'transport-admitted' });
     expect(writes).toBe(1);
     service.dispose();
     f.service.dispose();

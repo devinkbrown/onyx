@@ -10,6 +10,7 @@ import {
 } from './contracts';
 import type { LocalNamespaceTicket } from './local-workspace-owner';
 import type { ScheduledPolicySnapshot } from './scheduled-custody';
+import type { SendServerOutcome } from './send-acceptance-registry';
 import { OWNED_OUTBOX, openVaultV5, requestPromise, transactionPromise } from './migrations';
 import { MAX_LINE_BYTES } from './client-line-validator';
 
@@ -25,7 +26,7 @@ export type QueueProjectionIntent = RequestContext & { readonly clientIntentId: 
   | { readonly operation: 'memo-send'; readonly recipientAccount: AccountId; readonly body: string; readonly replyTo?: null; readonly messageKind?: 'message'; readonly audiencePrefix?: null }
 );
 export type QueueResult = { readonly schemaVersion: 1; readonly requestId: RequestContext['requestId']; readonly owner: OwnerSnapshot; readonly status: 'queued' | 'existing' | 'intent-conflict' | 'memory-only' | 'stale-owner' | 'blocked' | 'invalid' | 'quota' | 'unavailable'; readonly recordId: string | null };
-export type FlushStatus = 'idle' | 'transport-admitted' | 'delivery-unknown' | 'blocked' | 'stale-owner' | 'unavailable';
+export type FlushStatus = 'idle' | 'transport-admitted' | 'admitted-unconfirmed' | 'delivery-unknown' | 'blocked' | 'stale-owner' | 'unavailable';
 export interface OutboxPolicy {
   readonly ownerProven: boolean;
   readonly policyGeneration: number;
@@ -42,7 +43,7 @@ export type QueueProjection =
   | { readonly kind: 'ready'; readonly payload: DurableQueuedPayload; readonly policyRevision: string }
   | { readonly kind: 'memory-only' | 'blocked'; readonly reason: 'local-key-unavailable' | 'unsafe-policy' | 'invalid-payload' | 'stale-owner' };
 export type PreparedDispatch =
-  | { readonly kind: 'ready'; readonly lines: readonly string[]; readonly validationReceipt: string }
+  | { readonly kind: 'ready'; readonly lines: readonly string[]; readonly validationReceipt: string; readonly serverOutcomeUnavailable?: true }
   | { readonly kind: 'held'; readonly reason: 'offline' | 'not-joined' | 'policy-changed' | 'reseal-required' | 'owner-changed' }
   | { readonly kind: 'review-needed'; readonly reason: 'offline' | 'not-joined' | 'policy-changed' | 'reseal-required' | 'owner-changed' };
 export interface OwnedMemoIntent extends RequestContext { readonly operation: 'memo-send'; readonly clientIntentId: RequestContext['requestId']; readonly recipientAccount: AccountId; readonly body: string }
@@ -62,8 +63,9 @@ export interface OutboxJournalDependencies {
   readonly validatePreparedDispatch: (row: Readonly<JournalRow>, request: RequestContext, ticket: LocalNamespaceTicket, prepared: Extract<PreparedDispatch, { readonly kind: 'ready' }>) => boolean;
   readonly withDispatchGroup: <T>(request: RequestContext, ticket: LocalNamespaceTicket, run: () => Promise<T>) => Promise<T | null>;
   readonly memoCorrelationClear: (request: RequestContext, ticket: LocalNamespaceTicket) => boolean;
-  readonly verifyAcceptanceProof: (proofRef: symbol, request: RequestContext & { readonly recordId: string }, row: Readonly<JournalRow>) => boolean;
+  readonly verifyAcceptanceProof: (proofRef: symbol, request: RequestContext & { readonly recordId: string }, row: Readonly<JournalRow>, outcome: SendServerOutcome) => boolean;
   readonly observeAcceptanceAdmission?: (input: { readonly recordId: string; readonly claimNonce: string; readonly planHash: string; readonly kind: 'transport-admitted' | 'blocked' | 'unknown' }) => void;
+  readonly onUnconfirmedAdmission?: (context: RequestContext, clientIntentId: string) => void;
   readonly acceptanceProofCommitted?: (proofRef: symbol) => void;
   readonly randomId?: () => string;
   readonly now?: () => number;
@@ -90,7 +92,19 @@ export interface JournalRow {
   readonly dispatchAttempt?: Readonly<{ readonly nonce: string; readonly planHash: string; readonly lineCount: number; readonly policyRevision: string; readonly mappingRevision: string | null; readonly startedAt: number }> | null;
 }
 export interface JournalSummary { readonly schemaVersion: 1; readonly owner: OwnerSnapshot; readonly status: 'ready' | 'stale-owner' | 'unavailable'; readonly queued: number; readonly dispatching: number; readonly admitted: number; readonly unknown: number; readonly expired: number }
-export interface JournalEntrySummary { readonly recordId: string; readonly clientIntentId: string; readonly operation: 'privmsg' | 'memo-send'; readonly intent: 'chat' | 'memo'; readonly target: string; readonly conversationId: string | null; readonly state: JournalRow['state']; readonly queuedAt: number; readonly expiresAt: number }
+export interface JournalEntrySummary { readonly recordId: string; readonly clientIntentId: string; readonly operation: 'privmsg' | 'memo-send'; readonly intent: 'chat' | 'memo'; readonly target: string; readonly conversationId: string | null; readonly state: JournalRow['state'] | 'server-rejected'; readonly queuedAt: number; readonly expiresAt: number }
+
+// User cancellation clears its dispatch record. A server-rejected row retains
+// the verified attempt in the existing terminal state so older tabs can still
+// read and dispatch other rows in the same workspace.
+function journalEntryState(row: JournalRow): JournalEntrySummary['state'] {
+  return row.state === 'discarded' && row.dispatchAttempt && row.dispatchAttempt.nonce === row.claimNonce
+    ? 'server-rejected' : row.state;
+}
+
+function admittedWithoutConfirmation(row: JournalRow): boolean {
+  return row.state === 'delivery-unknown' && row.claimExpiresAt === null && Boolean(row.dispatchAttempt);
+}
 
 const MAX_OWNER_ROWS = 100;
 const TTL_MS = 24 * 60 * 60 * 1000;
@@ -324,9 +338,11 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
           if (!item) { resolve(); return; }
           const existing = item.value as JournalRow;
           if (!validJournalRow(existing)) { reject(new Error('corrupt_journal_row')); return; }
-          if ((existing.state === 'transport-admitted' || existing.state === 'server-accepted' || existing.state === 'discarded') && existing.queuedAt + TTL_MS < now()) item.delete();
+          const settled = existing.state === 'transport-admitted' || existing.state === 'server-accepted'
+            || existing.state === 'discarded' || admittedWithoutConfirmation(existing);
+          if (settled && existing.queuedAt + TTL_MS < now()) item.delete();
           else if (existing.state === 'queued' && existing.expiresAt <= now()) { item.update({ ...existing, state: 'expired-review' }); activeCount += 1; }
-          else if (['queued', 'queued-held', 'dispatching', 'delivery-unknown', 'expired-review'].includes(existing.state)) activeCount += 1;
+          else if (!settled) activeCount += 1;
           item.continue();
         };
       });
@@ -413,7 +429,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
     try { await done; } catch { return null; }
     return current(request, ticket) ? invalid ? 'invalid' : busy ? 'busy' : claimed : null;
   }
-  async function updateState(row: JournalRow, request: RequestContext, ticket: LocalNamespaceTicket, state: JournalRow['state'], dispatchAttempt: JournalRow['dispatchAttempt'] = row.dispatchAttempt): Promise<boolean> {
+  async function updateState(row: JournalRow, request: RequestContext, ticket: LocalNamespaceTicket, state: JournalRow['state'], dispatchAttempt: JournalRow['dispatchAttempt'] = row.dispatchAttempt, releaseClaim = false): Promise<boolean> {
     const opened = await open();
     if (!current(request, ticket) || !opened) return false;
     const transaction = tx('readwrite');
@@ -423,7 +439,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
       const store = transaction.objectStore(OWNED_OUTBOX);
       const currentRow = await requestPromise(store.get(row.id)) as JournalRow | undefined;
       if (!current(request, ticket) || !currentRow || !validJournalRow(currentRow) || currentRow.state !== 'dispatching' || currentRow.claimNonce !== row.claimNonce) { transaction.abort(); await done.catch(() => undefined); return false; }
-      store.put({ ...currentRow, state, dispatchAttempt });
+      store.put({ ...currentRow, state, dispatchAttempt, claimExpiresAt: releaseClaim ? null : currentRow.claimExpiresAt });
       await done;
       return current(request, ticket);
     } catch { try { transaction.abort(); } catch { /* ended */ } return false; }
@@ -488,11 +504,13 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
     flushingOwners.add(ownerKey);
     try {
       let processed = 0;
+      let unconfirmed = false;
+      const settledStatus = (): FlushStatus => unconfirmed ? 'admitted-unconfirmed' : processed > 0 ? 'transport-admitted' : 'idle';
       while (liveNamespaceMatches(context, ticket) && processed < (onlyRecordId ? 1 : MAX_OWNER_ROWS)) {
         const row = await claim(context, ticket, onlyRecordId);
         if (row === 'busy') return answer('blocked', processed);
         if (row === 'invalid') return answer('unavailable', processed);
-        if (!row) return answer(processed ? 'transport-admitted' : 'idle', processed);
+        if (!row) return answer(settledStatus(), processed);
         if (!liveNamespaceMatches(context, ticket)) return answer('stale-owner', processed);
         let prepared: PreparedDispatch;
         try { prepared = await deps.prepareDispatch(row, context, ticket); }
@@ -550,12 +568,23 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
             return 'blocked' as const;
           }
           if (admissions.length !== lines.length || admittedCount !== lines.length) return unknown();
-          const saved = await updateState(row, context, ticket, 'transport-admitted', attempt);
+          // A fully admitted batch releases the claim. This keeps it under
+          // the normal retention policy while preserving its unknown verdict.
+          const saved = await updateState(row, context, ticket, prepared.serverOutcomeUnavailable ? 'delivery-unknown' : 'transport-admitted', attempt, prepared.serverOutcomeUnavailable === true);
           if (!saved) return unknown();
+          if (prepared.serverOutcomeUnavailable) {
+            observe('unknown');
+            try { deps.onUnconfirmedAdmission?.(context, row.clientIntentId); } catch { /* the journal remains authoritative */ }
+            return 'admitted-unconfirmed' as const;
+          }
           observe('transport-admitted');
           return 'admitted' as const;
         });
-        if (outcome === 'admitted') { processed += 1; continue; }
+        if (outcome === 'admitted' || outcome === 'admitted-unconfirmed') {
+          processed += 1;
+          unconfirmed ||= outcome === 'admitted-unconfirmed';
+          continue;
+        }
         if (outcome === 'unknown') return answer('delivery-unknown', processed);
         if (outcome === 'review' || outcome === 'blocked') return answer('blocked', processed);
         if (outcome === 'stale') return answer('stale-owner', processed);
@@ -570,7 +599,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
           return answer(held ? 'blocked' : 'stale-owner', processed);
         }
       }
-      return answer(liveNamespaceMatches(context, ticket) ? (processed ? 'transport-admitted' : 'idle') : 'stale-owner', processed);
+      return answer(liveNamespaceMatches(context, ticket) ? settledStatus() : 'stale-owner', processed);
     } finally { flushingOwners.delete(ownerKey); }
   }
 
@@ -654,7 +683,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
         let recordId: unknown;
         try { const parts = JSON.parse(row.id) as unknown[]; recordId = parts[0] === ticket.ownerKey ? parts[1] : undefined; } catch { recordId = undefined; }
         if (typeof recordId !== 'string' || !clean(recordId, 512)) { invalid = true; try { transaction.abort(); } catch { /* ended */ } return; }
-        entries.push({ recordId, clientIntentId: row.clientIntentId, operation: row.operation, intent: row.operation === 'memo-send' ? 'memo' : 'chat', target: row.target, conversationId: row.operation === 'privmsg' ? row.target : null, state: row.state, queuedAt: row.queuedAt, expiresAt: row.expiresAt });
+        entries.push({ recordId, clientIntentId: row.clientIntentId, operation: row.operation, intent: row.operation === 'memo-send' ? 'memo' : 'chat', target: row.target, conversationId: row.operation === 'privmsg' ? row.target : null, state: journalEntryState(row), queuedAt: row.queuedAt, expiresAt: row.expiresAt });
         cursor.continue();
       };
       await done.catch(() => undefined);
@@ -662,7 +691,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
       if (invalid) return { status: 'unavailable', entries: [] };
       return { status: 'ready', entries };
     },
-    async reconcileAccepted(request: RequestContext & { readonly recordId: string; readonly proofRef: symbol }): Promise<'server-accepted' | 'stale-owner' | 'invalid' | 'unavailable'> {
+    async reconcileSendOutcome(request: RequestContext & { readonly recordId: string; readonly proofRef: symbol }, outcome: SendServerOutcome = 'server-accepted'): Promise<SendServerOutcome | 'stale-owner' | 'invalid' | 'unavailable'> {
       const ticket = deps.namespaceForRequest(request);
       if (!ticket || !contextValid(request, ticket) || !liveNamespaceMatches(request, ticket) || !clean(request.recordId, 512)) return 'stale-owner';
       const opened = await open();
@@ -675,13 +704,13 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
         const id = JSON.stringify([scope(ticket), request.recordId]);
         const row = await requestPromise(transaction.objectStore(OWNED_OUTBOX).get(id)) as unknown;
         if (!validJournalRow(row)) { transaction.abort(); await done.catch(() => undefined); return 'invalid'; }
-        if (row.state === 'server-accepted') { transaction.abort(); await done.catch(() => undefined); return 'server-accepted'; }
-        if (row.state !== 'transport-admitted' && row.state !== 'delivery-unknown') { transaction.abort(); await done.catch(() => undefined); return 'invalid'; }
-        if (!current(request, ticket) || !deps.verifyAcceptanceProof(request.proofRef, request, row)) { transaction.abort(); await done.catch(() => undefined); return current(request, ticket) ? 'invalid' : 'stale-owner'; }
-        transaction.objectStore(OWNED_OUTBOX).put({ ...row, state: 'server-accepted' });
+        const previous = journalEntryState(row);
+        if (previous !== 'transport-admitted' && previous !== 'delivery-unknown' && previous !== outcome) { transaction.abort(); await done.catch(() => undefined); return 'invalid'; }
+        if (!current(request, ticket) || !deps.verifyAcceptanceProof(request.proofRef, request, row, outcome)) { transaction.abort(); await done.catch(() => undefined); return current(request, ticket) ? 'invalid' : 'stale-owner'; }
+        if (previous !== outcome) transaction.objectStore(OWNED_OUTBOX).put({ ...row, state: outcome === 'server-rejected' ? 'discarded' : outcome });
         await done;
         try { deps.acceptanceProofCommitted?.(request.proofRef); } catch { /* persisted acceptance remains authoritative */ }
-        return current(request, ticket) ? 'server-accepted' : 'stale-owner';
+        return current(request, ticket) ? outcome : 'stale-owner';
       } catch { try { transaction.abort(); } catch { /* ended */ } await done.catch(() => undefined); return current(request, ticket) ? 'unavailable' : 'stale-owner'; }
     },
     async discardReviewed(request: RequestContext & { readonly recordId: string; readonly confirmDiscard: true }): Promise<'discarded' | 'stale-owner' | 'invalid' | 'unavailable'> {
@@ -698,7 +727,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
         const row = await requestPromise(transaction.objectStore(OWNED_OUTBOX).get(id)) as unknown;
         if (!validJournalRow(row) || !['queued', 'queued-held', 'expired-review'].includes(row.state)) { transaction.abort(); await done.catch(() => undefined); return 'invalid'; }
         if (!current(request, ticket)) { transaction.abort(); await done.catch(() => undefined); return 'stale-owner'; }
-        transaction.objectStore(OWNED_OUTBOX).put({ ...row, state: 'discarded' }); await done;
+        transaction.objectStore(OWNED_OUTBOX).put({ ...row, state: 'discarded', dispatchAttempt: null }); await done;
         return current(request, ticket) ? 'discarded' : 'stale-owner';
       } catch { try { transaction.abort(); } catch { /* ended */ } await done.catch(() => undefined); return current(request, ticket) ? 'unavailable' : 'stale-owner'; }
     },

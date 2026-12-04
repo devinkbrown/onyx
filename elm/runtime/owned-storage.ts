@@ -237,7 +237,7 @@ function projectedRow(value: PersistableRow, expectedConversation: ConversationI
   return validInput(result) ? result : null;
 }
 
-function pruneTarget(tx: IDBTransaction, ownerKey: string, targetKey: string, keep: number, maxAgeMs: number | null, currentTime: number): void {
+function pruneTarget(tx: IDBTransaction, ownerKey: string, targetKey: string, keep: number, maxAgeMs: number | null, currentTime: number, stillCurrent: () => boolean): void {
   const request = tx.objectStore(OWNED_MESSAGES).index('by-owner-target').openCursor(IDBKeyRange.only([ownerKey, targetKey]));
   const records: Array<{ id: IDBValidKey; atMs: number; recordId: string }> = [];
   request.onsuccess = () => {
@@ -248,6 +248,7 @@ function pruneTarget(tx: IDBTransaction, ownerKey: string, targetKey: string, ke
       cursor.continue();
       return;
     }
+    if (!stillCurrent()) { tx.abort(); return; }
     records.sort((a, b) => b.atMs - a.atMs || b.recordId.localeCompare(a.recordId));
     for (const [index, record] of records.entries()) {
       const tooOld = maxAgeMs !== null && record.atMs < currentTime - maxAgeMs;
@@ -664,40 +665,54 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
         || !deps.isNamespaceCurrent(ticket, request)) return result(request, 'stale-owner');
       const initial = checkContext(request, ticket);
       if (initial !== 'ready') return result(request, initial);
-      const ownerKey = ticket.ownerKey;
-      type TargetRetention = { readonly key: string; readonly targetKey: string; readonly scheme: ConversationKeyScheme; readonly conversationId: ConversationId; readonly namespaceKey: string; readonly metaId: string; readonly retention: ResolvedRetention };
+      const { ownerKey, conversationScheme: scheme } = ticket;
+      if (!validScheme(scheme)) return result(request, 'invalid');
+      type TargetRetention = {
+        readonly key: NonNullable<ReturnType<typeof retentionKey>>;
+        readonly conversationId: ConversationId;
+        readonly policy: RetentionSnapshot;
+        readonly observedAtMs: number;
+      };
       const retentionByTarget = new Map<string, TargetRetention>();
-      const prepared: Array<{ stored: StoredMessage; scheme: ConversationKeyScheme; conversationId: ConversationId; policyRevision: string; retention: ResolvedRetention } | null> = [];
-      const cachedRetentionsStillCurrent = (): boolean => [...retentionByTarget.values()].every((target) =>
-        liveRetentionStillCurrent(request, target.conversationId, target.retention.snapshot));
+      const prepared: StoredMessage[] = [];
+      const policies = new Map<ConversationId, { readonly revision: string; readonly retention: RetentionSnapshot }>();
+      const policiesStillCurrent = (): boolean => {
+        if (!checkScheme(ticket, scheme)) return false;
+        for (const [conversationId, policy] of policies) {
+          if (deps.currentPolicyRevision(request.owner, conversationId) !== policy.revision
+            || !liveRetentionStillCurrent(request, conversationId, policy.retention)) return false;
+        }
+        return true;
+      };
       for (const row of request.rows) {
         const indexed = keyContext(request.owner, ticket, row.conversationId);
-        if (!indexed || indexed.ownerKey !== ownerKey) { prepared.push(null); continue; }
+        if (!indexed || indexed.ownerKey !== ownerKey) return result(request, 'invalid');
         let projection: PersistenceProjection;
         try { projection = await deps.projectForPersistence({ context: request, conversationId: row.conversationId, wireBodyRef: row.wireBodyRef, candidate: row }); }
         catch { return result(request, 'invalid'); }
         if (!deps.isCurrent(request.owner) || !sameOwner(deps.ownerSnapshot(), request.owner)
-          || !deps.isNamespaceCurrent(ticket, request) || !cachedRetentionsStillCurrent()) return result(request, 'stale-owner');
+          || !deps.isNamespaceCurrent(ticket, request)) return result(request, 'stale-owner');
         if (projection.kind !== 'persistable' || !validRetentionRevision(projection.policyRevision)
           || !deps.isNamespaceCurrent(ticket, request)) return result(request, 'stale-owner');
         const policyNow = deps.currentPolicyRevision(request.owner, row.conversationId);
-        if (policyNow === null || policyNow !== projection.policyRevision || !checkScheme(ticketFor(request)!, indexed.scheme)) return result(request, 'stale-owner');
-        const targetRetentionKey = canonicalTupleKey([ownerKey, indexed.targetKey, indexed.scheme.name, indexed.scheme.revision]);
-        let targetRetention = retentionByTarget.get(targetRetentionKey);
-        if (targetRetention) {
-          if (!sameRetention(targetRetention.retention.snapshot, liveRetention(request.owner, row.conversationId))) return result(request, 'stale-owner');
-        } else {
-          const retention = await resolveRetention(request, ticket, row.conversationId);
-          if (!retention || retention.scope.kind !== 'live' || !deps.isNamespaceCurrent(ticket, request)
-            || !cachedRetentionsStillCurrent()) return result(request, 'unavailable');
-          const resolvedKey = retentionKey(request, ticket, row.conversationId);
-          if (!resolvedKey || resolvedKey.targetKey !== indexed.targetKey || resolvedKey.scheme.name !== indexed.scheme.name
-            || resolvedKey.scheme.revision !== indexed.scheme.revision) return result(request, 'stale-owner');
-          targetRetention = { key: targetRetentionKey, targetKey: indexed.targetKey, scheme: indexed.scheme, conversationId: row.conversationId,
-            namespaceKey: resolvedKey.namespaceKey, metaId: resolvedKey.id, retention };
-          retentionByTarget.set(targetRetentionKey, targetRetention);
+        if (policyNow !== projection.policyRevision || !checkScheme(ticket, indexed.scheme)) return result(request, 'stale-owner');
+        const policy = liveRetention(request.owner, row.conversationId);
+        const previousPolicy = policies.get(row.conversationId);
+        if (previousPolicy && (previousPolicy.revision !== policyNow || !sameRetention(previousPolicy.retention, policy))) {
+          return result(request, 'stale-owner');
         }
-        const retention = targetRetention.retention;
+        if (!policy) return result(request, 'unavailable');
+        const targetRetention = retentionByTarget.get(indexed.targetKey);
+        if (targetRetention) {
+          if (!sameRetention(targetRetention.policy, policy)) return result(request, 'stale-owner');
+        } else {
+          const key = retentionKey(request, ticket, row.conversationId);
+          if (!key || key.targetKey !== indexed.targetKey || !checkScheme(ticket, key.scheme)) return result(request, 'stale-owner');
+          const observedAtMs = now();
+          if (!validTime(observedAtMs)) return result(request, 'unavailable');
+          retentionByTarget.set(indexed.targetKey, { key, conversationId: row.conversationId, policy, observedAtMs });
+        }
+        policies.set(row.conversationId, { revision: policyNow, retention: policy });
         const normalized = projectedRow(projection.row, row.conversationId);
         if (!normalized) return result(request, 'invalid');
         const localRecordId = row.localRecordId;
@@ -708,15 +723,12 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
         if (!recordId) return result(request, 'unavailable');
         if (!deps.isCurrent(request.owner) || !deps.isNamespaceCurrent(ticket, request)
           || deps.currentPolicyRevision(request.owner, row.conversationId) !== projection.policyRevision
-          || !checkScheme(ticketFor(request)!, indexed.scheme) || !cachedRetentionsStillCurrent()
-          || !sameRetention(retention.snapshot, liveRetention(request.owner, row.conversationId))) return result(request, 'stale-owner');
+          || !checkScheme(ticket, indexed.scheme)
+          || !liveRetentionStillCurrent(request, row.conversationId, policy)) return result(request, 'stale-owner');
         const finalRow: OwnedMessageRow = { ...normalized, recordId };
-        prepared.push({ stored: { id: scopedRecordId(ownerKey, recordId), ownerKey, targetKey: indexed.targetKey, scheme: indexed.scheme, row: finalRow }, scheme: indexed.scheme, conversationId: row.conversationId, policyRevision: projection.policyRevision, retention });
+        prepared.push({ id: scopedRecordId(ownerKey, recordId), ownerKey, targetKey: indexed.targetKey, scheme: indexed.scheme, row: finalRow });
       }
-      if (prepared.some((row) => row === null)) return result(request, 'invalid');
-      if (checkContext(request, ticket) !== 'ready') return result(request, 'stale-owner');
-      for (const item of prepared) if (item && (deps.currentPolicyRevision(request.owner, item.conversationId) !== item.policyRevision || !checkScheme(ticketFor(request)!, item.scheme) || item.retention.scope.kind !== 'live' || !liveRetentionStillCurrent(request, item.conversationId, item.retention.snapshot))) return result(request, 'stale-owner');
-      if (!cachedRetentionsStillCurrent()) return result(request, 'stale-owner');
+      if (checkContext(request, ticket) !== 'ready' || !policiesStillCurrent()) return result(request, 'stale-owner');
       const tx = transaction([OWNED_MESSAGES, VAULT_META], 'readwrite');
       if (!tx) return result(request, 'unavailable');
       const done = transactionPromise(tx);
@@ -724,28 +736,28 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
         if (checkContext(request, ticket) !== 'ready') { abort(tx); return result(request, 'stale-owner'); }
         const store = tx.objectStore(OWNED_MESSAGES);
         const meta = tx.objectStore(VAULT_META);
-        for (const row of prepared) if (row) store.put(row.stored);
-        for (const target of retentionByTarget.values()) {
-          const get = meta.get(target.metaId);
+        for (const row of prepared) store.put(row);
+        for (const { key, conversationId, policy, observedAtMs } of retentionByTarget.values()) {
+          const get = meta.get(key.id);
           get.onsuccess = () => {
-            const current = storedRetention(get.result, { id: target.metaId, namespaceKey: target.namespaceKey,
-              targetKey: target.targetKey, conversationId: target.conversationId, scheme: target.scheme });
-            const policyStillCurrent = [...prepared].every((item) => item !== null
-              && deps.currentPolicyRevision(request.owner, item.conversationId) === item.policyRevision
-              && checkScheme(ticketFor(request)!, item.scheme)
-              && liveRetentionStillCurrent(request, item.conversationId, item.retention.snapshot));
             const wallClock = now();
-            if (checkContext(request, ticket) !== 'ready' || !policyStillCurrent || !current
-              || current.policyRevision !== target.retention.snapshot.revision
-              || (current.retention.kind === 'none' ? target.retention.snapshot.ephemeralSeconds !== null
-                : target.retention.snapshot.ephemeralSeconds !== Number(current.retention.seconds)) || !validTime(wallClock)) {
+            if (checkContext(request, ticket) !== 'ready' || !policiesStillCurrent() || !validTime(wallClock)) {
               abort(tx);
               return;
             }
-            const evaluationMs = Math.max(target.retention.evaluationMs, current.observedAtMs, current.evaluatedThroughMs, wallClock);
-            if (evaluationMs > current.evaluatedThroughMs) meta.put({ ...current, evaluatedThroughMs: evaluationMs });
-            const maxAgeMs = target.retention.snapshot.ephemeralSeconds === null ? null : target.retention.snapshot.ephemeralSeconds * 1000;
-            pruneTarget(tx, ownerKey, target.targetKey, target.retention.snapshot.keep, maxAgeMs, evaluationMs);
+            // Read the floor under the same write lock as the message rows.
+            // A concurrent put or refresh can advance it while rows prepare.
+            const previous = storedRetention(get.result, { ...key, conversationId });
+            const stableObservedAt = Math.max(observedAtMs, previous?.observedAtMs ?? 0);
+            const evaluationMs = Math.max(stableObservedAt, previous?.evaluatedThroughMs ?? 0, wallClock);
+            if (!previous || !sameRetention(policy, snapshotFromStored(previous))) {
+              meta.put(retentionRecord({ ...key, conversationId, policy, observedAtMs: stableObservedAt, evaluatedThroughMs: evaluationMs }));
+            } else if (evaluationMs > previous.evaluatedThroughMs) {
+              meta.put({ ...previous, evaluatedThroughMs: evaluationMs });
+            }
+            const maxAgeMs = policy.ephemeralSeconds === null ? null : policy.ephemeralSeconds * 1000;
+            pruneTarget(tx, ownerKey, key.targetKey, policy.keep, maxAgeMs, evaluationMs,
+              () => checkContext(request, ticket) === 'ready' && policiesStillCurrent());
           };
         }
       } catch (error) {
@@ -757,11 +769,9 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       try {
         await done;
         const current = checkContext(request, ticket);
-        const schemeStillCurrent = prepared.every((item) => item !== null && checkScheme(ticketFor(request)!, item.scheme)
-          && deps.currentPolicyRevision(request.owner, item.conversationId) === item.policyRevision
-          && item.retention.scope.kind === 'live' && liveRetentionStillCurrent(request, item.conversationId, item.retention.snapshot));
-        measure('write', started, current === 'ready' && schemeStillCurrent ? 'success' : 'failure', request.requestId);
-        return result(request, current !== 'ready' ? current : schemeStillCurrent ? 'ready' : 'stale-owner', current === 'ready' && schemeStillCurrent ? prepared.length : 0);
+        const policyStillCurrent = policiesStillCurrent();
+        measure('write', started, current === 'ready' && policyStillCurrent ? 'success' : 'failure', request.requestId);
+        return result(request, current !== 'ready' ? current : policyStillCurrent ? 'ready' : 'stale-owner', current === 'ready' && policyStillCurrent ? prepared.length : 0);
       } catch (error) {
         measure('write', started, 'failure', request.requestId);
         return result(request, (error as DOMException)?.name === 'QuotaExceededError' ? 'quota' : checkRequest(request) === 'stale-owner' ? 'stale-owner' : 'unavailable');

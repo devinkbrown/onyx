@@ -24,9 +24,12 @@ import Dict
 import Html exposing (Html, button, div, form, h2, header, input, label, p, section, span, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, for, hidden, id, type_, value)
 import Html.Events exposing (custom, onClick, onInput, onSubmit)
+import HistoryPolicy
+import Ircx
 import Json.Decode as Decode
 import Media
 import RuntimeDomain
+import RoomPolicy
 import Nav
 import Set
 import View.Thread
@@ -151,6 +154,7 @@ tools model isRoom =
             text ""
         , button
             [ type_ "button"
+            , id "onyx-message-search-trigger"
             , class "onyx-search-toggle onyx-convo-tool"
             , classList [ ( "onyx-search-toggle-open", model.searchOpen ) ]
             , attribute "aria-pressed" (boolString model.searchOpen)
@@ -339,7 +343,7 @@ details : Model -> App.Channel -> Bool -> Html Msg
 details model channel isRoom =
     let
         key =
-            String.toLower channel.name
+            Ircx.channelPropertyKey channel.name
 
         hasHistory =
             List.any (\cap -> cap == "chathistory" || cap == "draft/chathistory") model.caps
@@ -367,7 +371,7 @@ details model channel isRoom =
 
           else
             text ""
-        , if isRoom && not (Dict.isEmpty channel.members) then
+        , if model.roomDetailsOpen && isRoom && not (Dict.isEmpty channel.members) then
             div [ class "onyx-room-section onyx-room-people" ]
                 [ h3Label "People here"
                 , View.Thread.facepileRow channel
@@ -375,7 +379,7 @@ details model channel isRoom =
 
           else
             text ""
-        , if model.prefs.topicTools then
+        , if model.roomDetailsOpen && model.prefs.topicTools then
             div [ class "onyx-room-section" ]
                 [ h3Label "Conversations"
                 , p [ class "onyx-room-hint" ] [ text "Follow the room or a named topic, or start a topic people can reply under." ]
@@ -418,9 +422,80 @@ details model channel isRoom =
                     )
                 ]
             ]
+        , if isRoom && model.isupport.ircx && App.selfInRoom model channel.name then
+            policyBlock model channel.name
+
+          else
+            text ""
         , div [ class "onyx-room-details-foot" ]
             [ button [ type_ "button", class "onyx-room-details-close", onClick RoomDetailsClose ] [ text "Done" ] ]
         ]
+
+
+policyBlock : Model -> String -> Html Msg
+policyBlock model room =
+    let
+        key =
+            Ircx.channelPropertyKey room
+
+        props =
+            Dict.get key model.props.channelProps |> Maybe.withDefault Dict.empty
+
+        history =
+            HistoryPolicy.parseHistoryPolicy (Dict.get HistoryPolicy.historyPolicyProp props)
+
+        canEdit =
+            App.canEditRoomPolicy model room
+
+        pressed change active caption =
+            button
+                [ type_ "button"
+                , attribute "aria-pressed" (boolString active)
+                , disabled (not canEdit)
+                , onClick (RoomPolicyChanged room change)
+                ]
+                [ text caption ]
+    in
+    div [ class "onyx-room-section" ]
+        ([ h3Label "Room policies" ]
+            ++ (if App.roomPolicyReady model room then
+                    [ p [ class "onyx-room-hint" ] [ text ("Server history access — " ++ RoomPolicy.historyLabel history ++ ".") ]
+                    , if App.isChannelOp model room then
+                        div [ class "history-catch-up", attribute "role" "group", attribute "aria-label" "Server history access" ]
+                            (List.map
+                                (\choice -> pressed (RoomPolicy.HistoryAccess choice) (choice == history) (RoomPolicy.historyLabel choice))
+                                RoomPolicy.historyOptions
+                            )
+
+                      else
+                        text ""
+                    , p [ class "onyx-room-hint" ] [ text (RoomPolicy.aiSummary props) ]
+                    , if App.isChannelOp model room then
+                        div [ class "history-catch-up", attribute "role" "group", attribute "aria-label" "Room AI consent flags" ]
+                            (List.map
+                                (\flag ->
+                                    let
+                                        enabled =
+                                            RoomPolicy.flagEnabled props flag
+                                    in
+                                    pressed (RoomPolicy.AiConsent flag (not enabled)) enabled (RoomPolicy.flagLabel flag)
+                                )
+                                RoomPolicy.aiFlags
+                            )
+
+                      else
+                        text ""
+                    , if model.roomPolicyWrite /= Nothing then
+                        p [ class "onyx-room-hint", attribute "role" "status" ] [ text "Waiting for the server to confirm the policy change." ]
+
+                      else
+                        text ""
+                    ]
+
+                else
+                    [ p [ class "onyx-room-hint" ] [ text "Room policies are unavailable until the server reports them." ] ]
+               )
+        )
 
 
 topicBlock : Model -> App.Channel -> Html Msg

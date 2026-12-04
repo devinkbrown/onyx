@@ -4,13 +4,29 @@ This note describes the versioned heap observation used by the bounded Elm
 measurement harness. It records measurement semantics; it does not change the
 roadmap acceptance ledger or establish that any target has passed.
 
+## Observed replay cohorts
+
+The runner records `elm-replay-observed-cohorts-v4` in
+`measurementMethodologyVersion`. Before offering a replay cohort it arms
+one observer on the active transcript. The observer requires the exact
+fixture message at the transcript tail and checks that it appears once.
+It stops as soon as the condition is met and returns the loaded-row
+count captured at that point. The browser's monotonic 10-second guard
+starts when the observer is armed. A separate host watchdog leaves five
+seconds for collection of the outcome and diagnostic state.
+
+Earlier receipts used repeated locator assertions after offering the
+cohort. The v4 identifier keeps those receipts out of v4 comparisons.
+The opt-in Chromium trace records browser timing marks for cohort
+observation and persistence. Its longer diagnostic guards and tracing
+overhead make it useful for attribution only.
+
 ## Active-page post-GC heap series
 
-The measurement receipt identifies this method as
-`elm-active-page-post-gc-v3` in `measurementMethodologyVersion`; each lane also
-records `heapMeasurementMethodologyVersion`. Version 3 adds a persistence
-settlement barrier before each heap sample; its receipts are not directly
-comparable with version 2. The raw diagnostic field
+Each lane identifies its heap series as
+`elm-active-page-post-gc-v3` in `heapMeasurementMethodologyVersion`.
+Version 3 adds a persistence settlement barrier before each heap sample.
+The raw diagnostic field
 `last3EqualWorkloadHeapGrowthPercent` retains its prior non-collecting
 `JSHeapUsedSize` semantics. It is reported for context and is not the retained
 heap acceptance metric.

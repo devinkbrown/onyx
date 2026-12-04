@@ -6,6 +6,7 @@ answers, bounded message retention, and composer sends (plain +
 multiline). All through the pure `foldLine` / `update` — no socket.
 -}
 
+import AccessDesk
 import App exposing (..)
 import Attribution
 import Base64Url
@@ -19,10 +20,13 @@ import GroupControl
 import GroupDirectory
 import GroupEnvelope
 import GroupPublisher
+import HistoryPolicy
 import Ids
+import Ircx
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Labels
+import Nav
 import SavedSearches exposing (SearchMode(..))
 import Media
 import Schedule
@@ -30,10 +34,12 @@ import Services
 import Isupport
 import Prefs exposing (ExperienceMode(..), ReactionDensity(..))
 import RoomMedia exposing (RoomMediaFilter(..))
+import RoomPolicy
 import Moderation
 import Multiline
 import Session
 import RuntimeDomain
+import SeenMessageIds
 import Set
 import Test exposing (Test, describe, test)
 import Time
@@ -1325,6 +1331,41 @@ suite =
                         , \_ -> Expect.equal Nothing bob.sessionRecoveryView
                         ]
                         ()
+            , test "live account proof resumes a saved attachment or requests the first credential once" <|
+                \_ ->
+                    let
+                        guestOwner =
+                            { testRuntimeOwner | ownerRef = "guest_owner_000000000000000000000001", accountId = Nothing, accountGeneration = 0 }
+
+                        guest =
+                            { blank | connection = Live, serverPrefix = Just "irc.example", runtimeOwnerStamp = Just guestOwner, identifyReplyAccount = Just "alice" }
+
+                        ( signedIn, firstOut ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) guest
+
+                        ( _, repeatOut ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) signedIn
+
+                        credentialRef =
+                            mustCredentialRef "AAAAAAAAAAAAAAAAAAAAAAAA"
+
+                        saved =
+                            { credentialRef = credentialRef, kind = Session.LocalExact, expiresAtMs = Nothing, restorable = True }
+
+                        ( ready, _ ) =
+                            update (SessionCredentialStateReceived { credentials = [ saved ], issuance = Session.CredentialIdle, remembered = False }) guest
+
+                        ( _, recoveryOut ) =
+                            update (RuntimeOwnerStateReceived testRuntimeOwner) ready
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Nothing signedIn.identifyReplyAccount
+                        , \_ -> Expect.equal True (List.member SessionTokenIssueRequested firstOut)
+                        , \_ -> Expect.equal False (List.member SessionTokenIssueRequested repeatOut)
+                        , \_ -> Expect.equal False (List.member SessionTokenIssueRequested recoveryOut)
+                        , \_ -> Expect.equal True (List.member (RuntimeDomain.ResumeSession (Ids.credentialRefToRuntime credentialRef) False) (runtimeActions recoveryOut))
+                        ]
+                        ()
             , test "session bearer text never reaches the service log, inbox, or rows" <|
                 \_ ->
                     let
@@ -1754,6 +1795,53 @@ suite =
                         , \_ -> Expect.equal False (List.any isAlert closeOut)
                         , \_ -> Expect.equal settled.notifications closed.notifications
                         , \_ -> Expect.equal settled.readMarkers closed.readMarkers
+                        , \_ -> Expect.equal [] (List.filter (String.startsWith "MARKREAD") (sendLines closeOut))
+                        ]
+                        ()
+            , test "replay restores the first unread row for a selected room behind Home" <|
+                \_ ->
+                    let
+                        joined =
+                            joinFirst { blank | caps = [ "chathistory", "draft/read-marker" ], nowMs = 1000 } "me" "#c"
+
+                        confirmed =
+                            Tuple.first (feed joined ":irc.example MARKREAD #c timestamp=1970-01-01T00:00:01Z")
+
+                        ( selected, _ ) =
+                            update (ChannelSelect "#c") confirmed
+
+                        onHome =
+                            navSelect Nav.Home selected
+
+                        ( opened, _ ) =
+                            feed onHome "BATCH +b1 chathistory #c"
+
+                        replayed =
+                            List.foldl (\line model -> Tuple.first (feed model line))
+                                opened
+                                [ "@batch=b1;msgid=later;time=1970-01-01T00:00:04Z :bob!u@h PRIVMSG #c :later"
+                                , "@batch=b1;msgid=mine;time=1970-01-01T00:00:02Z :me!u@h PRIVMSG #c :my message"
+                                , "@batch=b1;msgid=first;time=1970-01-01T00:00:03Z :bob!u@h PRIVMSG #c :first unread"
+                                , "@batch=b1;msgid=seen;time=1970-01-01T00:00:01Z :bob!u@h PRIVMSG #c :already read"
+                                ]
+
+                        ( closed, closeOut ) =
+                            feed replayed "BATCH -b1"
+
+                        firstId =
+                            dmMessages closed "#c"
+                                |> List.filter (\row -> row.msgid == Just "first")
+                                |> List.head
+                                |> Maybe.map .id
+
+                        ( reopened, _ ) =
+                            update (ChannelSelect "#c") closed
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just 2) (Dict.get "#c" closed.channels |> Maybe.map .unread)
+                        , \_ -> Expect.notEqual Nothing firstId
+                        , \_ -> Expect.equal firstId (Dict.get "#c" reopened.viewUnreadDividerId)
+                        , \_ -> Expect.equal selected.readMarkers closed.readMarkers
                         , \_ -> Expect.equal [] (List.filter (String.startsWith "MARKREAD") (sendLines closeOut))
                         ]
                         ()
@@ -2349,14 +2437,19 @@ suite =
                             }
 
                         base = { blank | runtimeOwnerStamp = Just testRuntimeOwner }
-                        accepted = update (RuntimeDomainObservationReceived (observation 5 (media 5 caption))) base |> Tuple.first
+                        joined = media 5 caption
+                        accepted = update (RuntimeDomainObservationReceived (observation 5 { joined | state = "in-call", call = Just { conversationId = "#room", callRef = "call_reference_000000001" } })) base |> Tuple.first
                         stale = update (RuntimeDomainObservationReceived (observation 4 (media 4 Nothing))) accepted |> Tuple.first
                         foreignEnvelope = update (RuntimeDomainObservationReceived { ownerRef = "owner_other_000000000000000000000001", accountGeneration = testRuntimeOwner.accountGeneration, connectionGeneration = testRuntimeOwner.connectionGeneration, domain = "media", sequence = 6, securityStatus = Nothing, scheduledView = Nothing, sessionRecovery = Nothing, passkeyManagement = Nothing, webAuthn = Nothing, sessionInventory = Nothing, sessionRevocation = Nothing, accountCommunity = Nothing, serviceIntegration = Nothing, draftRecovery = Nothing, mediaQuality = Nothing, mediaControl = Just (media 6 caption) }) accepted |> Tuple.first
+                        left = update (RuntimeDomainObservationReceived (observation 6 (media 6 Nothing))) accepted |> Tuple.first
                     in
                     Expect.all
                         [ \_ -> Expect.equal (Just 5) (Maybe.map .sequence accepted.mediaControlView)
                         , \_ -> Expect.equal (Just 5) (Maybe.map .sequence stale.mediaControlView)
                         , \_ -> Expect.equal (Just 5) (Maybe.map .sequence foreignEnvelope.mediaControlView)
+                        , \_ -> Expect.equal (Media.InCall, Just "#room") ( accepted.calls.lifecycle, accepted.calls.channel )
+                        , \_ -> Expect.equal accepted.calls foreignEnvelope.calls
+                        , \_ -> Expect.equal Media.Idle left.calls.lifecycle
                         ]
                         ()
             ]
@@ -2840,7 +2933,7 @@ suite =
                     [ \_ ->
                         Expect.equal [ "hello" ]
                             (List.map .body (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" m.channels))))
-                    , \_ -> Expect.equal (Just [ "abc" ]) (Dict.get "#c" m.seenMsgids)
+                    , \_ -> Expect.equal (Just [ "abc" ]) (Maybe.map SeenMessageIds.toList (Dict.get "#c" m.seenMsgids))
                     ]
                     ()
         , test "bouncer replay of a seen msgid drops" <|
@@ -2883,7 +2976,7 @@ suite =
                     [ \_ ->
                         Expect.equal [ "hello", "hello" ]
                             (List.map .body (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" m2.channels))))
-                    , \_ -> Expect.equal Nothing (Dict.get "#c" m2.seenMsgids)
+                    , \_ -> Expect.equal Nothing (Maybe.map SeenMessageIds.toList (Dict.get "#c" m2.seenMsgids))
                     ]
                     ()
         , test "replayed own message is history, not an echo" <|
@@ -2944,7 +3037,7 @@ suite =
                     , \_ -> Expect.equal True (List.any isVaultPersist closedOut)
                     ]
                     ()
-        , test "short plain close proves history exhausted" <|
+        , test "short LATEST keeps older history available while an empty LATEST exhausts it" <|
             \_ ->
                 let
                     ( requested, _ ) =
@@ -2961,10 +3054,16 @@ suite =
 
                     ( closed, _ ) =
                         feed held2 "BATCH -h1"
+
+                    ( emptyOpened, _ ) =
+                        feed requested "BATCH +empty draft/chathistory #c"
+
+                    ( emptyClosed, _ ) =
+                        feed emptyOpened "BATCH -empty"
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (isHistoryExhausted closed "#c")
-                    , \_ -> Expect.equal True (isHistoryExhausted closed "#C")
+                    [ \_ -> Expect.equal False (isHistoryExhausted closed "#c")
+                    , \_ -> Expect.equal True (isHistoryExhausted emptyClosed "#C")
                     , \_ -> Expect.equal False (Set.member "#c" closed.historyLoading)
                     , \_ -> Expect.equal 50 historyPageSize
                     ]
@@ -2986,6 +3085,43 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal [ SendLine "CHATHISTORY AFTER #c msgid=history-51 50\r\n" ] out
                     , \_ -> Expect.equal True (Set.member "#c" requested.historyLoading)
+                    ]
+                    ()
+        , test "catch-up uses the latest server identity when local and late rows are at the head" <|
+            \_ ->
+                let
+                    local =
+                        historyMessage 6 6000
+
+                    pending =
+                        historyMessage 5 5000
+
+                    base =
+                        historyRoom
+                            [ { local | msgid = Nothing }
+                            , { pending | pending = True }
+                            , historyMessage 2 2000
+                            , historyMessage 3 3000
+                            , historyMessage 1 1000
+                            ]
+
+                    ( _, out ) =
+                        update ThreadCatchUp base
+                in
+                Expect.equal [ SendLine "CHATHISTORY AFTER #c msgid=history-3 50\r\n" ] out
+        , test "explicit catch-up refreshes latest after an empty page" <|
+            \_ ->
+                let
+                    base =
+                        historyRoom []
+
+                    ( refreshed, out ) =
+                        update ThreadCatchUp { base | historyExhausted = Set.singleton "#c" }
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ SendLine "CHATHISTORY LATEST #c * 50\r\n" ] out
+                    , \_ -> Expect.equal False (isHistoryExhausted refreshed "#c")
+                    , \_ -> Expect.equal True (Set.member "#c" refreshed.historyLoading)
                     ]
                     ()
         , test "short or empty AFTER and BETWEEN batches do not exhaust older history" <|
@@ -3031,7 +3167,7 @@ suite =
                     , \_ -> Expect.equal True (Set.member "#c" betweenEarlier.historyLoading)
                     ]
                     ()
-        , test "short BEFORE batch still proves older history exhausted" <|
+        , test "short BEFORE advances the anchor and an empty continuation exhausts history" <|
             \_ ->
                 let
                     base =
@@ -3044,16 +3180,27 @@ suite =
                         feed requested "BATCH +before draft/chathistory #c"
 
                     ( held, _ ) =
-                        feed opened "@batch=before;msgid=history-0 :alice!u@h PRIVMSG #c :older"
+                        feed opened "@batch=before;msgid=history-0;time=1970-01-01T00:00:00.500Z :alice!u@h PRIVMSG #c :older"
 
                     ( closed, _ ) =
                         feed held "BATCH -before"
+
+                    ( next, nextOut ) =
+                        update ThreadShowEarlier closed
+
+                    ( emptyOpened, _ ) =
+                        feed next "BATCH +empty draft/chathistory #c"
+
+                    ( emptyClosed, _ ) =
+                        feed emptyOpened "BATCH -empty"
                 in
                 Expect.all
                     [ \_ -> Expect.equal [ SendLine "CHATHISTORY BEFORE #c msgid=history-1 50\r\n" ] out
                     , \_ -> Expect.equal True (List.any (\row -> row.body == "older" && row.msgid == Just "history-0") (dmMessages closed "#c"))
-                    , \_ -> Expect.equal True (isHistoryExhausted closed "#c")
+                    , \_ -> Expect.equal False (isHistoryExhausted closed "#c")
                     , \_ -> Expect.equal False (Set.member "#c" closed.historyLoading)
+                    , \_ -> Expect.equal [ SendLine "CHATHISTORY BEFORE #c msgid=history-0 50\r\n" ] nextOut
+                    , \_ -> Expect.equal True (isHistoryExhausted emptyClosed "#c")
                     ]
                     ()
         , test "mismatched and stale history batches cannot borrow request direction" <|
@@ -3157,6 +3304,189 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal False (isHistoryExhausted closed "#c")
                     , \_ -> Expect.equal 50 (List.length (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))))
+                    ]
+                    ()
+        , test "a scoped history throttle releases only its request and keeps the older cursor retryable" <|
+            \_ ->
+                let
+                    base =
+                        historyRoom [ historyMessage 2 2000, historyMessage 1 1000 ]
+
+                    ( other, _ ) =
+                        requestJoinHistory base "#other"
+
+                    ( requested, original ) =
+                        requestRewindHistory other "#c"
+
+                    ( unscoped, _ ) =
+                        feed requested ":irc.example WARN CHATHISTORY MESSAGE_RATE_LIMITED :Try again later"
+
+                    ( warned, out ) =
+                        feed unscoped ":irc.example WARN CHATHISTORY MESSAGE_RATE_LIMITED #C :Try again later"
+
+                    ( retried, retryOut ) =
+                        requestRewindHistory warned "#c"
+
+                    ( failed, _ ) =
+                        feed retried ":irc.example FAIL CHATHISTORY MESSAGE_RATE_LIMITED #c :Try again later"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal requested.historyLoading unscoped.historyLoading
+                    , \_ -> Expect.equal (Set.singleton "#other") warned.historyLoading
+                    , \_ -> Expect.equal [ "#other" ] (Dict.keys warned.pendingHistoryRequests)
+                    , \_ -> Expect.equal False (isHistoryExhausted warned "#c")
+                    , \_ -> Expect.equal [] out
+                    , \_ -> Expect.equal [ SendLine "CHATHISTORY BEFORE #c msgid=history-1 50\r\n" ] original
+                    , \_ -> Expect.equal original retryOut
+                    , \_ -> Expect.equal warned.historyLoading failed.historyLoading
+                    , \_ -> Expect.equal False (isHistoryExhausted failed "#c")
+                    ]
+                    ()
+        , test "targetless labeled history refusal releases just its request and a retry ignores late replies" <|
+            \_ ->
+                let
+                    room =
+                        historyRoom [ historyMessage 2 2000, historyMessage 1 1000 ]
+
+                    base =
+                        { room | caps = [ "chathistory", "standard-replies", "labeled-response" ] }
+
+                    labelAt model =
+                        Dict.get "#c" model.pendingHistoryRequests
+                            |> Maybe.andThen .label
+                            |> Maybe.withDefault ""
+
+                    ( other, _ ) =
+                        requestJoinHistory base "#other"
+
+                    ( first, original ) =
+                        requestRewindHistory other "#c"
+
+                    originalLabel =
+                        labelAt first
+
+                    refusal =
+                        "@label=" ++ originalLabel ++ " :irc.example FAIL CHATHISTORY ACCESS_DENIED :Cannot access channel history"
+
+                    ( denied, _ ) =
+                        feed first refusal
+
+                    ( retry, retried ) =
+                        requestRewindHistory denied "#c"
+
+                    retryLabel =
+                        labelAt retry
+
+                    ( late, _ ) =
+                        feed retry refusal
+
+                    ( staleOpen, _ ) =
+                        feed late ("@label=" ++ originalLabel ++ " BATCH +stale chathistory #c")
+
+                    ( staleClosed, _ ) =
+                        feed staleOpen "BATCH -stale"
+
+                    ( opened, _ ) =
+                        feed staleClosed ("@label=" ++ retryLabel ++ " BATCH +current chathistory #c")
+
+                    ( closed, _ ) =
+                        feed opened "BATCH -current"
+
+                    beforeLine label =
+                        SendLine ("@label=" ++ label ++ " CHATHISTORY BEFORE #c msgid=history-1 50\r\n")
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ beforeLine originalLabel ] original
+                    , \_ -> Expect.equal [ beforeLine retryLabel ] retried
+                    , \_ -> Expect.equal True (String.startsWith "history-" originalLabel && retryLabel /= originalLabel)
+                    , \_ -> Expect.equal (Set.singleton "#other") denied.historyLoading
+                    , \_ -> Expect.equal False (isHistoryExhausted denied "#c")
+                    , \_ -> Expect.equal [ "The server denied access to history." ] (List.map .title denied.toasts)
+                    , \_ -> Expect.equal retry.historyLoading staleClosed.historyLoading
+                    , \_ -> Expect.equal retry.pendingHistoryRequests staleClosed.pendingHistoryRequests
+                    , \_ -> Expect.equal (Set.singleton "#other") closed.historyLoading
+                    , \_ -> Expect.equal True (isHistoryExhausted closed "#c")
+                    ]
+                    ()
+        , test "a silent labeled history request expires and its unfinished late batch cannot clear a retry" <|
+            \_ ->
+                let
+                    room =
+                        historyRoom [ historyMessage 1 1000 ]
+
+                    base =
+                        { room | caps = [ "chathistory", "standard-replies", "labeled-response" ], nowMs = 1000 }
+
+                    ( requested, _ ) =
+                        requestRewindHistory base "#c"
+
+                    label =
+                        Dict.get "#c" requested.pendingHistoryRequests
+                            |> Maybe.andThen .label
+                            |> Maybe.withDefault ""
+
+                    ( waiting, _ ) =
+                        update (Tick (Time.millisToPosix 30999)) requested
+
+                    ( expired, _ ) =
+                        update (Tick (Time.millisToPosix 31000)) waiting
+
+                    ( stale, _ ) =
+                        feed expired ("@label=" ++ label ++ " BATCH +stale chathistory #c")
+
+                    ( later, _ ) =
+                        update (Tick (Time.millisToPosix 60000)) stale
+
+                    ( retry, retryOut ) =
+                        requestRewindHistory later "#c"
+
+                    ( afterStaleTimeout, _ ) =
+                        update (Tick (Time.millisToPosix 61000)) retry
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (Set.member "#c" waiting.historyLoading)
+                    , \_ -> Expect.equal Set.empty expired.historyLoading
+                    , \_ -> Expect.equal Dict.empty expired.pendingHistoryRequests
+                    , \_ -> Expect.equal False (isHistoryExhausted expired "#c")
+                    , \_ -> Expect.equal [ "History request timed out." ] (List.map .title expired.toasts)
+                    , \_ -> Expect.equal 1 (List.length retryOut)
+                    , \_ -> Expect.equal retry.historyLoading afterStaleTimeout.historyLoading
+                    , \_ -> Expect.equal retry.pendingHistoryRequests afterStaleTimeout.pendingHistoryRequests
+                    ]
+                    ()
+        , test "an ambiguous legacy history response can merge rows without retiring older history" <|
+            \_ ->
+                let
+                    ( requested, _ ) =
+                        requestRewindHistory (historyRoom [ historyMessage 1 1000 ]) "#c"
+
+                    ( expired, _ ) =
+                        update (Tick (Time.millisToPosix 30000)) requested
+
+                    ( retry, _ ) =
+                        requestRewindHistory expired "#c"
+
+                    ( lateFailure, _ ) =
+                        feed retry ":irc.example FAIL CHATHISTORY INVALID_TARGET #c :history unavailable"
+
+                    ( opened, _ ) =
+                        feed lateFailure "BATCH +uncertain chathistory #c"
+
+                    ( closed, _ ) =
+                        feed opened "BATCH -uncertain"
+
+                    ( data, _ ) =
+                        feed opened "@batch=uncertain;msgid=extra :alice!u@h PRIVMSG #c :Still available"
+
+                    ( merged, _ ) =
+                        feed data "BATCH -uncertain"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal retry.historyLoading lateFailure.historyLoading
+                    , \_ -> Expect.equal False (isHistoryExhausted closed "#c")
+                    , \_ -> Expect.equal Set.empty closed.historyLoading
+                    , \_ -> Expect.equal True (List.member "Still available" (List.map .body (dmMessages merged "#c")))
+                    , \_ -> Expect.equal 1 (List.length (Tuple.second (requestRewindHistory closed "#c")))
                     ]
                     ()
         , test "failed fetch proves history exhausted and blocks refetch" <|
@@ -3467,7 +3797,7 @@ suite =
                     , \_ -> Expect.equal (Just [ "carolina", "me" ]) (members nicked)
                     ]
                     ()
-        , test "short replay-only batch proves history exhausted" <|
+        , test "replay-only history keeps older paging available" <|
             \_ ->
                 let
                     ( requested, _ ) =
@@ -3486,7 +3816,7 @@ suite =
                         feed e2 "BATCH -h1"
                 in
                 Expect.all
-                    [ \_ -> Expect.equal True (isHistoryExhausted closed "#c")
+                    [ \_ -> Expect.equal False (isHistoryExhausted closed "#c")
                     , \_ -> Expect.equal 2 (List.length (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" closed.channels))))
                     ]
                     ()
@@ -4139,7 +4469,7 @@ suite =
                     , \_ -> Expect.equal Dict.empty closed.staleServerSearches
                     ]
                     ()
-        , test "archived hit opens its conversation and closes" <|
+        , test "an archived hit from another conversation cannot navigate" <|
             \_ ->
                 let
                     done =
@@ -4154,12 +4484,66 @@ suite =
                         }
 
                     ( m, _ ) =
-                        update (ServerOpenResult { target = "#b" }) done
+                        update (ServerOpenResult { messageId = "n9" }) done
+                in
+                Expect.equal done m
+        , test "archived history uses a scoped message ID and ignores an abandoned selection" <|
+            \_ ->
+                let
+                    joined =
+                        liveRoom "me" "#c"
+
+                    ready =
+                        { joined
+                            | caps = [ "draft/search", "draft/chathistory", "labeled-response", "standard-replies" ]
+                            , searchOpen = True
+                            , searchQuery = "hello"
+                            , composer = "draft"
+                            , historyLanding = Just "n9"
+                            , clientRoomsOpen = True
+                            , serverSearchTarget = "#c"
+                            , serverSearchQuery = "hello"
+                            , serverSearchStatus = ServerSearchDone
+                            , serverSearchResults = [ { id = "n9", from = "bob", text = "hello archived", at = 1791115200000, target = "#c" } ]
+                        }
+
+                    open =
+                        ServerOpenResult { messageId = "n9" }
+
+                    ( pending, out ) =
+                        update open ready
+
+                    label =
+                        Dict.get "#c" pending.pendingHistoryRequests |> Maybe.andThen .label |> Maybe.withDefault "missing-label"
+
+                    response base =
+                        base
+                            |> (\m -> Tuple.first (feed m ("@label=" ++ label ++ " BATCH +around draft/chathistory #c")))
+                            |> (\m -> Tuple.first (feed m "@batch=around;msgid=n9;time=2026-10-04T12:00:00Z :bob!u@h PRIVMSG #c :hello archived"))
+                            |> (\m -> Tuple.first (feed m "BATCH -around"))
+
+                    landed =
+                        response pending
+
+                    ( alreadyLoaded, loadedOut ) =
+                        update open (Tuple.first (update SearchOpen landed))
+
+                    changed =
+                        pending
+                            |> (\m -> Tuple.first (update (SearchQuery { query = "changed" }) m))
+                            |> (\m -> Tuple.first (update (SearchQuery { query = "hello" }) m))
+                            |> response
+
+                    ( refused, _ ) =
+                        feed pending ("@label=" ++ label ++ " :srv FAIL CHATHISTORY ACCESS_DENIED :Denied")
                 in
                 Expect.all
-                    [ \_ -> Expect.equal (Just "#b") m.activeChannel
-                    , \_ -> Expect.equal False m.searchOpen
-                    , \_ -> Expect.equal ServerSearchDone (serverStatusForPanel m)
+                    [ \_ -> Expect.equal [ "@label=" ++ label ++ " CHATHISTORY AROUND #c msgid=n9 " ++ String.fromInt historyPageSize ++ "\u{000D}\n" ] (sendLines out)
+                    , \_ -> Expect.equal ( True, Nothing ) ( pending.searchOpen, pending.historyLanding )
+                    , \_ -> Expect.equal ( False, Just "n9", "draft" ) ( landed.searchOpen || landed.clientRoomsOpen, landed.historyLanding, landed.composer )
+                    , \_ -> Expect.equal ( False, Just "n9", [] ) ( alreadyLoaded.searchOpen, alreadyLoaded.historyLanding, sendLines loadedOut )
+                    , \_ -> Expect.equal ( True, Nothing, "draft" ) ( changed.searchOpen, changed.historyLanding, changed.composer )
+                    , \_ -> Expect.equal ( True, False ) ( refused.searchOpen, Set.member "#c" refused.historyLoading )
                     ]
                     ()
         , test "server status line announces lifecycle and context" <|
@@ -4268,7 +4652,7 @@ suite =
                                 { key = "att-0"
                                 , files =
                                     [ { name = "ok.png", size = 10, mime = "image/png" }
-                                    , { name = "big.bin", size = 30000000, mime = "application/octet-stream" }
+                                    , { name = "big.bin", size = 10000001, mime = "application/octet-stream" }
                                     ]
                                 }
                             )
@@ -4277,7 +4661,7 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal 1 (List.length m2.attachments)
                     , \_ -> Expect.equal (Just "ok.png") (Maybe.map .name (List.head m2.attachments))
-                    , \_ -> Expect.equal (Just "big.bin is larger than 25 MB.") m2.composerError
+                    , \_ -> Expect.equal (Just "big.bin is larger than 10 MB.") m2.composerError
                     ]
                     ()
         , test "UploadPicked refuses protected DMs with the draft kept" <|
@@ -4323,6 +4707,41 @@ suite =
                     , \_ -> Expect.equal True (List.member (SendLine "PRIVMSG #c :[file: a.png] 10 B /uploads/a.png\r\n") doneOut)
                     , \_ -> Expect.equal [] m4.attachments
                     , \_ -> Expect.equal "" m4.composer
+                    ]
+                    ()
+        , test "a protected room refuses to pick or upload a plaintext attachment" <|
+            \_ ->
+                let
+                    ordinary =
+                        liveRoom "me" "#c"
+
+                    protected =
+                        Tuple.first (requireRoom { ordinary | composer = "keep this draft" } "#c")
+
+                    file =
+                        { name = "camera.png", size = 70, mime = "image/png" }
+
+                    picked =
+                        UploadPicked { key = "att-0", files = [ file ] }
+
+                    staged =
+                        Tuple.first (update picked ordinary)
+
+                    ( pickerRefused, pickerOut ) =
+                        update AttachPick protected
+
+                    ( latePickerRefused, latePickerOut ) =
+                        update picked protected
+
+                    ( sendRefused, sendOut ) =
+                        update ComposerSend { protected | attachments = staged.attachments }
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ [], [], [] ] [ pickerOut, latePickerOut, sendOut ]
+                    , \_ -> Expect.equal (Just "Attachments are disabled in protected rooms until encrypted uploads are available. Your message draft stays here.") pickerRefused.composerError
+                    , \_ -> Expect.equal [] latePickerRefused.attachments
+                    , \_ -> Expect.equal staged.attachments sendRefused.attachments
+                    , \_ -> Expect.equal "keep this draft" sendRefused.composer
                     ]
                     ()
         , test "attachment send rejects raw caption controls before trim or upload" <|
@@ -5898,7 +6317,7 @@ suite =
                         update (SearchQuery { query = "hello" }) { blank | searchOpen = True, nowMs = 1000 }
 
                     ( m2, _ ) =
-                        update SearchClose m
+                        update (SearchClose { restoreFocus = False }) m
                 in
                 Expect.all
                     [ \_ -> Expect.equal VaultSearchIdle m2.vaultStatus
@@ -6150,7 +6569,7 @@ suite =
                     [ \_ -> Expect.equal [ "hi" ] (channelBodies m2)
                     , \_ -> Expect.equal [ False ] (channelPendings m2)
                     , \_ -> Expect.equal Dict.empty m2.pendingLabels
-                    , \_ -> Expect.equal (Just [ "m9" ]) (Dict.get "#c" m2.seenMsgids)
+                    , \_ -> Expect.equal (Just [ "m9" ]) (Maybe.map SeenMessageIds.toList (Dict.get "#c" m2.seenMsgids))
                     , \_ -> Expect.equal [] (List.filter (not << String.isEmpty) (List.map sendLineText out2))
                     , \_ -> Expect.equal 1 (List.length (List.filter isVaultPersist out2))
                     ]
@@ -6205,6 +6624,94 @@ suite =
 
                             _ ->
                                 Expect.fail "expected one toast"
+                    ]
+                    ()
+        , test "a late rejection clears delivery uncertainty after the response timeout" <|
+            \_ ->
+                let
+                    ( sent, _ ) =
+                        labeledSend [ "labeled-response" ] "late failure"
+
+                    label =
+                        Labels.nextClientLabel 0 1
+
+                    ( timedOut, _ ) =
+                        update (Tick (Time.millisToPosix 31000)) sent
+
+                    rejection =
+                        "@label=" ++ label ++ " :srv FAIL PRIVMSG CANNOT_SEND #C :rejected"
+
+                    ( rejected, out ) =
+                        feed timedOut rejection
+
+                    ( repeated, _ ) =
+                        feed rejected rejection
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ True ] (List.map (isDeliveryUnknown timedOut) (dmMessages timedOut "#c"))
+                    , \_ -> Expect.equal [] (channelBodies rejected)
+                    , \_ -> Expect.equal Dict.empty rejected.uncertainLabels
+                    , \_ -> Expect.equal Set.empty rejected.deliveryUnknownIds
+                    , \_ -> Expect.equal [ "Message not delivered" ] (List.map .title rejected.toasts)
+                    , \_ -> Expect.equal rejected.toasts repeated.toasts
+                    , \_ -> Expect.equal [] out
+                    ]
+                    ()
+        , test "a wrapped multiline rejection settles the send after a bare ACK" <|
+            \_ ->
+                let
+                    ( sent, _ ) =
+                        labeledSend [ "labeled-response", "draft/multiline" ] "one\ntwo"
+
+                    labeled =
+                        "@label=" ++ Labels.nextClientLabel 0 1
+
+                    ( uncertain, _ ) =
+                        feed sent (labeled ++ " ACK")
+
+                    ( opened, _ ) =
+                        feed uncertain (labeled ++ " BATCH +response labeled-response")
+
+                    ( buffered, _ ) =
+                        feed opened "@batch=response :srv FAIL BATCH MULTILINE_INVALID :rejected"
+
+                    ( rejected, out ) =
+                        feed buffered "BATCH -response"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal 2 (Set.size buffered.deliveryUnknownIds)
+                    , \_ -> Expect.equal [] (channelBodies rejected)
+                    , \_ -> Expect.equal Dict.empty rejected.uncertainLabels
+                    , \_ -> Expect.equal Set.empty rejected.deliveryUnknownIds
+                    , \_ -> Expect.equal [ "Message not delivered" ] (List.map .title rejected.toasts)
+                    , \_ -> Expect.equal [] out
+                    ]
+                    ()
+        , test "a labeled failure must match the chat send and its current connection owner" <|
+            \_ ->
+                let
+                    ( sent, _ ) =
+                        labeledSend [ "labeled-response" ] "keep pending"
+
+                    labeled =
+                        "@label=" ++ Labels.nextClientLabel 0 1
+
+                    rejection =
+                        labeled ++ " :srv FAIL PRIVMSG CANNOT_SEND #c :rejected"
+
+                    cases =
+                        [ feed sent (labeled ++ " :srv WARN PRIVMSG CANNOT_SEND #c :retry")
+                        , feed sent (labeled ++ " :srv FAIL PRIVMSG CANNOT_SEND #a :other room")
+                        , feed sent (labeled ++ " :srv FAIL JOIN CANNOT_JOIN #c :unrelated command")
+                        , feed sent (labeled ++ " :srv FAIL BATCH MULTILINE_INVALID :unrelated batch")
+                        , feed { sent | physicalConnectionGeneration = sent.physicalConnectionGeneration + 1 } rejection
+                        , feed { sent | runtimeOwnerStamp = Just testRuntimeOwner } rejection
+                        ]
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (List.repeat 6 [ "keep pending" ]) (List.map (channelBodies << Tuple.first) cases)
+                    , \_ -> Expect.equal (List.repeat 6 sent.pendingLabels) (List.map (.pendingLabels << Tuple.first) cases)
+                    , \_ -> Expect.equal (List.repeat 6 []) (List.map (.toasts << Tuple.first) cases)
                     ]
                     ()
         , test "unlabeled messaging FAIL still surfaces a notice" <|
@@ -6299,6 +6806,29 @@ suite =
                     , \_ -> Expect.equal [] out2
                     ]
                     ()
+        , test "blank lines around one plain message do not require multiline capability" <|
+            \_ ->
+                let
+                    draft =
+                        "\n  \n  alpha  \n\n"
+
+                    ( plain, plainOut ) =
+                        labeledSend [] draft
+
+                    ( labeled, labeledOut ) =
+                        labeledSend [ "labeled-response", "draft/multiline" ] draft
+
+                    label =
+                        Labels.nextClientLabel 0 1
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ "PRIVMSG #c :  alpha  \r\n" ] (List.map sendLineText plainOut |> List.filter (not << String.isEmpty))
+                    , \_ -> Expect.equal [ "@label=" ++ label ++ " PRIVMSG #c :  alpha  \r\n" ] (List.map sendLineText labeledOut |> List.filter (not << String.isEmpty))
+                    , \_ -> Expect.equal [ "  alpha  " ] (channelBodies plain)
+                    , \_ -> Expect.equal [ "  alpha  " ] (channelBodies labeled)
+                    , \_ -> Expect.equal "" labeled.composer
+                    ]
+                    ()
         , test "labeled multiline stamps the opening BATCH and pends every part" <|
             \_ ->
                 let
@@ -6384,7 +6914,7 @@ suite =
                     , \_ -> Expect.equal [ False ] (channelPendings m4)
                     , \_ -> Expect.equal [ False ] (List.map (isDeliveryUnknown m4) (dmMessages m4 "#c"))
                     , \_ -> Expect.equal Dict.empty m4.pendingLabels
-                    , \_ -> Expect.equal (Just [ "wrapper-echo-1" ]) (Dict.get "#c" m4.seenMsgids)
+                    , \_ -> Expect.equal (Just [ "wrapper-echo-1" ]) (Maybe.map SeenMessageIds.toList (Dict.get "#c" m4.seenMsgids))
                     , \_ -> Expect.equal Set.empty m4.ownEchoBatches
                     ]
                     ()
@@ -6437,7 +6967,7 @@ suite =
                 Expect.all
                     [ \_ -> Expect.equal [ False ] (channelPendings m6)
                     , \_ -> Expect.equal Dict.empty m6.pendingLabels
-                    , \_ -> Expect.equal (Just [ "nested-echo-1" ]) (Dict.get "#c" m6.seenMsgids)
+                    , \_ -> Expect.equal (Just [ "nested-echo-1" ]) (Maybe.map SeenMessageIds.toList (Dict.get "#c" m6.seenMsgids))
                     , \_ -> Expect.equal Dict.empty m6.historyBatches
                     ]
                     ()
@@ -6517,7 +7047,7 @@ suite =
                         feed closed "@msgid=g1 :bob!u@h PRIVMSG #c :a"
                 in
                 Expect.all
-                    [ \_ -> Expect.equal (Just [ "g1" ]) (Dict.get "#c" closed.seenMsgids)
+                    [ \_ -> Expect.equal (Just [ "g1" ]) (Maybe.map SeenMessageIds.toList (Dict.get "#c" closed.seenMsgids))
                     , \_ -> Expect.equal [ "a\nb" ] (channelBodies closed)
                     , \_ -> Expect.equal [ "a\nb" ] (channelBodies redelivered)
                     ]
@@ -6541,7 +7071,7 @@ suite =
                     [ \_ -> Expect.equal [] (channelBodies flooded)
                     , \_ -> Expect.equal [] (channelBodies closed)
                     , \_ -> Expect.equal Dict.empty closed.historyBatches
-                    , \_ -> Expect.equal Nothing (Dict.get "#c" closed.seenMsgids)
+                    , \_ -> Expect.equal Nothing (Maybe.map SeenMessageIds.toList (Dict.get "#c" closed.seenMsgids))
                     ]
                     ()
         , test "multiline past 64k chars rejects the whole batch" <|
@@ -6885,6 +7415,78 @@ suite =
                             (targetsLines out1)
                     , \_ -> Expect.equal [] (targetsLines out2)
                     , \_ -> Expect.equal True m2.historyTargetsPending
+                    ]
+                    ()
+        , test "history discovery retries a silent labeled sweep once and ignores its late batch" <|
+            \_ ->
+                let
+                    ( started, _ ) =
+                        feed { blank | nowMs = 1000, caps = [ "chathistory", "labeled-response", "standard-replies" ] } ":irc.example 001 me :welcome"
+
+                    firstLabel =
+                        Maybe.withDefault "" started.historyTargetsLabel
+
+                    ( retry, retryOut ) =
+                        update (Tick (Time.millisToPosix 31000)) started
+
+                    retryLabel =
+                        Maybe.withDefault "" retry.historyTargetsLabel
+
+                    ( late, _ ) =
+                        feed retry ("@label=" ++ firstLabel ++ " BATCH +late draft/chathistory-targets")
+
+                    ( oldFail, _ ) =
+                        feed late ("@label=" ++ firstLabel ++ " FAIL CHATHISTORY INVALID_PARAMS :old failure")
+
+                    ( opened, _ ) =
+                        feed oldFail ("@label=" ++ retryLabel ++ " BATCH +retry draft/chathistory-targets")
+
+                    ( closed, _ ) =
+                        feed opened "BATCH -retry"
+
+                    ( secondTimeout, secondOut ) =
+                        update (Tick (Time.millisToPosix 61000)) opened
+
+                    discoveryLines =
+                        sendLines >> List.filter (String.contains " CHATHISTORY TARGETS ")
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (String.startsWith "history-targets-" firstLabel && retryLabel /= firstLabel)
+                    , \_ -> Expect.equal 1 (List.length (discoveryLines retryOut))
+                    , \_ -> Expect.equal Nothing retry.lastHistoryTargetsSweepAt
+                    , \_ -> Expect.equal Nothing oldFail.historyTargetsBatchRef
+                    , \_ -> Expect.equal (Just retryLabel) oldFail.historyTargetsLabel
+                    , \_ -> Expect.equal (Just 31000) closed.lastHistoryTargetsSweepAt
+                    , \_ -> Expect.equal Nothing secondTimeout.historyTargetsBatchRef
+                    , \_ -> Expect.equal Nothing secondTimeout.lastHistoryTargetsSweepAt
+                    , \_ -> Expect.equal [] (discoveryLines secondOut)
+                    ]
+                    ()
+        , test "an incomplete legacy discovery clears its transport without advancing the sweep" <|
+            \_ ->
+                let
+                    ( started, _ ) =
+                        feed { blank | nowMs = 1000, caps = [ "chathistory" ] } ":irc.example 001 me :welcome"
+
+                    ( opened, _ ) =
+                        feed started "BATCH +incomplete draft/chathistory-targets"
+
+                    ( buffered, _ ) =
+                        feed opened "@batch=incomplete :irc.example CHATHISTORY TARGETS bob timestamp=2026-10-04T12:05:00.000Z"
+
+                    ( closed, _ ) =
+                        update (Tick (Time.millisToPosix 31000)) buffered
+
+                    ( late, _ ) =
+                        feed closed "BATCH -incomplete"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nothing late.lastHistoryTargetsSweepAt
+                    , \_ -> Expect.equal Nothing late.historyTargetsBatchRef
+                    , \_ -> Expect.equal False late.historyTargetsPending
+                    , \_ -> Expect.equal Dict.empty late.historyBatches
+                    , \_ -> Expect.equal Dict.empty late.historyTargets
+                    , \_ -> Expect.equal Dict.empty late.pendingDiscoveries
                     ]
                     ()
         , test "targets batch opens only for the pending request" <|
@@ -7568,6 +8170,32 @@ suite =
                     , \_ -> Expect.equal [ True ] (List.map .highlight (Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" m.channels))))
                     ]
                     ()
+        , test "returning from Home or a hidden tab captures the first unread row" <|
+            \_ ->
+                let
+                    selected =
+                        joinFirst blank "me" "#c"
+                            |> update (ChannelSelect "#c")
+                            |> Tuple.first
+
+                    afterMessage model =
+                        feed model ":bob!u@h PRIVMSG #c :new while away" |> Tuple.first
+
+                    onHome =
+                        navSelect Nav.Home selected |> afterMessage
+
+                    hidden =
+                        afterMessage { selected | pageVisible = False, appFocused = False }
+
+                    reopened model =
+                        update (ChannelSelect "#c") { model | pageVisible = True, appFocused = True }
+                            |> Tuple.first
+
+                    divider model =
+                        Dict.get "#c" (reopened model).viewUnreadDividerId
+                in
+                Expect.equal ( Just selected.messageSeq, Just selected.messageSeq )
+                    ( divider onHome, divider hidden )
         , test "selecting a conversation marks it read" <|
             \_ ->
                 let
@@ -7628,7 +8256,7 @@ suite =
                     , \_ -> Expect.equal Nothing (threadAnchorIndex read (Maybe.withDefault (bigShell "#c" 0) (Dict.get "#c" read.channels)))
                     ]
                     ()
-        , test "selecting a channel sends MARKREAD only when negotiated" <|
+        , test "selecting a channel sends MARKREAD through the newest loaded incoming message when negotiated" <|
             \_ ->
                 let
                     capd =
@@ -7638,28 +8266,45 @@ suite =
                         { blank | nowMs = 5000 }
 
                     ( m1, _ ) =
-                        feed (joinFirst capd "me" "#c") ":bob!u@h PRIVMSG #c :one"
+                        feed (joinFirst capd "me" "#c") "@time=1970-01-01T00:00:02.000Z :bob!u@h PRIVMSG #c :one"
 
                     ( read, outs ) =
                         update (ChannelSelect "#c") m1
 
                     ( m2, _ ) =
-                        feed (joinFirst bare "me" "#c") ":bob!u@h PRIVMSG #c :one"
+                        feed (joinFirst bare "me" "#c") "@time=1970-01-01T00:00:02.000Z :bob!u@h PRIVMSG #c :one"
 
                     ( readBare, outsBare ) =
                         update (ChannelSelect "#c") m2
                 in
                 Expect.all
                     [ \_ ->
-                        Expect.equal [ "MARKREAD #c timestamp=1970-01-01T00:00:05.000Z\r\n" ]
+                        Expect.equal [ "MARKREAD #c timestamp=1970-01-01T00:00:02.000Z\r\n" ]
                             (List.map sendLineText outs)
-                    , \_ -> Expect.equal (Just "1970-01-01T00:00:05.000Z") (Dict.get "#c" read.readMarkers)
-                    , \_ -> Expect.equal (Just 5000) (Dict.get "#c" read.lastReadAt)
+                    , \_ -> Expect.equal Nothing (Dict.get "#c" read.readMarkers)
+                    , \_ -> Expect.equal (Just "1970-01-01T00:00:02.000Z") (Dict.get "#c" read.viewedReadMarkers)
+                    , \_ -> Expect.equal (Just 2000) (Dict.get "#c" read.lastReadAt)
                     , \_ -> Expect.equal [] (List.map sendLineText outsBare)
-                    , \_ -> Expect.equal (Just "1970-01-01T00:00:05.000Z") (Dict.get "#c" readBare.readMarkers)
+                    , \_ -> Expect.equal Nothing (Dict.get "#c" readBare.readMarkers)
+                    , \_ -> Expect.equal (Just "1970-01-01T00:00:02.000Z") (Dict.get "#c" readBare.viewedReadMarkers)
                     , \_ ->
                         Expect.equal (Just ( 0, 0 ))
                             (Maybe.map (\c -> ( c.unread, c.highlights )) (Dict.get "#c" read.channels))
+                    ]
+                    ()
+        , test "selecting an empty room records a visit without setting a read position" <|
+            \_ ->
+                let
+                    room =
+                        joinFirst { blank | runtimeOwnerStamp = Just testRuntimeOwner, caps = [ "draft/read-marker" ] } "me" "#empty"
+
+                    ( selected, effects ) =
+                        update (ChannelSelect "#empty") room
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Dict.empty selected.viewedReadMarkers
+                    , \_ -> Expect.equal False (List.any (String.startsWith "MARKREAD " << sendLineText) effects)
+                    , \_ -> Expect.equal True (List.member (RuntimeDomain.AnchorViewed "#empty" Nothing Nothing) (runtimeActions effects))
                     ]
                     ()
         , test "server MARKREAD re-derives unread from the marker" <|
@@ -7682,6 +8327,75 @@ suite =
                     , \_ ->
                         Expect.equal (Just ( 1, 0 ))
                             (Maybe.map (\c -> ( c.unread, c.highlights )) (Dict.get "#c" marked.channels))
+                    ]
+                    ()
+        , test "read-marker rebuild honors room notification settings, sender exclusions and the oldest timestamp" <|
+            \_ ->
+                let
+                    shell =
+                        joinFirst { blank | ourNick = "me" } "me" "#c"
+
+                    chat =
+                        List.foldl (\line model -> Tuple.first (feed model line))
+                            shell
+                            [ "@time=1970-01-01T00:00:05.000Z;msgid=plain :alice!u@h PRIVMSG #c :hello"
+                            , "@time=1970-01-01T00:00:02.000Z;msgid=first :alice!u@h PRIVMSG #c :early reminder"
+                            , "@time=1970-01-01T00:00:04.000Z;msgid=ignored :bob!u@h PRIVMSG #c :ignore this reminder"
+                            , "@time=1970-01-01T00:00:03.000Z;msgid=later :alice!u@h PRIVMSG #c :later reminder"
+                            ]
+
+                    withSystem =
+                        { chat
+                            | ignoredUsers = Set.singleton "bob"
+                            , highlightWords = [ "reminder" ]
+                            , channelNotify = Dict.singleton "#c" "mentions"
+                            , channels =
+                                Dict.update "#c"
+                                    (Maybe.map (\c ->
+                                        let
+                                            system =
+                                                historyMessage 100 1500
+                                        in
+                                        { c | messages = { system | msgType = "system", highlight = True } :: c.messages }
+                                    ))
+                                    chat.channels
+                        }
+
+                    read model =
+                        Tuple.first (feed model ":irc.example.com MARKREAD #c timestamp=1970-01-01T00:00:01.000Z")
+
+                    marked =
+                        read withSystem
+
+                    muted =
+                        read { withSystem | channelNotify = Dict.singleton "#c" "none" }
+
+                    earliest =
+                        dmMessages chat "#c" |> List.filter (\row -> row.msgid == Just "first") |> List.head |> Maybe.map .id
+
+                    counts model =
+                        Dict.get "#c" model.channels |> Maybe.map (\c -> ( c.unread, c.highlights ))
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just ( 2, 2 )) (counts marked)
+                    , \_ -> Expect.equal earliest (Dict.get "#c" marked.firstUnreadId)
+                    , \_ -> Expect.equal (Just ( 0, 0 )) (counts muted)
+                    , \_ -> Expect.equal Nothing (Dict.get "#c" muted.firstUnreadId)
+                    ]
+                    ()
+        , test "a read-marker rebuild leaves muted direct messages quiet" <|
+            \_ ->
+                let
+                    ( room, _ ) =
+                        feed { blank | ourNick = "me", mutedDMs = Set.singleton "bob" } "@time=1970-01-01T00:00:05.000Z :bob!u@h PRIVMSG me :quiet"
+
+                    ( marked, _ ) =
+                        feed room ":irc.example.com MARKREAD bob timestamp=1970-01-01T00:00:01.000Z"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ "quiet" ] (List.map .body (dmMessages marked "bob"))
+                    , \_ -> Expect.equal (Just 0) (Dict.get "bob" marked.channels |> Maybe.map .unread)
+                    , \_ -> Expect.equal Nothing (Dict.get "bob" marked.firstUnreadId)
                     ]
                     ()
         , test "MARKREAD accepts bare stamps and own-nick senders only" <|
@@ -7736,20 +8450,72 @@ suite =
                             (Maybe.map (\c -> ( c.unread, c.highlights )) (Dict.get "#c" starred.channels))
                     ]
                     ()
-        , test "unparseable marker stores without recomputing" <|
+        , test "unparseable marker leaves the confirmed marker and unread state intact" <|
             \_ ->
                 let
                     ( m1, _ ) =
                         feed (joinFirst { blank | nowMs = 1000 } "me" "#c") ":bob!u@h PRIVMSG #c :one"
 
+                    ( accepted, _ ) =
+                        feed m1 ":irc.example.com MARKREAD #c timestamp=1970-01-01T00:00:00.500Z"
+
                     ( marked, _ ) =
-                        feed m1 ":irc.example.com MARKREAD #c timestamp=not-a-date"
+                        feed accepted ":irc.example.com MARKREAD #c timestamp=not-a-date"
                 in
                 Expect.all
-                    [ \_ -> Expect.equal (Just "not-a-date") (Dict.get "#c" marked.readMarkers)
+                    [ \_ -> Expect.equal accepted.readMarkers marked.readMarkers
                     , \_ ->
                         Expect.equal (Just ( 1, 0 ))
                             (Maybe.map (\c -> ( c.unread, c.highlights )) (Dict.get "#c" marked.channels))
+                    ]
+                    ()
+        , test "an older server confirmation keeps the device view without restoring read messages to unread" <|
+            \_ ->
+                let
+                    ( received, _ ) =
+                        feed (joinFirst { blank | nowMs = 5000 } "me" "#c") "@time=1970-01-01T00:00:04Z :bob!u@h PRIVMSG #c :already seen"
+
+                    ( selected, _ ) =
+                        update (ChannelSelect "#c") received
+
+                    ( confirmed, _ ) =
+                        feed { selected | activeChannel = Nothing } ":irc.example.com MARKREAD #c timestamp=1970-01-01T00:00:02Z"
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just "1970-01-01T00:00:02Z") (Dict.get "#c" confirmed.readMarkers)
+                    , \_ -> Expect.equal selected.viewedReadMarkers confirmed.viewedReadMarkers
+                    , \_ -> Expect.equal (Just 0) (Dict.get "#c" confirmed.channels |> Maybe.map .unread)
+                    ]
+                    ()
+        , test "accepted runtime anchors only settle for the current owner and cannot regress" <|
+            \_ ->
+                let
+                    base =
+                        { blank | runtimeOwnerStamp = Just testRuntimeOwner }
+
+                    observation =
+                        { ownerRef = testRuntimeOwner.ownerRef
+                        , accountGeneration = testRuntimeOwner.accountGeneration
+                        , connectionGeneration = testRuntimeOwner.connectionGeneration
+                        , sequence = 2
+                        , target = "#c"
+                        , timestamp = "1970-01-01T00:00:05.000Z"
+                        }
+
+                    ( confirmed, _ ) =
+                        update (RuntimeReadAnchorAccepted observation) base
+
+                    ( stale, _ ) =
+                        update (RuntimeReadAnchorAccepted { observation | sequence = 1, timestamp = "1970-01-01T00:00:06.000Z" }) confirmed
+
+                    ( foreign, _ ) =
+                        update (RuntimeReadAnchorAccepted { observation | connectionGeneration = observation.connectionGeneration + 1, sequence = 3 }) base
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just observation.timestamp) (Dict.get "#c" confirmed.readMarkers)
+                    , \_ -> Expect.equal Dict.empty confirmed.viewedReadMarkers
+                    , \_ -> Expect.equal confirmed.readMarkers stale.readMarkers
+                    , \_ -> Expect.equal Dict.empty foreign.readMarkers
                     ]
                     ()
         , test "marker zeroes an open room and merges re-derive" <|
@@ -8105,7 +8871,7 @@ suite =
                         feed (joinFirst both "me" "#c") "@onyx/topic=general :bob!u@h PRIVMSG #c :hello"
 
                     ( watching, _ ) =
-                        update (ChannelSelect "#c") topicOnly
+                        update (ChannelSelect "#c") { topicOnly | pageVisible = True, appFocused = True }
 
                     ( m4, outs4 ) =
                         feed (joinFirst watching "me" "#c") "@onyx/topic=general :bob!u@h PRIVMSG #c :hello"
@@ -8779,6 +9545,9 @@ suite =
                         Expect.equal "1:r6bmc7"
                             (vaultBufferSignature [ vaultTestRow 0 "hello world" [] ])
                     , \_ ->
+                        Expect.equal "1:14ecv2h"
+                            (vaultBufferSignature [ vaultTestRow 73 "𝄞 雪 🌊" [] ])
+                    , \_ ->
                         let
                             reacted =
                                 vaultTestRow 1 "hi" [ { emoji = "👍", users = [ "alice", "bob" ] } ]
@@ -9102,6 +9871,41 @@ suite =
                     , \_ -> Expect.equal [] staleOut
                     ]
                     ()
+        , test "live frames keep the original tail start until its bounded overlap fills" <|
+            \_ ->
+                let
+                    room = historyRoom (bigShell "#c" 160).messages
+                    base = { room | runtimeOwnerStamp = Just testRuntimeOwner, messageSeq = 161, ignoreUnreadAnchor = True }
+
+                    append count model =
+                        update
+                            (WsFramesReceived
+                                { owner = testRuntimeOwner
+                                , frames =
+                                    List.range 1 count
+                                        |> List.map (\i -> { at = i, lines = [ ":peer!u@h PRIVMSG #c :live " ++ String.fromInt i ] })
+                                }
+                            )
+                            model
+                            |> Tuple.first
+
+                    first = append 3 base
+                    filled = append 21 first
+                    rolled = append 1 filled
+                    earlier = Tuple.first (update (ThreadFollowChanged { target = "#c", following = False }) filled)
+                    away = append 1 earlier
+                    latest = Tuple.first (update ThreadShowLatest away)
+
+                    window model =
+                        let
+                            channel = Maybe.withDefault (bigShell "#c" 0) (Dict.get "#c" model.channels)
+                            bounds = threadWindowFor model channel
+                        in
+                        ( bounds.hiddenBefore, bounds.rendered )
+                in
+                Expect.equal
+                    [ ( 40, 120 ), ( 40, 123 ), ( 40, 144 ), ( 65, 120 ), ( 41, 144 ), ( 65, 120 ) ]
+                    (List.map window [ base, first, filled, rolled, away, latest ])
         , test "WsFramesReceived uses each PONG receipt time and never rewinds the clock" <|
             \_ ->
                 let
@@ -9119,6 +9923,7 @@ suite =
                                 { owner = testRuntimeOwner
                                 , frames =
                                     [ { at = 100042, lines = [ ":irc.example PONG :lat-100000" ] }
+                                    , { at = 100042, lines = [ ":irc.example PONG :same-receipt" ] }
                                     , { at = 99900, lines = [ ":irc.example PONG :late" ] }
                                     ]
                                 }
@@ -9130,7 +9935,7 @@ suite =
                     , \_ -> Expect.equal (Just 42) sampled.latencyMs
                     , \_ -> Expect.equal [ 42 ] sampled.latencyHistory
                     , \_ -> Expect.equal Nothing sampled.pingPending
-                    , \_ -> Expect.equal [ PingObserved, PingObserved ] sampledOut
+                    , \_ -> Expect.equal [ PingObserved, PingObserved, PingObserved ] sampledOut
                     ]
                     ()
         , test "WsFramesReceived preserves multiple PING replies and legacy fold order" <|
@@ -9806,7 +10611,7 @@ suite =
                         update (WsOpened { url = "wss://x" }) { blank | connection = Offline }
 
                     ( _, outbound ) =
-                        feed opened ":s CAP me LS :sasl multiline chathistory read-marker channel-rename no-implicit-names draft/no-implicit-names typing react reply message-editing message-redaction msgid onyx/e2ee file-upload future-cap"
+                        feed opened ":s CAP me LS :sasl multiline chathistory read-marker channel-rename no-implicit-names draft/no-implicit-names typing react reply message-editing message-redaction msgid onyx/e2ee onyx/bouncer onyx/topics draft/event-playback extended-monitor file-upload future-cap"
                 in
                 Expect.equal
                     [ SendLine "CAP REQ :multiline chathistory read-marker channel-rename draft/no-implicit-names typing react reply message-editing message-redaction msgid\r\n" ]
@@ -9949,6 +10754,63 @@ suite =
                     , \_ -> Expect.equal Dict.empty selectedB.retentionReadScopes
                     , \_ -> Expect.equal selectedB.retentionReadScopes staleRows.retentionReadScopes
                     , \_ -> Expect.equal "" staleRows.composer
+                    ]
+                    ()
+        , test "the guest read position carries only a viewed room timestamp across a same-network reconnect" <|
+            \_ ->
+                let
+                    old =
+                        { ownerRef = "guest_old", networkId = "home", accountId = Nothing, accountGeneration = 1, connectionGeneration = 10 }
+
+                    fresh =
+                        { old | ownerRef = "guest_new", connectionGeneration = 11 }
+
+                    room =
+                        liveRoom "me" "#room"
+
+                    ( selected, _ ) =
+                        update (ChannelSelect "#room") { room | endpoint = Just "wss://example.test/ws", runtimeOwnerStamp = Just old }
+
+                    ( viewed, _ ) =
+                        feed selected "@time=1970-01-01T00:00:03Z :bob!u@h PRIVMSG #room :viewed"
+
+                    ( hidden, _ ) =
+                        feed { viewed | pageVisible = False } "@time=1970-01-01T00:00:04Z :bob!u@h PRIVMSG #room :hidden"
+
+                    changeOwner stamp =
+                        update (RuntimeOwnerStateReceived stamp) hidden |> Tuple.first
+
+                    reconnected =
+                        changeOwner fresh
+
+                    replay model =
+                        let
+                            requested =
+                                requestJoinHistory { model | caps = [ "chathistory" ] } "#room"
+                                    |> Tuple.first
+                        in
+                        List.foldl (\line acc -> Tuple.first (feed acc line))
+                            requested
+                            [ "BATCH +rejoin chathistory #room"
+                            , "@batch=rejoin;time=1970-01-01T00:00:03Z :bob!u@h PRIVMSG #room :viewed"
+                            , "@batch=rejoin;time=1970-01-01T00:00:04Z :bob!u@h PRIVMSG #room :missed"
+                            , "BATCH -rejoin"
+                            ]
+
+                    unread model =
+                        Dict.get "#room" (replay model).channels |> Maybe.map .unread
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just 3000) (Maybe.map .at reconnected.guestRoomReadPosition)
+                    , \_ -> Expect.equal [] (dmMessages reconnected "#room")
+                    , \_ -> Expect.equal Dict.empty reconnected.readMarkers
+                    , \_ -> Expect.equal Nothing (changeOwner { fresh | networkId = "other" }).guestRoomReadPosition
+                    , \_ -> Expect.equal Nothing (changeOwner { fresh | accountId = Just "alice" }).guestRoomReadPosition
+                    , \_ -> Expect.equal Nothing (changeOwner { fresh | connectionGeneration = 10 }).guestRoomReadPosition
+                    , \_ -> Expect.equal (Just 1) (unread reconnected)
+                    , \_ -> Expect.equal (Just 0) (unread { reconnected | endpoint = Just "wss://different.test/ws" })
+                    , \_ -> Expect.equal (Just 0) (unread { reconnected | ourNick = "alias" })
+                    , \_ -> Expect.equal Dict.empty (replay reconnected).readMarkers
                     ]
                     ()
         , test "physical close preserves a 29 character authenticated draft in a locked RAM-only state" <|
@@ -10225,15 +11087,25 @@ suite =
                         }
 
                     ( discarded, outbound ) =
-                        update RetiredDraftDiscard before
+                        update RetiredDraftDiscard armed
+
+                    ( armed, armOut ) =
+                        update (RetiredDraftDiscardArm True) before
+
+                    ( canceled, cancelOut ) =
+                        update (RetiredDraftDiscardArm False) armed
                 in
                 Expect.all
-                    [ \_ -> Expect.equal "" discarded.composer
+                    [ \_ -> Expect.equal ( before, [] ) (update RetiredDraftDiscard before)
+                    , \_ -> Expect.equal before canceled
+                    , \_ -> Expect.equal [ FocusElement "retained-draft-cancel" ] armOut
+                    , \_ -> Expect.equal [ FocusElement "retained-draft-clear" ] cancelOut
+                    , \_ -> Expect.equal "" discarded.composer
                     , \_ -> Expect.equal Dict.empty discarded.composerDrafts
                     , \_ -> Expect.equal Dict.empty discarded.composerDraftVersions
                     , \_ -> Expect.equal Nothing discarded.retiredDraftOwner
                     , \_ -> Expect.equal (Set.fromList [ "#room", "#other" ]) discarded.hydratedDraftTargets
-                    , \_ -> Expect.equal [] outbound
+                    , \_ -> Expect.equal [ FocusElement "onyx-composer-input" ] outbound
                     ]
                     ()
         , test "partial ACK keeps its request group pending until every requested cap settles" <|
@@ -11132,7 +12004,7 @@ suite =
                     , \_ -> Expect.equal [] outbound
                     ]
                     ()
-        , test "Elm cannot replay an attachment from credential metadata alone" <|
+        , test "local legacy credential metadata does not trigger automatic recovery" <|
             \_ ->
                 let
                     metadata = { credentialRef = mustCredentialRef "BBBBBBBBBBBBBBBBBBBBBBBB", kind = Session.LocalLogical, expiresAtMs = Nothing, restorable = True }
@@ -11150,10 +12022,7 @@ suite =
                 in
                     Expect.all
                     [ \_ -> Expect.equal [] sessionOut
-                    , \_ ->
-                        Expect.equal
-                            (Just { phase = Restoring, kind = Just Session.LocalBearer, credentialKind = Just Session.LocalLogical, credentialRef = Just (mustCredentialRef "BBBBBBBBBBBBBBBBBBBBBBBB"), outcome = Session.ResumePending })
-                            live.sessionReclaim
+                    , \_ -> Expect.equal Nothing live.sessionReclaim
                     , \_ -> Expect.equal [ metadata ] live.sessionTokens.credentials
                     ]
                     ()
@@ -11536,6 +12405,122 @@ suite =
                     , \_ -> Expect.equal False (Set.member "#c" m3.access.loading)
                     ]
                     ()
+        , test "the room access desk waits for a trusted list and confirms add and remove" <|
+            \_ ->
+                let
+                    joined =
+                        [ ":irc.example 001 me :Welcome"
+                        , ":irc.example 005 me IRCX PREFIX=(Qqov)!.@+ CHANTYPES=# CASEMAPPING=ascii :supported"
+                        , ":me!u@h JOIN #c"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) { blank | ourNick = "me" }
+
+                    room =
+                        { joined | activeChannel = Just "#c" }
+
+                    op =
+                        feed room ":irc.example 353 me = #c :@me" |> Tuple.first
+
+                    founder =
+                        feed room ":irc.example 353 me = #c :!me" |> Tuple.first
+
+                    act =
+                        AccessDeskAction "#C"
+
+                    ( fencing, pingEffects ) =
+                        update (act AccessDesk.Refresh) op
+
+                    fenceReply seq =
+                        ":irc.example PONG irc.example :access-" ++ Labels.nextClientLabel (floor op.nowMs) seq
+
+                    ( loading, requested ) =
+                        feed fencing (fenceReply (op.labelCounter + 1))
+
+                    bareEnd =
+                        feed loading ":irc.example 805 me #c :End" |> Tuple.first
+
+                    loaded =
+                        [ ":other.example 803 me #c :Starting"
+                        , ":irc.example 803 me #c :Starting"
+                        , ":irc.example 805 me #c :End"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) bareEnd
+
+                    drafted =
+                        update (act (AccessDesk.Mask "sample")) loaded |> Tuple.first
+
+                    ( pending, added ) =
+                        update (act AccessDesk.Add) drafted
+
+                    unrelated =
+                        feed pending ":irc.example 801 me #c GRANT other!*@* :Added" |> Tuple.first
+
+                    ( refreshingFence, refreshPing ) =
+                        feed unrelated ":irc.example 801 me #c DENY sample!*@* :Added"
+
+                    ( refreshing, refreshEffects ) =
+                        feed refreshingFence (fenceReply (op.labelCounter + 2))
+
+                    completed =
+                        [ ":irc.example 803 me #c :Starting"
+                        , ":irc.example 804 me #c DENY sample!*@* me 60"
+                        , ":irc.example 805 me #c :End"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) refreshing
+
+                    entry =
+                        { level = Ircx.Deny, mask = "sample!*@*", setBy = Just "me", duration = Just 60 }
+
+                    filtered =
+                        [ ":irc.example 803 me #c :Starting", ":irc.example 805 me #c :End" ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) completed
+
+                    ( review, reviewEffects ) =
+                        update (act (AccessDesk.ReviewRemove entry)) filtered
+
+                    ( deleting, deletedEffects ) =
+                        update (act AccessDesk.ConfirmRemove) review
+
+                    deleted =
+                        feed deleting ":irc.example 802 me #c DENY sample!*@* :Deleted" |> Tuple.first
+
+                    demoted =
+                        feed review ":op!u@h MODE #c -o me" |> Tuple.first
+
+                    withBanQuery =
+                        update (BanListRequested "#c") { drafted | caps = [ "labeled-response" ] } |> Tuple.first
+
+                    ( labeledWrite, _ ) =
+                        update (act AccessDesk.Add) withBanQuery
+
+                    writeLabel =
+                        labeledWrite.accessDesk.pending |> Maybe.andThen .label |> Maybe.withDefault "missing"
+
+                    refused =
+                        feed labeledWrite ("@label=" ++ writeLabel ++ " :irc.example 482 me #c :Access refused") |> Tuple.first
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [] (update (act AccessDesk.Refresh) room |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal False (List.member Ircx.Owner (accessDeskLevels op "#c"))
+                    , \_ -> Expect.equal True (List.member Ircx.Founder (accessDeskLevels founder "#c"))
+                    , \_ -> Expect.equal [ "PING access-" ++ Labels.nextClientLabel (floor op.nowMs) (op.labelCounter + 1) ++ "\u{000D}\n" ] (sendLines pingEffects)
+                    , \_ -> Expect.equal [ "ACCESS #C LIST\u{000D}\n" ] (sendLines requested)
+                    , \_ -> Expect.equal False bareEnd.accessDesk.loaded
+                    , \_ -> Expect.equal True loaded.accessDesk.loaded
+                    , \_ -> Expect.equal [ "ACCESS #C ADD DENY sample!*@*\u{000D}\n" ] (sendLines added)
+                    , \_ -> Expect.equal pending.accessDesk.pending unrelated.accessDesk.pending
+                    , \_ -> Expect.equal [ "PING access-" ++ Labels.nextClientLabel (floor op.nowMs) (op.labelCounter + 2) ++ "\u{000D}\n" ] (sendLines refreshPing)
+                    , \_ -> Expect.equal [ "ACCESS #c LIST\u{000D}\n" ] (sendLines refreshEffects)
+                    , \_ -> Expect.equal [ entry ] filtered.accessDesk.entries
+                    , \_ -> Expect.equal [] (sendLines reviewEffects)
+                    , \_ -> Expect.equal [ "ACCESS #C DELETE DENY sample!*@*\u{000D}\n" ] (sendLines deletedEffects)
+                    , \_ -> Expect.equal [] deleted.accessDesk.entries
+                    , \_ -> Expect.equal Nothing deleted.accessDesk.pending
+                    , \_ -> Expect.equal [] (update (act AccessDesk.ConfirmRemove) demoted |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal Nothing refused.accessDesk.pending
+                    , \_ -> Expect.equal labeledWrite.banListMeta refused.banListMeta
+                    ]
+                    ()
         , test "775 appends a service notice to the known channel" <|
             \_ ->
                 let
@@ -11651,6 +12636,167 @@ suite =
                                 |> Maybe.andThen (Dict.get "ocean.display-name")
                             )
                     , \_ -> Expect.equal True (Set.member "#c" m2.props.synced)
+                    ]
+                    ()
+        , test "room policy writes require room operator status and a confirmed server snapshot" <|
+            \_ ->
+                let
+                    registered =
+                        [ ":irc.example 001 me :Welcome"
+                        , ":irc.example 005 me IRCX PREFIX=(qaohv)~&@%+ CHANTYPES=# :supported"
+                        , ":me!u@h JOIN #c"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) { blank | ourNick = "me" }
+
+                    opened =
+                        { registered | activeChannel = Just "#c", roomDetailsOpen = True }
+
+                    synced =
+                        feed opened ":irc.example 819 me #c" |> Tuple.first
+
+                    op =
+                        feed synced ":irc.example 353 me = #c :~me" |> Tuple.first
+
+                    change =
+                        RoomPolicyChanged "#c" (RoomPolicy.HistoryAccess HistoryPolicy.Members)
+
+                    ( pending, outbound ) =
+                        update change op
+
+                    unrelated =
+                        feed pending ":irc.example 818 me #c no-ai :1" |> Tuple.first
+
+                    untrusted =
+                        feed unrelated ":other.example 818 me #c history-policy :members" |> Tuple.first
+
+                    confirmed =
+                        feed untrusted ":irc.example 818 me #c HISTORY-POLICY :members" |> Tuple.first
+
+                    refused =
+                        feed pending ":irc.example 906 me #c history-policy :Invalid property" |> Tuple.first
+
+                    timedOut =
+                        update (Tick (Time.millisToPosix 12001)) pending |> Tuple.first
+
+                    ( renamed, renameOut ) =
+                        feed confirmed ":me!u@h RENAME #c #NewRoom"
+
+                    renamedSynced =
+                        feed renamed ":irc.example 819 me #NewRoom" |> Tuple.first
+
+                    ( reopened, reopenOut ) =
+                        update RoomDetailsToggle { confirmed | roomDetailsOpen = False }
+
+                    history model =
+                        Dict.get "#c" model.props.channelProps |> Maybe.andThen (Dict.get "history-policy")
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [] (update change opened |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal [] (update change synced |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal [] (update change { op | connection = Offline } |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal [ "PROP #c history-policy members\u{000D}\n" ] (sendLines outbound)
+                    , \_ -> Expect.equal [] (update change pending |> Tuple.second |> sendLines)
+                    , \_ -> Expect.equal Nothing (history untrusted)
+                    , \_ -> Expect.equal pending.roomPolicyWrite untrusted.roomPolicyWrite
+                    , \_ -> Expect.equal (Just "members") (history confirmed)
+                    , \_ -> Expect.equal Nothing confirmed.roomPolicyWrite
+                    , \_ -> Expect.equal ( Nothing, Nothing ) ( refused.roomPolicyWrite, history refused )
+                    , \_ -> Expect.equal ( Nothing, Nothing ) ( timedOut.roomPolicyWrite, history timedOut )
+                    , \_ -> Expect.equal [ "PROP #NewRoom\u{000D}\n" ] (sendLines renameOut)
+                    , \_ -> Expect.equal Nothing (Dict.get "#newroom" renamed.props.channelProps |> Maybe.andThen (Dict.get "history-policy"))
+                    , \_ -> Expect.equal False (canEditRoomPolicy renamed "#NewRoom")
+                    , \_ -> Expect.equal True (canEditRoomPolicy renamedSynced "#NewRoom")
+                    , \_ -> Expect.equal [] (sendLines reopenOut)
+                    , \_ -> Expect.equal (Just "members") (history reopened)
+                    , \_ -> Expect.equal True (canEditRoomPolicy reopened "#c")
+                    ]
+                    ()
+        , test "raw policy deletion accepts only a matching trusted completion" <|
+            \_ ->
+                let
+                    registered =
+                        [ ":irc.example 001 me :Welcome"
+                        , ":irc.example 005 me IRCX CHANTYPES=# :supported"
+                        , ":irc.example 818 me #c history-policy :members"
+                        , ":irc.example 818 me #c no-ai :1"
+                        , ":irc.example 818 me #c ocean.display-name :A room"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) { blank | ourNick = "me" }
+
+                    ready =
+                        { registered | caps = [ "labeled-response" ] }
+
+                    ( pending, effects ) =
+                        sendRawSlashCommand ready "#c" "/prop #C HISTORY-POLICY :"
+
+                    label =
+                        Labels.nextClientLabel (floor ready.nowMs) (ready.labelCounter + 1)
+
+                    tagged prefix =
+                        "@label=" ++ label ++ " " ++ prefix
+
+                    unrelated =
+                        [ ":irc.example 819 me #c"
+                        , tagged ":other.example 819 me #C"
+                        , tagged ":irc.example 819 other #C"
+                        , tagged ":irc.example 819 me #elsewhere"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) pending
+
+                    refused =
+                        feed unrelated (tagged ":irc.example 913 me #C :Insufficient access to delete property") |> Tuple.first
+
+                    confirmed =
+                        feed unrelated (tagged ":irc.example 819 me #c") |> Tuple.first
+
+                    confirmedBeforeSnapshot =
+                        feed pending (tagged ":irc.example 819 me #c") |> Tuple.first
+
+                    confirmInBatch reply =
+                        [ tagged "BATCH +prop-delete labeled-response"
+                        , "@batch=prop-delete :irc.example " ++ reply
+                        , "BATCH -prop-delete"
+                        ]
+                            |> List.foldl (\line model -> Tuple.first (feed model line)) pending
+
+                    batchConfirmed =
+                        confirmInBatch "819 me #c :End of properties"
+
+                    batchRefused =
+                        confirmInBatch "913 me #c :Insufficient access to delete property"
+
+                    ( clearing, _ ) =
+                        sendRawSlashCommand confirmed "#c" "/prop #c CLEAR"
+
+                    clearLabel =
+                        Labels.nextClientLabel (floor ready.nowMs) (ready.labelCounter + 2)
+
+                    cleared =
+                        feed clearing ("@label=" ++ clearLabel ++ " :irc.example 819 me #c") |> Tuple.first
+
+                    expired =
+                        update (Tick (Time.millisToPosix (floor ready.nowMs + 12001))) unrelated |> Tuple.first
+
+                    cached model =
+                        Dict.get "#c" model.props.channelProps |> Maybe.withDefault Dict.empty
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ "@label=" ++ label ++ " PROP #C HISTORY-POLICY :\u{000D}\n" ] (sendLines effects)
+                    , \_ -> Expect.equal (cached ready) (cached unrelated)
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached refused, refused.rawPolicyDeletions )
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached expired, expired.rawPolicyDeletions )
+                    , \_ -> Expect.equal (Dict.remove "history-policy" (cached ready), Dict.empty) ( cached confirmed, confirmed.rawPolicyDeletions )
+                    , \_ -> Expect.equal False (Set.member "#c" confirmedBeforeSnapshot.props.synced)
+                    , \_ -> Expect.equal True (Set.member "#c" confirmed.props.synced)
+                    , \_ -> Expect.equal (cached confirmed, Dict.empty) ( cached batchConfirmed, batchConfirmed.rawPolicyDeletions )
+                    , \_ -> Expect.equal (cached ready, Dict.empty) ( cached batchRefused, batchRefused.rawPolicyDeletions )
+                    , \_ -> Expect.equal (Dict.singleton "ocean.display-name" "A room") (cached cleared)
+                    , \_ ->
+                        Expect.equal [ "PROP #C HISTORY-POLICY :\u{000D}\n" ]
+                            (sendRawSlashCommand registered "#c" "/prop #C HISTORY-POLICY :" |> Tuple.second |> sendLines)
+                    , \_ ->
+                        Expect.equal [ "PROP #C:other HISTORY-POLICY :\u{000D}\n" ]
+                            (sendRawSlashCommand ready "#c" "/prop #C:other HISTORY-POLICY :" |> Tuple.second |> sendLines)
                     ]
                     ()
         , test "live PROP STATUS parses activity from the value param" <|
@@ -12231,10 +13377,11 @@ suite =
                         update ComposerSend { seeded | activeChannel = Just "#c", composer = "/read" }
 
                     capped =
-                        { blank
-                            | caps = [ "draft/read-marker" ]
-                            , channels = Dict.singleton "#c" (shellOf "#c" 1 -1)
-                        }
+                        Tuple.first
+                            (feed
+                                { blank | caps = [ "draft/read-marker" ], channels = Dict.singleton "#c" (shellOf "#c" 0 -1) }
+                                "@time=1970-01-01T00:00:01.000Z :bob!u@h PRIVMSG #c :one"
+                            )
 
                     ( marked, out2 ) =
                         update ComposerSend { capped | activeChannel = Just "#c", composer = "/markread" }
@@ -12711,7 +13858,7 @@ suite =
         , test "slash registry resolves names aliases and opers" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Expect.equal 59 (List.length slashCommands)
+                    [ \_ -> Expect.equal 66 (List.length slashCommands)
                     , \_ -> Expect.equal (Just "Join a room.") (Maybe.map .description (findSlashCommand "join"))
                     , \_ -> Expect.equal (Just "modex") (Maybe.map .name (findSlashCommand "modex"))
                     , \_ -> Expect.equal (Just "import") (Maybe.map .name (findSlashCommand "import"))
@@ -13879,7 +15026,7 @@ suite =
                     , \_ -> Expect.equal [ False ] (List.map .pending rows)
                     , \_ -> Expect.equal (Just "hi dave") (Maybe.andThen .plaintext (List.head rows))
                     , \_ -> Expect.equal Dict.empty m4.pendingLabels
-                    , \_ -> Expect.equal (Just [ "e1" ]) (Dict.get "dave" m4.seenMsgids)
+                    , \_ -> Expect.equal (Just [ "e1" ]) (Maybe.map SeenMessageIds.toList (Dict.get "dave" m4.seenMsgids))
                     , \_ -> Expect.equal [] (List.filter (not << String.isEmpty) (List.map sendLineText out4))
                     ]
                     ()
@@ -16420,6 +17567,52 @@ suite =
                         ( admitted, _ ) =
                             update (RuntimeDomainResultReceived result) early
 
+                        rejection =
+                            { clientIntentId = requestText
+                            , ownerRef = testRuntimeOwner.ownerRef
+                            , accountGeneration = testRuntimeOwner.accountGeneration
+                            , connectionGeneration = testRuntimeOwner.connectionGeneration
+                            }
+
+                        ( admittedBeforeRejection, _ ) =
+                            update (RuntimeDomainResultReceived result) base
+
+                        ( rejected, _ ) =
+                            update (RuntimeSendRejected rejection) admittedBeforeRejection
+
+                        ( stale, _ ) =
+                            update (RuntimeSendRejected { rejection | connectionGeneration = rejection.connectionGeneration + 1 }) admittedBeforeRejection
+
+                        ( earlyRejection, _ ) =
+                            update (RuntimeSendRejected rejection) base
+
+                        ( settledEarlyRejection, _ ) =
+                            update (RuntimeDomainResultReceived result) earlyRejection
+
+                        unconfirmedResult =
+                            RuntimeDomainResultReceived { result | status = RuntimeDomain.Unknown }
+
+                        ( unconfirmed, _ ) =
+                            update unconfirmedResult base
+
+                        ( partial, _ ) =
+                            update (RuntimeDomainResultReceived { result | status = RuntimeDomain.Unknown, completionScope = "local" }) base
+
+                        ( newer, _ ) =
+                            update unconfirmedResult { base | composer = "new draft", composerDraftVersions = Dict.singleton "#c" 3 }
+
+                        ( queuedOffline, _ ) =
+                            update (RuntimeDomainResultReceived { result | status = RuntimeDomain.Accepted, completionScope = "local" }) base
+
+                        ( dispatchedOffline, _ ) =
+                            update (RuntimeSendUnconfirmed rejection) queuedOffline
+
+                        ( dispatchedEarly, _ ) =
+                            update (RuntimeSendUnconfirmed rejection) base
+
+                        ( settledEarlyUnconfirmed, _ ) =
+                            update (RuntimeDomainResultReceived { result | status = RuntimeDomain.Accepted, completionScope = "local" }) dispatchedEarly
+
                         rows =
                             Maybe.withDefault [] (Maybe.map .messages (Dict.get "#c" admitted.channels))
                     in
@@ -16429,6 +17622,23 @@ suite =
                         , \_ -> Expect.equal True (List.all (\row -> row.outboxId == Nothing) rows)
                         , \_ -> Expect.equal [] admitted.sendAcceptedEarly
                         , \_ -> Expect.equal [] (List.map .id admitted.outbox)
+                        , \_ -> Expect.equal [ "hello" ] (channelBodies stale)
+                        , \_ -> Expect.equal [] (channelBodies rejected)
+                        , \_ -> Expect.equal [ "Message not delivered" ] (List.map .title rejected.toasts)
+                        , \_ -> Expect.equal [] (channelBodies settledEarlyRejection)
+                        , \_ -> Expect.equal "hello" settledEarlyRejection.composer
+                        , \_ -> Expect.equal [] settledEarlyRejection.sendRejectedEarly
+                        , \_ -> Expect.equal [] (channelBodies unconfirmed)
+                        , \_ -> Expect.equal "" unconfirmed.composer
+                        , \_ -> Expect.equal (Just "Delivery outcome unknown. Check the conversation before sending this message again.") unconfirmed.composerError
+                        , \_ -> Expect.equal "hello" partial.composer
+                        , \_ -> Expect.equal "new draft" newer.composer
+                        , \_ -> Expect.equal [ "hello" ] (channelBodies queuedOffline)
+                        , \_ -> Expect.equal [] (channelBodies dispatchedOffline)
+                        , \_ -> Expect.equal [ "Delivery outcome unknown" ] (List.map .title dispatchedOffline.toasts)
+                        , \_ -> Expect.equal [] (channelBodies settledEarlyUnconfirmed)
+                        , \_ -> Expect.equal "" settledEarlyUnconfirmed.composer
+                        , \_ -> Expect.equal unconfirmed.composerError settledEarlyUnconfirmed.composerError
                         ]
                         ()
             , test "cancel and dispatch stop typing" <|
@@ -18959,7 +20169,7 @@ suite =
                                 (List.map (\c -> Maybe.map .phase (recentNamesBurst welcomed c)) [ "#c", "#d" ])
                         ]
                         ()
-            , test "001 storm is suppressed by session-sync and skips DM shells" <|
+            , test "session-sync suppresses account rejoin but fresh guests still rejoin their rooms" <|
                 \_ ->
                     let
                         step acc line =
@@ -18982,10 +20192,10 @@ suite =
                                     rooms
 
                         ( synced, syncedOuts ) =
-                            feed { rooms | caps = [ "onyx/session-sync" ] } ":irc.example 001 me :welcome"
+                            feed { rooms | accountName = Just "me", caps = [ "onyx/session-sync" ] } ":irc.example 001 me :welcome"
 
                         ( _, dmOuts ) =
-                            feed dmmed ":irc.example 001 me :welcome"
+                            feed { dmmed | caps = [ "onyx/session-sync" ] } ":irc.example 001 me :welcome"
 
                         ( _, freshOuts ) =
                             feed blank ":irc.example 001 me :welcome"
@@ -23005,7 +24215,7 @@ suite =
                                     )
                                     (runtimeActions (registrationOut ++ authenticationOut))
                                 )
-                        , \_ -> Expect.equal False (List.member SessionTokenIssueRequested (registrationOut ++ authenticationOut))
+                        , \_ -> Expect.equal True (List.member SessionTokenIssueRequested (registrationOut ++ authenticationOut))
                         , \_ -> Expect.equal Nothing authenticated.sessionRecoveryView
                         ]
                         ()
@@ -23216,6 +24426,39 @@ suite =
                         , \_ -> Expect.equal (Set.singleton "#new") renamed.historyExhausted
                         , \_ -> Expect.equal (Dict.singleton "#new" (Dict.singleton "topic" "hi")) renamed.props.channelProps
                         , \_ -> Expect.equal [ [ { channel = "#new", level = "mentions" } ] ] notifySaves
+                        ]
+                        ()
+            , test "rename keeps recent message identities with the room" <|
+                \_ ->
+                    let
+                        joined =
+                            liveRoom "me" "#old"
+
+                        ( first, _ ) =
+                            feed joined "@msgid=first :alice!u@h PRIVMSG #old :Original text"
+
+                        staged =
+                            { first
+                                | seenMsgids =
+                                    Dict.insert "#new" (SeenMessageIds.remember "new-message" SeenMessageIds.empty) first.seenMsgids
+                            }
+
+                        ( renamed, _ ) =
+                            feed staged ":alice!u@h RENAME #old #new"
+
+                        ( replayed, _ ) =
+                            feed renamed "@msgid=first :alice!u@h PRIVMSG #new :Replay must not replace the original"
+
+                        ( delivered, _ ) =
+                            feed replayed "@msgid=new-message :alice!u@h PRIVMSG #new :Fresh text"
+
+                        identified =
+                            dmMessages delivered "#new"
+                                |> List.filterMap (\row -> Maybe.map (\id -> ( id, row.body )) row.msgid)
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ ( "new-message", "Fresh text" ), ( "first", "Original text" ) ] identified
+                        , \_ -> Expect.equal Nothing (Dict.get "#old" delivered.seenMsgids)
                         ]
                         ()
             , test "rename refuses malformed or unknown rooms" <|
@@ -27355,30 +28598,30 @@ suite =
                     in
                     Expect.equal (Just [ "VOICE" ])
                         (Dict.get "#c,bob" closed.modexModes)
-            , test "SearchHotkey opens a closed panel bare" <|
+            , test "SearchHotkey opens the panel without editing the draft" <|
                 \_ ->
                     let
-                        ( opened, _ ) =
-                            update SearchHotkey { blank | searchOpen = False, composer = "draft" }
+                        ( opened, out ) =
+                            update SearchHotkey { blank | activeChannel = Just "#c", composer = "draft" }
                     in
                     Expect.all
                         [ \_ -> Expect.equal True opened.searchOpen
-                        , \_ -> Expect.equal "" opened.composer
+                        , \_ -> Expect.equal "draft" opened.composer
+                        , \_ -> Expect.equal [ FocusElement "onyx-message-search-input" ] out
                         ]
                         ()
-            , test "SearchHotkey leaves an open panel and its query alone" <|
+            , test "SearchHotkey refocuses the open panel and preserves its query" <|
                 \_ ->
                     let
                         before =
-                            { blank | searchOpen = True, searchQuery = "needle" }
+                            { blank | activeChannel = Just "#c", searchOpen = True, searchQuery = "needle" }
 
                         ( kept, out ) =
                             update SearchHotkey before
                     in
                     Expect.all
-                        [ \_ -> Expect.equal True kept.searchOpen
-                        , \_ -> Expect.equal "needle" kept.searchQuery
-                        , \_ -> Expect.equal [] out
+                        [ \_ -> Expect.equal before kept
+                        , \_ -> Expect.equal [ FocusElement "onyx-message-search-input" ] out
                         ]
                         ()
             , test "/modex sends a bare query, defaulting to the room" <|
@@ -27398,6 +28641,66 @@ suite =
                         , \_ -> Expect.equal [ "MODEX #c" ] (sendLines currentOut)
                         , \_ -> Expect.equal [] (sendLines badOut)
                         , \_ -> Expect.equal [ "Named modes" ] (List.map .title bad.toasts)
+                        ]
+                        ()
+            , test "/ircx and /diag send typed IRCX v2 lines; unknown subcommands refuse" <|
+                \_ ->
+                    let
+                        ( _, capsOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/ircx caps" }
+
+                        ( _, inspectOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/ircx inspect #c" }
+
+                        ( bad, badOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/ircx frobnicate" }
+
+                        ( _, diagOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/diag latency" }
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ "IRCX CAPS\r\n" ] (sendLines capsOut)
+                        , \_ -> Expect.equal [ "IRCX INSPECT #c\r\n" ] (sendLines inspectOut)
+                        , \_ -> Expect.equal [] (sendLines badOut)
+                        , \_ -> Expect.equal [ "Server command" ] (List.map .title bad.toasts)
+                        , \_ -> Expect.equal [ "DIAG LATENCY\r\n" ] (sendLines diagOut)
+                        ]
+                        ()
+            , test "/media sends a typed SFU advisor line for the room" <|
+                \_ ->
+                    let
+                        ( _, healthOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/media health" }
+
+                        ( _, statsOut ) =
+                            update ComposerSend { blank | activeChannel = Just "#c", composer = "/media stats #team" }
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ "MEDIA HEALTH #c\r\n" ] (sendLines healthOut)
+                        , \_ -> Expect.equal [ "MEDIA STATS #team\r\n" ] (sendLines statsOut)
+                        ]
+                        ()
+            , test "EVENT list numerics track subscriptions" <|
+                \_ ->
+                    let
+                        ( m1, _ ) =
+                            feed blank ":s 808 me"
+
+                        ( m2, _ ) =
+                            feed m1 ":s 809 me MEDIA *"
+
+                        ( m3, _ ) =
+                            feed m2 ":s 809 me KILL"
+
+                        ( m4, _ ) =
+                            feed m3 ":s 810 me"
+
+                        ( m5, _ ) =
+                            feed m4 ":s 807 me MEDIA *"
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ "MEDIA *", "KILL" ] m4.eventSubscriptions
+                        , \_ -> Expect.equal [ "KILL" ] m5.eventSubscriptions
                         ]
                         ()
             ]
@@ -28152,7 +29455,7 @@ suite =
                         , \_ -> Expect.equal Dict.empty settled.pendingLabels
                         , \_ -> Expect.equal Dict.empty settled.uncertainLabels
                         , \_ -> Expect.equal [ False, False ] (List.map (isDeliveryUnknown settled) (dmMessages settled "#c"))
-                        , \_ -> Expect.equal (Just [ "echo-one", "echo-two" ]) (Maybe.map List.sort (Dict.get "#c" settled.seenMsgids))
+                        , \_ -> Expect.equal (Just [ "echo-one", "echo-two" ]) (Maybe.map (SeenMessageIds.toList >> List.sort) (Dict.get "#c" settled.seenMsgids))
                         , \_ -> Expect.equal [] (List.filter (String.contains "PRIVMSG") (sendLines out))
                         ]
                         ()

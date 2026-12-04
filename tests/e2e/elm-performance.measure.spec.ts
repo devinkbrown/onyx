@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test, type Browser } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { DISK_TARGETS, FIXED_EPOCH, PER_TARGET, ROSTER_COUNT, ROOM_COUNT, SEED, installWire, joinConfiguredRooms, seedOwnedRows, signInFixtureAccount } from '../../elm/tools/perf/fixtures';
 import { record } from '../../elm/tools/perf/receipt';
@@ -15,18 +15,86 @@ const checkpoint = (mode: 'desktop' | 'mobile', phase: string) => {
   process.stdout.write(`PERF-CHECKPOINT ${JSON.stringify({ mode, phase })}\n`);
 };
 
-async function withPersistenceSettlementGuard<T>(promise: Promise<T>, guardMs: number, messageId: string): Promise<T> {
+async function withObservationWatchdog<T>(promise: Promise<T>, guardMs: number, description: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`persistence observation did not return within ${guardMs}ms for ${messageId}`)), guardMs);
+        timer = setTimeout(() => reject(new Error(`${description} did not return within ${guardMs}ms`)), guardMs);
       }),
     ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+type RenderedCohort = {
+  status: 'ready' | 'timeout' | 'duplicate' | 'detached';
+  elapsedMs: number;
+  loaded: number;
+  rendered: number;
+  latestRow: string | null;
+  markerAtTail: boolean;
+  readingEarlier: boolean;
+};
+
+async function observeRenderedCohort(
+  page: Page, mode: 'desktop' | 'mobile', cycle: number, index: number, offer: () => void,
+) {
+  const expected = `fixture event cycle ${cycle} item ${index}`;
+  const trace = mode === 'mobile' && Boolean(process.env.ONYX_ELM_PERF_TRACE) && cycle >= 3;
+  await page.evaluate(({ expected, guardMs, traceMark }) => {
+    const owner = window as Window & { __perfRenderedCohort?: Promise<RenderedCohort> };
+    const pane = document.querySelector('.onyx-thread-pane[data-conversation="#perf-0"]');
+    if (!pane || owner.__perfRenderedCohort) throw new Error('replay transcript is not ready for a cohort');
+    const started = performance.now();
+    if (traceMark) performance.mark(`${traceMark}:armed`);
+    owner.__perfRenderedCohort = new Promise<RenderedCohort>(resolve => {
+      const latestRow = () => pane.querySelector('.onyx-thread')?.lastElementChild;
+      const markerMatches = (row: Element | null | undefined) => row?.querySelector('.onyx-body')?.textContent === expected;
+      const finish = (status: RenderedCohort['status']) => {
+        observer.disconnect();
+        clearTimeout(deadline);
+        const latest = latestRow();
+        if (traceMark) performance.mark(`${traceMark}:${status}`);
+        resolve({
+          status,
+          elapsedMs: performance.now() - started,
+          loaded: Number(pane.getAttribute('data-loaded-message-count')),
+          rendered: pane.querySelectorAll('.onyx-thread > [data-message-id]').length,
+          latestRow: latest?.getAttribute('data-message-id') ?? null,
+          markerAtTail: markerMatches(latest),
+          readingEarlier: pane.querySelector('.onyx-latest') !== null || document.querySelector('.onyx-reading-bar') !== null,
+        });
+      };
+      const check = () => {
+        if (!pane.isConnected) { finish('detached'); return; }
+        if (performance.now() - started >= guardMs) { finish('timeout'); return; }
+        if (!markerMatches(latestRow())) return;
+        const matches = Array.from(pane.querySelectorAll('.onyx-thread > [data-message-id] .onyx-body'))
+          .filter(body => body.textContent === expected).length;
+        finish(matches === 1 ? 'ready' : 'duplicate');
+      };
+      const observer = new MutationObserver(check);
+      const deadline = window.setTimeout(() => finish(pane.isConnected ? 'timeout' : 'detached'), guardMs);
+      observer.observe(pane, { childList: true, subtree: true, characterData: true });
+      check();
+    });
+  }, { expected, guardMs: INGESTION_COHORT_TIMEOUT_MS, traceMark: trace ? `replay:${cycle}:cohort:${index + 1}` : null });
+  offer();
+  const result = await withObservationWatchdog(page.evaluate(async () => {
+    const owner = window as Window & { __perfRenderedCohort?: Promise<RenderedCohort> };
+    const pending = owner.__perfRenderedCohort;
+    if (!pending) throw new Error('replay cohort observer was not armed');
+    try { return await pending; }
+    finally { delete owner.__perfRenderedCohort; }
+  }), INGESTION_COHORT_TIMEOUT_MS + 5_000, `render observation for ${expected}`);
+  if (result.status !== 'ready') {
+    process.stdout.write(`PERF-COHORT-FAILURE ${JSON.stringify({ mode, cycle, offered: index + 1, state: result })}\n`);
+    throw new Error(`rendered replay checkpoint failed for ${expected} (${result.status})`);
+  }
+  return result.loaded;
 }
 
 async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
@@ -282,8 +350,8 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
     for (let cycle = 0; cycle < 5; cycle++) {
       // Diagnostic only: ONYX_ELM_PERF_TRACE=<dir> records a Chromium timeline per lane to attribute long tasks.
       const traceDir = process.env.ONYX_ELM_PERF_TRACE;
-      if (traceDir && mode === 'mobile' && cycle === 3) await browser.startTracing(page, { path: `${traceDir}/${mode}.json`, categories: ['toplevel', 'devtools.timeline', 'v8'] });
-            const start = await page.evaluate(() => performance.now());
+      if (traceDir && mode === 'mobile' && cycle === 3) await browser.startTracing(page, { path: `${traceDir}/${mode}.json`, categories: ['toplevel', 'devtools.timeline', 'v8', 'blink.user_timing'] });
+      const start = await page.evaluate(() => performance.now());
       if (cpuProfileDiagnostic && cycle === 0) {
         let profilerEnabled = false;
         let profilerStarted = false;
@@ -315,25 +383,22 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
         }
         test.skip(true, `CPU profiling adds runtime overhead; the first-${cpuProfileCohort} diagnostic profile is not a performance acceptance measurement.`);
         return;
-      } else {
-        for (let index = 0; index < 500; index++) {
+      }
+      const offer = (from: number, to: number) => {
+        for (let index = from; index < to; index++) {
           wire.serverMessage('#perf-0', `evt-${cycle}-${index}`, `fixture event cycle ${cycle} item ${index}`, FIXED_EPOCH + 1_000_000 + cycle * 1_000 + index);
         }
-        await expect(page.getByText(`fixture event cycle ${cycle} item 499`, { exact: true })).toHaveCount(1, { timeout: INGESTION_COHORT_TIMEOUT_MS });
-      }
-      const loadedAfter500 = Number(await page.locator('[data-loaded-message-count]').getAttribute('data-loaded-message-count'));
+      };
+      const loadedAfter500 = await observeRenderedCohort(page, mode, cycle, 499, () => offer(0, 500));
       liveCohortCounts.push({ cycle, offered: 500, loaded: Number.isFinite(loadedAfter500) ? loadedAfter500 : null });
-      for (let index = 500; index < 1000; index++) {
-        wire.serverMessage('#perf-0', `evt-${cycle}-${index}`, `fixture event cycle ${cycle} item ${index}`, FIXED_EPOCH + 1_000_000 + cycle * 1_000 + index);
-      }
-      await expect(page.getByText(`fixture event cycle ${cycle} item 999`, { exact: true })).toHaveCount(1, { timeout: INGESTION_COHORT_TIMEOUT_MS });
-      const loadedAfter1000 = Number(await page.locator('[data-loaded-message-count]').getAttribute('data-loaded-message-count'));
+      const loadedAfter1000 = await observeRenderedCohort(page, mode, cycle, 999, () => offer(500, 1000));
       liveCohortCounts.push({ cycle, offered: 1000, loaded: Number.isFinite(loadedAfter1000) ? loadedAfter1000 : null });
       const persistenceMessageId = `evt-${cycle}-999`;
       const expectedOwnerKey = JSON.stringify([`custom:wss://perf.measure.${mode}.test/ws`, 'account', 'perfaccount']);
       const targetKey = JSON.stringify([`custom:wss://perf.measure.${mode}.test/ws`, 'rfc1459', '#perf-0']);
-      const sample: any = await withPersistenceSettlementGuard(page.evaluate(async ({ start, heapSupported, ownerKey, targetKey, messageId, target, guardMs }) => {
+      const sample: any = await withObservationWatchdog(page.evaluate(async ({ start, heapSupported, ownerKey, targetKey, messageId, target, guardMs, traceMark }) => {
         const persistenceStartedAt = performance.now();
+        if (traceMark) performance.mark(`${traceMark}:start`);
         const observer = (window as any).__perfVaultDrain;
         if (!observer || typeof observer.waitForSettlement !== 'function') {
           return { persistenceReady: false, persistenceStatus: 'observer-unavailable', persistenceGuardExpired: true,
@@ -370,6 +435,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
           const durableMessagePresent = retained.some(item => item?.row?.messageId === messageId);
           const latestCallUnchanged = finalDrain.callId === settlement.callId;
           const persistenceReady = durableMessagePresent && retained.length <= 400 && finalDrain.ready && latestCallUnchanged;
+          if (traceMark) performance.mark(`${traceMark}:${persistenceReady ? 'ready' : 'failed'}`);
           return {
             persistenceReady,
             persistenceStatus: settlement.status,
@@ -399,8 +465,8 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
         } finally {
           idb.close();
         }
-      }, { start, heapSupported, ownerKey: expectedOwnerKey, targetKey, messageId: persistenceMessageId, target: '#perf-0', guardMs: PERSISTENCE_SETTLEMENT_GUARD_MS }),
-      PERSISTENCE_EVALUATE_WATCHDOG_MS, persistenceMessageId);
+      }, { start, heapSupported, ownerKey: expectedOwnerKey, targetKey, messageId: persistenceMessageId, target: '#perf-0', guardMs: PERSISTENCE_SETTLEMENT_GUARD_MS, traceMark: traceDir && mode === 'mobile' && cycle >= 3 ? `replay:${cycle}:persistence` : null }),
+      PERSISTENCE_EVALUATE_WATCHDOG_MS, `persistence observation for ${persistenceMessageId}`);
       if (!sample.persistenceReady) {
         throw new Error(`persistence completion evidence failed for ${persistenceMessageId}: ${JSON.stringify({
           status: sample.persistenceStatus ?? null,

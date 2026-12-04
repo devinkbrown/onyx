@@ -9,7 +9,7 @@ import { createTransportOwner } from './transport-owner';
 describe('Cadence private Event Spine adapter', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('delivers tagged structured MACKEY and record events to the private engine handler only', () => {
+  it('scopes call identity and delivers tagged MACKEY and record events privately', async () => {
     const owner: OwnerSnapshot = {
       networkId: makeNetworkId('fixture-network')!, accountId: 'alice' as OwnerSnapshot['accountId'],
       accountGeneration: makeAccountGeneration(1)!, connectionGeneration: makeConnectionGeneration(1)!,
@@ -56,10 +56,19 @@ describe('Cadence private Event Spine adapter', () => {
     const callbacks: CadenceMediaCallbacks = {
       onCallState() {}, onPeerLeft() {}, onLocalStream() {}, onError() {},
     };
+    const getPublicIdentity = vi.fn<MediaIdentityAdapter['getPublicIdentity']>().mockResolvedValue(null);
     const identity: MediaIdentityAdapter = {
-      async getPublicIdentity() { return null; }, async signHandshake() { return null; }, async signFrame() { return null; }, async verifyPeerBinding() { return null; },
+      getPublicIdentity, async signHandshake() { return null; }, async signFrame() { return null; }, async verifyPeerBinding() { return null; },
     };
-    mediaAdapter.createEngine(owner, callbacks, identity, () => null);
+    const requestId = makeRequestId('abcdefghijklmnopqrstuv')!;
+    const room = makeConversationId('#room')!;
+    const engine = mediaAdapter.createEngine(owner, callbacks, identity, (conversationId, callRef) => ({ owner, conversationId, callRef, requestId }));
+    for (const join of [engine.joinVoice, engine.joinVideo]) {
+      await expect(join.call(engine, room)).rejects.toThrow('Scoped media identity unavailable');
+      expect(getPublicIdentity).toHaveBeenLastCalledWith({ owner, requestId, conversationId: room, callRef: expect.any(String) });
+      expect(getPublicIdentity.mock.lastCall?.[0].callRef).not.toBe('call-reference-0123456789');
+      expect(engine.getCallState().callState).toBe('idle');
+    }
     const sentBeforeEngineRoster = sentLines.length;
     expect(engineClient!.sendRaw('MEDIA', 'ROSTER', '#room')).toBe(false);
     expect(sentLines).toHaveLength(sentBeforeEngineRoster);

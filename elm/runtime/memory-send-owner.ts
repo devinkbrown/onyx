@@ -4,8 +4,9 @@
  */
 import type { ConversationId, MessageId, OwnerSnapshot, RequestContext, RequestId, SendAdmission } from './contracts';
 import { makeMessageId, makeRequestId } from './contracts';
+import type { SendServerOutcome } from './send-acceptance-registry';
 
-export type MemorySendStatus = 'prepared' | 'transport-admitted' | 'server-accepted' | 'delivery-unknown' | 'blocked' | 'intent-conflict' | 'stale-owner';
+export type MemorySendStatus = 'prepared' | 'transport-admitted' | SendServerOutcome | 'delivery-unknown' | 'blocked' | 'intent-conflict' | 'stale-owner';
 export type MemorySendPolicy = {
   readonly owner: OwnerSnapshot;
   readonly targetKind: 'channel' | 'dm';
@@ -31,6 +32,7 @@ export type MemoryLivePlan = {
   readonly lines: readonly string[];
   readonly validationReceipt: symbol;
   readonly planHash: string;
+  readonly serverOutcomeUnavailable?: true;
 };
 export type MemorySendSummary = {
   readonly recordId: string;
@@ -42,7 +44,7 @@ export type MemorySendSummary = {
   readonly status: MemorySendStatus;
   readonly durability: 'volatile';
 };
-export type MemorySendResult = MemorySendSummary & { readonly reason: 'offline' | 'policy' | 'invalid' | 'capacity' | 'stale-owner' | 'intent-conflict' | 'delivery-unknown' | null };
+export type MemorySendResult = MemorySendSummary & { readonly reason: 'offline' | 'policy' | 'invalid' | 'capacity' | 'stale-owner' | 'intent-conflict' | 'delivery-unknown' | 'server-outcome-unavailable' | null };
 export interface MemorySendOwnerDeps {
   readonly ownerSnapshot: () => OwnerSnapshot;
   readonly isCurrent: (owner: OwnerSnapshot) => boolean;
@@ -52,7 +54,7 @@ export interface MemorySendOwnerDeps {
   readonly validatePreparedPlan: (input: { readonly context: RequestContext; readonly recordId: string; readonly intent: MemoryChatIntent; readonly policy: MemorySendPolicy; readonly plan: MemoryLivePlan }) => boolean;
   /** Must register the private acceptance attempt before synchronously admitting lines. */
   readonly sendLineGroup: (input: { readonly context: RequestContext; readonly recordId: string; readonly claimNonce: string; readonly intent: MemoryChatIntent; readonly policy: MemorySendPolicy; readonly plan: MemoryLivePlan }) => readonly SendAdmission[];
-  readonly verifyAcceptanceProof: (proofRef: symbol, context: RequestContext, recordId: string, clientIntentId: RequestId) => boolean;
+  readonly verifyAcceptanceProof: (proofRef: symbol, context: RequestContext, recordId: string, clientIntentId: RequestId, outcome: SendServerOutcome) => boolean;
   readonly onObservation: (result: MemorySendResult) => void;
   readonly now: () => number;
 }
@@ -145,7 +147,8 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
   function prune(bucket: Bucket): void {
     while (bucket.entries.size > MAX_SUMMARIES) {
       const terminal = [...bucket.entries.values()].find((entry) => entry.status !== 'prepared'
-        && entry.status !== 'transport-admitted' && entry.status !== 'delivery-unknown');
+        && entry.status !== 'transport-admitted'
+        && (entry.status !== 'delivery-unknown' || entry.reason === 'server-outcome-unavailable'));
       if (!terminal) return;
       bucket.entries.delete(terminal.recordId); bucket.byIntent.delete(terminal.intent.clientIntentId); terminal.digest?.fill(0);
     }
@@ -182,7 +185,8 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
         digest.fill(0);
         return matches ? publish(previous) : { ...result(previous), status: 'intent-conflict', reason: 'intent-conflict' };
       }
-      const activeCount = [...bucket.entries.values()].filter((entry) => entry.status === 'prepared' || entry.status === 'transport-admitted' || entry.status === 'delivery-unknown').length;
+      const activeCount = [...bucket.entries.values()].filter((entry) => entry.status === 'prepared' || entry.status === 'transport-admitted'
+        || entry.status === 'delivery-unknown' && entry.reason !== 'server-outcome-unavailable').length;
       if (activeCount >= MAX_ACTIVE || bucket.bodyBytes + intent.body.byteLength > MAX_OWNER_BODY_BYTES) {
         return { recordId: '', clientIntentId: intent.clientIntentId, conversationId: intent.conversationId, messageKind: intent.messageKind,
           replyTo: intent.replyTo, audiencePrefix: intent.audiencePrefix, status: 'blocked', durability: 'volatile', reason: 'capacity' };
@@ -246,7 +250,7 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
         // A synchronous acceptance event may arrive from inside the fenced
         // group sender. Its private receipt is stronger evidence than the
         // transport callback's return value and must remain monotonic.
-        if (entry.status === 'server-accepted') return publish(entry);
+        if (entry.status === 'server-accepted' || entry.status === 'server-rejected') return publish(entry);
         const admitted = admissions.filter((value) => value.kind === 'transport-admitted').length;
         const unknown = admissions.some((value) => value.kind === 'unknown');
         const blocked = admissions.some((value) => value.kind === 'blocked');
@@ -254,7 +258,10 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
           entry.status = 'delivery-unknown'; entry.reason = 'delivery-unknown'; releaseBody(bucket, entry); return publish(entry);
         }
         if (admitted === lines.length && lines.length > 0) {
-          entry.status = 'transport-admitted'; entry.reason = null; releaseBody(bucket, entry); return publish(entry);
+          entry.status = plan.serverOutcomeUnavailable ? 'delivery-unknown' : 'transport-admitted';
+          entry.reason = plan.serverOutcomeUnavailable ? 'server-outcome-unavailable' : null;
+          releaseBody(bucket, entry);
+          return publish(entry);
         }
         const firstBlocked = admissions.find((value): value is Extract<SendAdmission, { kind: 'blocked' }> => value.kind === 'blocked');
         entry.status = 'blocked'; entry.reason = firstBlocked?.reason === 'owner-changed' ? 'stale-owner'
@@ -269,19 +276,19 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
         prune(bucket);
       }
     },
-    async reconcileAccepted(input: { readonly context: RequestContext; readonly recordId: string; readonly proofRef: symbol }): Promise<MemorySendResult> {
+    async reconcileSendOutcome(input: { readonly context: RequestContext; readonly recordId: string; readonly proofRef: symbol }, outcome: SendServerOutcome = 'server-accepted'): Promise<MemorySendResult> {
       const bucket = owners.get(ownerKey(input.context.owner)); const entry = bucket?.entries.get(input.recordId);
       if (!entry) return { recordId: input.recordId, clientIntentId: '' as RequestId, conversationId: '' as ConversationId,
         messageKind: 'message', replyTo: null, audiencePrefix: null, status: 'blocked', durability: 'volatile', reason: 'invalid' };
       if (!bucket || !entryCurrent(bucket, entry) || !sameOwner(entry.owner, input.context.owner)) return staleResult(entry);
-      if (entry.status === 'server-accepted') return publish(entry);
+      if (entry.status === 'server-accepted' || entry.status === 'server-rejected') return publish(entry);
       if (entry.status !== 'transport-admitted' && entry.status !== 'delivery-unknown'
         && !(entry.status === 'prepared' && entry.admissionInProgress)) return publish(entry);
-      try { if (!deps.verifyAcceptanceProof(input.proofRef, input.context, entry.recordId, entry.intent.clientIntentId)) return entryCurrent(bucket, entry) ? publish(entry) : staleResult(entry); }
+      try { if (!deps.verifyAcceptanceProof(input.proofRef, input.context, entry.recordId, entry.intent.clientIntentId, outcome)) return entryCurrent(bucket, entry) ? publish(entry) : staleResult(entry); }
       catch { return entryCurrent(bucket, entry) ? publish(entry) : staleResult(entry); }
       if (!entryCurrent(bucket, entry)) return staleResult(entry);
       if (!current(input.context)) { entry.status = 'delivery-unknown'; entry.reason = 'delivery-unknown'; return publish(entry); }
-      entry.status = 'server-accepted'; entry.reason = null;
+      entry.status = outcome; entry.reason = null;
       if (bucket) releaseBody(bucket, entry);
       return publish(entry);
     },

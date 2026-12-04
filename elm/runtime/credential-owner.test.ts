@@ -28,7 +28,7 @@ const owner = branded<OwnerSnapshot>(makeOwnerSnapshot({
 }));
 const issuer = branded(makeEndpointId('wss://irc.example/'));
 
-function harness() {
+function harness(trustedEndpoint = true) {
   let current = owner;
   let seq = 0;
   const values = new Map<string, string>();
@@ -43,6 +43,7 @@ function harness() {
     ownerSnapshot: () => current,
     isCurrent: (snapshot) => snapshot.ownerRef === current.ownerRef,
     issuerEndpoint: () => issuer,
+    isTrustedEndpoint: (endpoint) => trustedEndpoint && endpoint === issuer,
     randomRef: () => `ref_${String(++seq).padStart(20, '0')}`,
     now: () => 1000,
     emit: (state) => states.push(state),
@@ -69,6 +70,41 @@ function finishIssuance(h: ReturnType<typeof harness>, local: string, mesh?: str
 afterEach(() => vi.useRealTimers());
 
 describe('private credential owner (replacement for the retired OnyxPorts bearer store)', () => {
+  it('restores an in-memory credential only after reauthentication and mints a fresh reference', () => {
+    const h = harness(false);
+    const secret = 'srm2l.' + '1'.repeat(32) + '.' + '2'.repeat(32);
+    h.service.learnServerPrefix('irc.example', owner);
+    expect(h.service.issueBundle(owner, h.transport).kind).toBe('transport-admitted');
+    const barrier = h.sent.at(-1)!.slice('PING :'.length);
+    h.service.consumePrivateLine(`:irc.example NOTICE me :SESSION TOKEN ${secret}`, 'irc.example', owner);
+    h.service.consumePrivateLine(`:irc.example NOTICE me :SESSION MTOKEN srm2m.53524d02${'ab'.repeat(171)}.${'2'.repeat(32)}`, 'irc.example', owner);
+    h.service.consumePrivateLine(`:irc.example PONG :${barrier}`, 'irc.example', owner);
+    expect(h.service.state().credentials.map(item => item.credentialKind)).toEqual(['local-exact']);
+    const oldRef = h.service.state().credentials[0]!.credentialRef;
+    h.service.detach(owner);
+
+    const guest = { ...owner, accountId: null, connectionGeneration: branded(makeConnectionGeneration(2)),
+      ownerRef: branded(makeOwnerRef('BBBBBBBBBBBBBBBBBBBBBB')) };
+    h.setCurrent(guest);
+    h.service.learnServerPrefix('irc.example', guest);
+    expect(h.service.state().credentials).toEqual([]);
+    h.service.retire(guest);
+
+    const proven = { ...guest, accountId: owner.accountId, accountGeneration: branded(makeAccountGeneration(2)),
+      ownerRef: branded(makeOwnerRef('CCCCCCCCCCCCCCCCCCCCCC')) };
+    h.setCurrent(proven);
+    h.service.learnServerPrefix('irc.example', proven);
+    expect(h.service.state().credentials).toHaveLength(1);
+    const [restored] = h.service.state().credentials;
+    expect(restored).toMatchObject({ credentialKind: 'local-exact', remembered: false });
+    expect(restored!.credentialRef).not.toBe(oldRef);
+    expect(h.service.resume(proven, oldRef, h.transport).kind).toBe('blocked');
+    expect(h.service.resume(proven, restored!.credentialRef, h.transport).kind).toBe('transport-admitted');
+    expect(h.sent.at(-1)).toBe(`SESSION RESUME ${secret}`);
+    expect(h.values.size).toBe(0);
+    h.service.dispose();
+  });
+
   it('expires a pending issuance as unknown after its bounded barrier timeout', () => {
     vi.useFakeTimers();
     const h = harness();

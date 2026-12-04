@@ -198,7 +198,7 @@ jobs:
           path: ${{ runner.temp }}/elm-home
           key: elm-0.19.1-${{ hashFiles('elm/elm.json') }}
       - run: bash elm/tools/vendor-elm-packages.sh
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install --with-deps chromium webkit
       - name: Select installed Chromium explicitly
         shell: bash
         run: echo "ONYX_CHROMIUM_EXECUTABLE=$(node -e 'const { chromium } = require("@playwright/test"); process.stdout.write(chromium.executablePath())')" >> "$GITHUB_ENV"
@@ -209,10 +209,24 @@ jobs:
           ROADMAP_BROWSER: Chromium mock
           ROADMAP_NETWORK: local mocked static server; no live Onyx Server
         run: node elm/tools/run-roadmap-checks.mjs chromium-mock
+      - name: Run WebKit invite, accessibility and worker update journeys
+        env:
+          ONYX_AUDIT_WEBKIT: '1'
+          ONYX_TEST_ARTIFACTS_ROOT: ${{ runner.temp }}/onyx-webkit
+        run: >-
+          pnpm test:e2e:elm:audit --project=webkit-iphone-13
+          -g 'a guest can join from an invite|a narrow invite|P1-4 |P1-21|skip link transfers focus|section links focus|message search shortcuts|short phone search|retained draft clearing|a waiting app update|an idle tab waits for a draft'
       - name: Preserve Chromium receipt
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: elm-mock-chromium-receipts
           path: /tmp/onyx-roadmap-receipts/*.json
+          if-no-files-found: warn
+      - name: Preserve WebKit report and failure traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: elm-mock-webkit-audit
+          path: ${{ runner.temp }}/onyx-webkit/elm-audit
           if-no-files-found: warn

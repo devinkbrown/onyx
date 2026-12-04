@@ -19,7 +19,7 @@ const SAFE_FAILURES = new Set([
   'history_targets_channel_missing', 'history_targets_row_invalid', 'history_unknown_selector_not_rejected', 'history_policy_value_mismatch',
   'history_policy_denial_missing', 'history_batch_open_timeout', 'history_batch_close_timeout', 'history_unknown_selector_timeout',
   'history_ircx_timeout', 'history_policy_value_timeout', 'history_policy_end_timeout', 'history_policy_denial_timeout',
-  'history_policy_join_timeout',
+  'history_policy_join_timeout', 'history_equal_time_boundary_omitted',
 ]);
 const safeFailureCode = (error) => SAFE_FAILURES.has(error?.message) ? error.message : 'assertion_failed';
 async function stageWait(promise, timeoutCode) {
@@ -605,6 +605,7 @@ export async function runSessionScenarios(nodes, children, topology, scenario, o
 
 export async function runHistoryScenarios(nodes, children, topology) {
   const client = new RawIrcClient(nodes[0].tlsPort, 'history-writer');
+  let browserFixture = null;
   try {
     await waitForTopology(nodes, children, topology);
     const historyCapabilities = 'message-tags server-time echo-message batch draft/chathistory';
@@ -618,6 +619,8 @@ export async function runHistoryScenarios(nodes, children, topology) {
       await client.waitFor((line) => line.includes(`PRIVMSG ${channel} :${prefix}${index}`), 10_000, start);
       await delay(120);
     }
+    // Keep the writer in the room until the browser has fetched both pages.
+    browserFixture = { channel, prefix, deniedChannel: "", close: () => client.close() };
     const latest = await historyBatch(client, `CHATHISTORY LATEST ${channel} * 20`, channel);
     if (latest.length !== 20) throw new Error('history_latest_page_incomplete');
     const latestIdentity = latest.map((line) => safeIdentity(line));
@@ -650,32 +653,107 @@ export async function runHistoryScenarios(nodes, children, topology) {
     if (!invalid.includes('INVALID_PARAMS') && !invalid.includes('INVALID_SUBCOMMAND')) throw new Error('history_unknown_selector_not_rejected');
     client.send('IRCX');
     await stageWait(client.waitFor((line) => line.includes(' 800 '), 8_000), 'history_ircx_timeout');
-    const policyStart = client.seen.length;
-    client.send(`PROP ${channel} history-policy :members`);
-    const property = await stageWait(client.waitFor((line) => line.includes(' 818 ')
-      && line.includes(` ${client.nick} ${channel} history-policy `), 8_000, policyStart), 'history_policy_value_timeout');
-    if (!property.includes(` history-policy :members`)) throw new Error('history_policy_value_mismatch');
-    await stageWait(client.waitFor((line) => line.includes(` 819 ${client.nick} ${channel} :End of properties`), 8_000, policyStart), 'history_policy_end_timeout');
+    const setPolicy = async (target, value) => {
+      const policyStart = client.seen.length;
+      client.send(`PROP ${target} history-policy :${value}`);
+      const property = await stageWait(client.waitFor((line) => line.includes(' 818 ')
+        && line.includes(` ${client.nick} ${target} history-policy `), 8_000, policyStart), 'history_policy_value_timeout');
+      if (!property.endsWith(` history-policy :${value}`)) throw new Error('history_policy_value_mismatch');
+      await stageWait(client.waitFor((line) => line.includes(` 819 ${client.nick} ${target} :End of properties`), 8_000, policyStart), 'history_policy_end_timeout');
+    };
+    await setPolicy(channel, 'members');
     const outsider = new RawIrcClient(nodes[0].tlsPort, 'history-outsider');
     try {
-      await outsider.guest(`Outsider${random(3)}`, historyCapabilities);
-      const deniedStart = outsider.seen.length; outsider.send(`CHATHISTORY LATEST ${channel} * 10`);
+      await outsider.guest(`Outsider${random(3)}`, `${historyCapabilities} labeled-response standard-replies`);
+      const deniedStart = outsider.seen.length; outsider.send(`@label=history-lab-denial CHATHISTORY LATEST ${channel} * 10`);
       const denied = await stageWait(outsider.waitFor((line) => line.includes('FAIL CHATHISTORY '), 12_000, deniedStart), 'history_policy_denial_timeout');
-      if (!denied.includes('ACCESS_DENIED')) throw new Error('history_policy_denial_missing');
+      const refusal = parseIrcLine(denied);
+      if (refusal.params[1] !== 'ACCESS_DENIED' || refusal.params.length !== 3
+        || !denied.startsWith('@label=history-lab-denial ')) throw new Error('history_policy_denial_missing');
       outsider.send(`JOIN ${channel}`);
       await stageWait(outsider.waitFor((line) => line.includes(' 366 ') && line.includes(channel), 12_000), 'history_policy_join_timeout');
       await historyBatch(outsider, `CHATHISTORY LATEST ${channel} * 10`, channel);
     } finally { outsider.close(); }
-    return [
+    const deniedChannel = `#elm-lab-history-denied-${random(3)}`;
+    await client.join(deniedChannel);
+    await setPolicy(deniedChannel, 'opers');
+    browserFixture.deniedChannel = deniedChannel;
+    const equalTime = await historyEqualTimeBoundary(client);
+    return { browserFixture, cases: [
       ok('history', ['latest', 'before', 'around', 'overlap-dedupe', 'after', 'between', 'targets', 'unknown-selector', 'history-policy-denial'], latest.length + before.length + around.length + after.length + between.length + targetBatch.length + 3),
       blocked('history-rate-limit', ['history-rate-limit-denial']),
-      blocked('history-equal-time-boundary', ['equal-time-page-boundary']),
-    ];
+      equalTime,
+    ] };
   } catch (error) {
-    return [
+    return { browserFixture, cases: [
       fail('history', ['latest', 'before', 'around', 'overlap-dedupe', 'after', 'between', 'targets', 'unknown-selector', 'history-policy-denial'], safeFailureCode(error)),
       blocked('history-rate-limit', ['history-rate-limit-denial']),
       blocked('history-equal-time-boundary', ['equal-time-page-boundary']),
-    ];
-  } finally { client.close(); }
+    ] };
+  } finally { if (!browserFixture) client.close(); }
+}
+
+async function historyEqualTimeBoundary(client) {
+  const id = 'history-equal-time-boundary';
+  const scenarios = ['equal-time-page-boundary'];
+  let passed = 0;
+  try {
+    const room = `#elm-lab-history-ties-${random(3)}`;
+    await client.join(room);
+    // Small bursts of ordinary chat messages can receive the same server
+    // millisecond. Use replay itself to witness the tie, rather than infer
+    // one from how closely the test sent the lines.
+    const messages = 24;
+    for (let offset = 0; offset < messages; offset += 4) {
+      const start = client.seen.length;
+      for (let index = offset; index < offset + 4; index += 1) {
+        client.send(`PRIVMSG ${room} :history tie fixture ${index}`);
+      }
+      await client.waitFor((line) => {
+        const message = parseIrcLine(line);
+        return message.command === 'PRIVMSG' && message.params[0] === room
+          && message.params[1] === `history tie fixture ${offset + 3}`;
+      }, 10_000, start);
+      await delay(250);
+    }
+    const all = (await historyBatch(client, `CHATHISTORY LATEST ${room} * 40`, room)).map(safeIdentity);
+    if (all.length !== messages) throw new Error('history_latest_page_incomplete');
+    const split = all.findIndex((row, index) => index > 0 && row.time && row.time === all[index - 1]?.time);
+    if (split === -1) return blocked(id, scenarios);
+    passed += 1;
+
+    const firstPage = (await historyBatch(client, `CHATHISTORY LATEST ${room} * ${split}`, room)).map(safeIdentity);
+    const cursor = firstPage.at(-1)?.msgid;
+    if (!cursor || firstPage.length !== split || firstPage.some((row, index) => row.msgid !== all[index]?.msgid)) {
+      throw new Error('history_latest_order_invalid');
+    }
+    passed += 1;
+
+    const older = (await historyBatch(client, `CHATHISTORY BEFORE ${room} msgid=${cursor} 40`, room)).map(safeIdentity);
+    const tiedPeer = all[split]?.msgid;
+    if (!tiedPeer || !older.some((row) => row.msgid === tiedPeer)) throw new Error('history_equal_time_boundary_omitted');
+    const expected = all.slice(split);
+    if (older.length !== expected.length || older.some((row, index) => row.msgid !== expected[index]?.msgid)) {
+      throw new Error('history_latest_order_invalid');
+    }
+    passed += 1;
+
+    const newer = (await historyBatch(client, `CHATHISTORY AFTER ${room} msgid=${tiedPeer} 40`, room)).map(safeIdentity);
+    const expectedNewer = all.slice(0, split).reverse();
+    if (newer.length !== expectedNewer.length || newer.some((row, index) => row.msgid !== expectedNewer[index]?.msgid)) {
+      throw new Error('history_equal_time_boundary_omitted');
+    }
+    passed += 1;
+
+    const around = (await historyBatch(client, `CHATHISTORY AROUND ${room} msgid=${cursor} 1`, room)).map(safeIdentity);
+    if (around.length !== 1 || around[0].msgid !== cursor) throw new Error('history_equal_time_boundary_omitted');
+    passed += 1;
+
+    const start = split + 1 < all.length ? split - 1 : split - 2;
+    const between = (await historyBatch(client, `CHATHISTORY BETWEEN ${room} msgid=${all[start].msgid} msgid=${all[start + 2].msgid} 4`, room)).map(safeIdentity);
+    if (between.length !== 1 || between[0].msgid !== all[start + 1].msgid) throw new Error('history_equal_time_boundary_omitted');
+    return ok(id, scenarios, passed + 1);
+  } catch (error) {
+    return fail(id, scenarios, safeFailureCode(error), null, { executed: passed + 1, passed, failed: 1 });
+  }
 }

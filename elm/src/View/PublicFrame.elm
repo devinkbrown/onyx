@@ -7,6 +7,7 @@ module View.PublicFrame exposing
     , moreNav
     , normalisePath
     , primaryNav
+    , skipLink
     , trustLinks
     )
 
@@ -29,7 +30,7 @@ optional stateless masthead remains available for standalone rendering.
 
 import App exposing (Model, Msg(..))
 import Html exposing (Html, a, button, details, div, header, img, li, main_, nav, p, span, summary, text, ul)
-import Html.Attributes exposing (alt, attribute, class, classList, height, href, id, src, tabindex, width)
+import Html.Attributes exposing (alt, attribute, class, classList, height, href, id, src, tabindex, target, width)
 import Html.Events exposing (onClick)
 
 
@@ -238,7 +239,7 @@ footer currentPath exploreTitle =
                     [ img [ class "site-brand-mark", src "/brand/mark.png", width 28, height 28, alt "" ] []
                     , span [ class "site-brand-name" ] [ text "Onyx" ]
                     ]
-                , p [] [ text "Rooms, DMs, and voice calls for your people. Runs in your browser." ]
+                , p [] [ text "IRCv3 / IRCX client for Onyx Server. Runs in your browser." ]
                 , a [ class "site-foot-open", href "/app/" ] [ text "Open Onyx" ]
                 , p [ class "site-foot-legal" ]
                     [ text "Free and open source under AGPL-3.0. "
@@ -253,12 +254,20 @@ footer currentPath exploreTitle =
         ]
 
 
+{-| Let the browser focus the same-page landmark during fragment navigation.
+The explicit target bypasses Elm's link interception and its deferred focus.
+-}
+skipLink : String -> Html Msg
+skipLink mainId =
+    a [ class "site-skip", href ("#" ++ mainId), target "_self" ] [ text "Skip to content" ]
+
+
 {-| Shared document framing for public routes: skip link, masthead,
 optional context line, labelled main, route announcer, footer. -}
 frame : Model -> String -> String -> Maybe (Html Msg) -> List (Html Msg) -> Html Msg
 frame model currentPath mainLabel context children =
     div [ class "site-frame" ]
-        [ a [ class "site-skip", href "#site-main" ] [ text "Skip to content" ]
+        [ skipLink "site-main"
         , masthead (Just model.navMenuOpen) currentPath
         , case context of
             Just current ->

@@ -75,10 +75,10 @@ view model =
                 ++ [ feedTimeline model state stateKey ]
             )
         , nav [ class "r-wrap stats-view-nav", attribute "aria-label" "Stats sections" ]
-            [ a [ href "#network-overview" ] [ text "Network pulse" ]
-            , a [ href ("#" ++ Stats.inspectorId) ] [ text "Room inspector" ]
-            , a [ href "#room-comparison" ] [ text "Compare rooms" ]
-            , a [ href "#rooms" ] [ text "All rooms" ]
+            [ a [ href "#network-overview", Html.Attributes.target "_self" ] [ text "Network pulse" ]
+            , a [ href ("#" ++ Stats.inspectorId), Html.Attributes.target "_self" ] [ text "Room inspector" ]
+            , a [ href "#room-comparison", Html.Attributes.target "_self" ] [ text "Compare rooms" ]
+            , a [ href "#rooms", Html.Attributes.target "_self" ] [ text "All rooms" ]
             ]
         , overviewSection model state stateKey
         , inspectorSection model

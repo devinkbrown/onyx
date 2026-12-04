@@ -112,11 +112,11 @@ suite =
                     in
                     Expect.all
                         [ \_ -> Expect.equal "#general" (inviteHeadline card)
-                        , \_ -> Expect.equal "Choose a display name to walk in." (inviteWelcome card)
+                        , \_ -> Expect.equal "Choose a display name to join the room." (inviteWelcome card)
                         , \_ -> Expect.equal ("Join #general on " ++ network ++ ". release") (inviteDescription card)
                         , \_ ->
                             Expect.equal
-                                "Choose a display name, then pick a room once you are in."
+                                "This invite has no room. Choose a display name, then pick a room in Onyx."
                                 (inviteWelcome (cardOf []))
                         ]
                         ()

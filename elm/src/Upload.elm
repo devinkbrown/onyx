@@ -85,16 +85,18 @@ maxAttachmentFiles =
     5
 
 
-{-| Max bytes per file (mirrors `MAX_ATTACHMENT_BYTES`). -}
+{-| The upload service caps the entire multipart request at 10 MiB.
+Limit the file to 10 MB to leave room for the multipart headers.
+-}
 maxAttachmentBytes : Int
 maxAttachmentBytes =
-    26214400
+    10000000
 
 
 {-| Human cap label (mirrors `MAX_ATTACHMENT_SIZE_LABEL`). -}
 maxAttachmentSizeLabel : String
 maxAttachmentSizeLabel =
-    "25 MB"
+    "10 MB"
 
 
 {-| Count-cap copy (mirrors `ATTACHMENT_COUNT_CAP_COPY`). -}
@@ -254,7 +256,7 @@ type alias AttachmentCapDecision =
     }
 
 
-{-| Decide which staged files fit the 5-file / 25 MB caps
+{-| Decide which staged files fit the count and upload size limits
 (mirrors `planAttachmentAccept`: count-cap breaks with the count
 copy; oversize files are skipped with the size copy). -}
 planAttachmentAccept : List AttachmentCapInput -> Int -> AttachmentCapDecision
@@ -723,22 +725,31 @@ parseAttachmentLine line =
 extractAttachmentPresentation : String -> AttachmentPresentation
 extractAttachmentPresentation text =
     let
-        step line acc =
-            case parseAttachmentLine line of
-                Just parsed ->
-                    { acc | attachments = acc.attachments ++ [ parsed ] }
-
-                Nothing ->
-                    { acc | kept = acc.kept ++ [ line ] }
-
-        folded =
-            List.foldl step
-                { attachments = [], kept = [] }
-                (String.split "\n" (String.replace "\u{000D}\n" "\n" text))
+        normalized =
+            String.replace "\u{000D}\n" "\n" text
     in
-    { caption = String.trimRight (String.join "\n" folded.kept)
-    , attachments = folded.attachments
-    }
+    if String.contains "[file" normalized then
+        let
+            step line acc =
+                case parseAttachmentLine line of
+                    Just parsed ->
+                        { acc | attachments = parsed :: acc.attachments }
+
+                    Nothing ->
+                        { acc | kept = line :: acc.kept }
+
+            folded =
+                List.foldl step
+                    { attachments = [], kept = [] }
+                    (String.split "\n" normalized)
+        in
+        { caption = folded.kept |> List.reverse |> String.join "\n" |> String.trimRight
+        , attachments = List.reverse folded.attachments
+        }
+
+    else
+        { caption = String.trimRight normalized, attachments = [] }
+
 
 
 {-| Photo check over name + MIME (mirrors `isPhotoFile`). -}
@@ -2043,7 +2054,11 @@ stand-in for the oracle's `parseMessage` link tokens: whitespace
 split, http(s) prefix, surrounding punctuation trimmed). -}
 extractHttpUrls : String -> List String
 extractHttpUrls body =
-    List.filterMap cleanHttpWord (String.words body)
+    if String.contains "://" body then
+        List.filterMap cleanHttpWord (String.words body)
+
+    else
+        []
 
 
 cleanHttpWord : String -> Maybe String

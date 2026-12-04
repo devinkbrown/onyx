@@ -3,6 +3,7 @@ import { IDBObjectStore } from 'fake-indexeddb';
 import { createBrowserRuntime, resolveCameraPublication, type BrowserRuntimeConfig } from './bootstrap';
 import { makeConversationId } from './contracts';
 import { openVaultV5, OWNED_MESSAGES, OWNED_READ_ANCHORS } from './migrations';
+import { parseIRCMessage } from '../../src/lib/irc/parser';
 
 class FixtureWebSocket {
   static readonly CONNECTING = 0;
@@ -15,6 +16,7 @@ class FixtureWebSocket {
   static onSend: ((socket: FixtureWebSocket, line: string) => void) | null = null;
   static autoProp = true;
   readonly url: string;
+  readonly offeredProtocols: readonly string[];
   readonly protocol = 'text.ircv3.net';
   readonly bufferedAmount = 0;
   binaryType: BinaryType = 'arraybuffer';
@@ -23,7 +25,11 @@ class FixtureWebSocket {
   private readonly listeners = new Map<string, Set<(event: Event) => void>>();
   private welcomed = false;
 
-  constructor(url: string) { this.url = url; FixtureWebSocket.instances.push(this); }
+  constructor(url: string, protocols: readonly string[] = []) {
+    this.url = url;
+    this.offeredProtocols = protocols;
+    FixtureWebSocket.instances.push(this);
+  }
   addEventListener(type: string, listener: EventListenerOrEventListenerObject): void {
     const listeners = this.listeners.get(type) ?? new Set<(event: Event) => void>();
     listeners.add(typeof listener === 'function' ? listener as (event: Event) => void : event => listener.handleEvent(event));
@@ -121,6 +127,66 @@ describe('browser runtime domain envelope', () => {
     else Reflect.deleteProperty(globalThis,'localStorage');
     if(originalMediaDevicesDescriptor)Object.defineProperty(globalThis.navigator,'mediaDevices',originalMediaDevicesDescriptor);
     else Reflect.deleteProperty(globalThis.navigator,'mediaDevices');
+  });
+
+  it.each(['unset', 'timeout', 'pending'] as const)('confirms the newest read-marker write with a %s lookup', async (outcome) => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    memoryLocalStorage();
+    FixtureWebSocket.capabilities += ' draft/read-marker';
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const publicLines: string[] = [];
+    const confirmations = vi.fn();
+    const runtime = createBrowserRuntime({
+      networkId: `marker-${outcome}-network`, endpointId: `marker-${outcome}-endpoint`, trustedEndpoints: [],
+      initialUrl: `wss://marker-${outcome}.fixture.test/ws`,
+      onLines: lines => publicLines.push(...lines), onReadMarkerResult: confirmations,
+    });
+    dispose = () => runtime.dispose();
+    const socket = registerAccount(runtime, 'markerfixture', 'markeraccount');
+    runtime.sendLine('CAP REQ :draft/read-marker');
+    const workspace = await runtime.dispatchDomain(domainCommand(
+      runtime, 'marker-workspace-fixture-0001', 'workspace', 'remember', { enabled: true, confirm: true },
+    ));
+    expect(workspace.status).toBe('accepted');
+    const target = '#marker-fixture';
+    const lookup = `MARKREAD ${target}`;
+    const olderTimestamp = new Date(now).toISOString();
+    const olderWrite = `${lookup} timestamp=${olderTimestamp}`;
+    const timestamp = new Date(now + 1000).toISOString();
+    const write = `${lookup} timestamp=${timestamp}`;
+    expect(runtime.sendLine(`MARKREAD ${target}`).kind).toBe('transport-admitted');
+    expect(runtime.sendLine(lookup)).toMatchObject({ kind: 'blocked', reason: 'backpressure' });
+    if (outcome === 'unset') {
+      socket.server(`MARKREAD ${target} *`);
+      expect(publicLines).toContain(`MARKREAD ${target} *`);
+      expect(runtime.sendLine(lookup).kind).toBe('transport-admitted');
+    } else if (outcome === 'timeout') {
+      now += 15_000;
+      expect(runtime.sendLine(lookup).kind).toBe('transport-admitted');
+    }
+    expect(runtime.sendLine(olderWrite).kind).toBe('transport-admitted');
+    if (outcome === 'pending') {
+      const interruptedWrite = `${lookup} timestamp=${new Date(now + 500).toISOString()}`;
+      FixtureWebSocket.onSend = (_socket, line) => {
+        if (line === interruptedWrite) throw new Error('fixture socket send failed');
+      };
+      expect(runtime.sendLine(interruptedWrite)).toMatchObject({ kind: 'unknown', reason: 'transport-error' });
+      FixtureWebSocket.onSend = null;
+      expect(runtime.sendLine(olderWrite)).toMatchObject({ kind: 'blocked', reason: 'backpressure' });
+    }
+    expect(runtime.sendLine(write).kind).toBe('transport-admitted');
+    expect(socket.sent.filter(line => line === write)).toHaveLength(1);
+    socket.server(`MARKREAD ${target} *`);
+    socket.server(olderWrite);
+    expect(confirmations).not.toHaveBeenCalled();
+    expect(publicLines.filter(line => line === `${lookup} *`)).toHaveLength(outcome === 'unset' ? 1 : 0);
+    expect(runtime.sendLine(olderWrite)).toMatchObject({ kind: 'blocked', reason: 'backpressure' });
+    expect(runtime.sendLine(write)).toMatchObject({ kind: 'blocked', reason: 'backpressure' });
+    socket.server(write);
+    await vi.waitFor(() => expect(confirmations).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: target, timestamp, status: 'persisted-accepted',
+    })));
   });
 
   it('does not accept a failed camera upgrade that leaves the prior voice call alive', () => {
@@ -529,10 +595,11 @@ describe('browser runtime domain envelope', () => {
     FixtureWebSocket.instances.length = 0;
     const publicLines: string[] = [];
     const runtime=createBrowserRuntime({networkId:'tagged-ingress-network',endpointId:'tagged-ingress-endpoint',trustedEndpoints:[],
-      initialUrl:'wss://tagged-ingress.fixture.test/ws',onLines:lines=>{publicLines.push(...lines);}});
+      initialUrl:'wss://tagged-ingress.fixture.test/ws',onLines:lines=>{publicLines.push(...lines);},onFrames:()=>{}});
     dispose=()=>runtime.dispose();
     expect(runtime.connect().kind).toBe('transport-admitted');
     const socket=FixtureWebSocket.instances.at(-1)!;
+    expect(socket.offeredProtocols).toEqual(['onyx.irc-media.v1', 'text.ircv3.net']);
     socket.open();
     runtime.sendLine('CAP LS 302');
     runtime.sendLine('NICK taggeduser');
@@ -541,6 +608,7 @@ describe('browser runtime domain envelope', () => {
     socket.server('@time=2026-11-13T00:00:00.000Z :fixture.test 903 taggeduser :SASL authentication successful');
     socket.server('@time=2026-11-13T00:00:00.000Z :fixture.test 001 taggeduser :Welcome');
     expect(runtime.ownerSnapshot().accountId).toBe('taggedacct');
+    expect(publicLines).toContain('@time=2026-11-13T00:00:00.000Z :fixture.test 001 taggeduser :Welcome');
     const secrets=[
       '@time=2026-11-13T00:00:01.000Z :fixture.test NOTICE taggeduser :SESSION TOKEN 0123456789abcdef0123456789abcdef',
       '@label=abc :fixture.test NOTICE taggeduser :SESSION MTOKEN 53524d01'+'ab'.repeat(70),
@@ -816,6 +884,14 @@ describe('browser runtime domain envelope', () => {
     runtime.sendLine('CAP END');
     expect(runtime.ownerSnapshot().accountId).toBe(account);
     expect(meshCredentialRef).not.toBeNull();
+    const listed = await runtime.dispatchDomain(domainCommand(runtime, 'historycredentialList0001', 'session', 'list', {}));
+    expect(listed).toMatchObject({ status: 'accepted', completionScope: 'local',
+      view: { kind: 'session', credentials: [
+        { credentialKind: 'local-logical', restorable: true, remembered: true },
+        { credentialKind: 'mesh-exact', restorable: true, remembered: true },
+      ] } });
+    expect(JSON.stringify(listed)).not.toContain('1'.repeat(32));
+    expect(JSON.stringify(listed)).not.toContain(meshClaim);
     runtime.subscribeDomainObservations(event=>{
       if(event.domain==='session'&&event.view.kind==='session-recovery'){
         const view=event.view;
@@ -1088,10 +1164,10 @@ describe('browser runtime domain envelope', () => {
   });
 
   it('uses only negotiated multiline aliases and the minimum advertised limits', async () => {
-    FixtureWebSocket.capabilities = 'message-tags server-time echo-message chathistory batch multiline=max-bytes=2,max-lines=2 draft/multiline=max-bytes=10,max-lines=4';
+    FixtureWebSocket.capabilities = 'message-tags server-time echo-message labeled-response chathistory batch multiline=max-bytes=2,max-lines=2 draft/multiline=max-bytes=10,max-lines=4';
     FixtureWebSocket.capabilityChunks = [
       'multiline=max-bytes=2,max-lines=2',
-      'message-tags server-time echo-message chathistory batch draft/multiline=max-bytes=10,max-lines=4',
+      'message-tags server-time echo-message labeled-response chathistory batch draft/multiline=max-bytes=10,max-lines=4',
     ];
     Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
     FixtureWebSocket.instances.length = 0;
@@ -1115,8 +1191,8 @@ describe('browser runtime domain envelope', () => {
     // aliases become negotiated only through this explicit REQ/ACK exchange.
     runtime.sendLine('CAP LS 302');
     expect(latestCapabilityRound).not.toBeNull();
-    expect(runtime.requestCapabilityGroup({ roundRef: latestCapabilityRound!, names: ['multiline', 'draft/multiline'] })).toEqual({ kind: 'transport-admitted' });
-    expect(active!.sent).toContain('CAP REQ :multiline draft/multiline');
+    expect(runtime.requestCapabilityGroup({ roundRef: latestCapabilityRound!, names: ['multiline', 'draft/multiline', 'message-tags', 'labeled-response'] })).toEqual({ kind: 'transport-admitted' });
+    expect(active!.sent).toContain('CAP REQ :multiline draft/multiline message-tags labeled-response');
     expect(runtime.endCapabilityRound(latestCapabilityRound!)).toEqual({ kind: 'transport-admitted' });
     runtime.sendLine('JOIN #fixture');
     const owner = runtime.ownerSnapshot();
@@ -1126,7 +1202,8 @@ describe('browser runtime domain envelope', () => {
       domain: 'journal', action: 'queue',
       payload: { clientIntentId: 'M'.repeat(24), conversationId: '#fixture', intent: 'chat', text: 'a\nb\nc', replyTo: null, messageKind: 'message', audiencePrefix: null },
     });
-    expect(result.status).toBe('transport-admitted');
+    expect(result).toMatchObject({ status: 'unknown', completionScope: 'transport', reason: 'send-unknown',
+      view: { kind: 'journal', entries: [{ state: 'delivery-unknown', durability: 'volatile' }] } });
     expect(active!.sent.filter(line => /^BATCH \+/u.test(line))).toHaveLength(2);
     expect(active!.sent.filter(line => /^@batch=.* PRIVMSG #fixture /u.test(line))).toHaveLength(3);
 
@@ -1142,8 +1219,20 @@ describe('browser runtime domain envelope', () => {
       domain: 'journal', action: 'queue',
       payload: { clientIntentId: 'O'.repeat(24), conversationId: '#fixture', intent: 'chat', text: 'd\ne\nf', replyTo: null, messageKind: 'message', audiencePrefix: null },
     });
-    expect(secondResult.status).toBe('transport-admitted');
+    expect(secondResult).toMatchObject({ status: 'unknown', completionScope: 'transport' });
     expect(active!.sent.filter(line => /^BATCH \+/u.test(line))).toHaveLength(previousBatchOpens + 1);
+
+    const beforeSingle = active!.sent.length;
+    const singleResult = await runtime.dispatchDomain({
+      schemaVersion: 1, requestId: 'P'.repeat(24), ownerRef: owner.ownerRef,
+      accountGeneration: Number(owner.accountGeneration), connectionGeneration: Number(owner.connectionGeneration),
+      domain: 'journal', action: 'queue',
+      payload: { clientIntentId: 'Q'.repeat(24), conversationId: '#fixture', intent: 'chat', text: '\n  \n  one line  \n', replyTo: null, messageKind: 'message', audiencePrefix: null },
+    });
+    expect(singleResult).toMatchObject({ status: 'transport-admitted', completionScope: 'transport' });
+    expect(active!.sent.slice(beforeSingle).map(parseIRCMessage)).toEqual([
+      expect.objectContaining({ command: 'PRIVMSG', params: ['#fixture', '  one line  '], tags: { label: expect.any(String) } }),
+    ]);
   });
 
   it('accepts exact CAP inventory bounds and closes on oversized LS or NEW without partial promotion', () => {
@@ -1335,7 +1424,18 @@ describe('browser runtime domain envelope', () => {
     const ownedMessagePuts = messagePuts.mock.contexts.slice(firstPutContext)
       .filter((store): store is IDBObjectStore => store instanceof IDBObjectStore && store.name === 'messages_owned');
     expect(ownedMessagePuts).toHaveLength(123);
-    expect(new Set(ownedMessagePuts.map(store => store.transaction)).size).toBe(2);
+    expect(new Set(ownedMessagePuts.map(store => store.transaction)).size).toBe(1);
+
+    const firstLargePut = messagePuts.mock.contexts.length;
+    const largeRows = [0, 1].map(index => ({
+      ...rows[0]!, id: `#fixture:large-${index}`, wireMessageId: `large-${index}`,
+      body: 'x'.repeat(32_000), at: 1_700_000_000_550 + index,
+    }));
+    expect(await runtime.vaultPut(largeRows)).toEqual({ status: 'ready', affected: 2 });
+    const largePuts = messagePuts.mock.contexts.slice(firstLargePut)
+      .filter((store): store is IDBObjectStore => store instanceof IDBObjectStore && store.name === 'messages_owned');
+    expect(largePuts).toHaveLength(2);
+    expect(new Set(largePuts.map(store => store.transaction)).size).toBe(2);
 
     let signalDigest!: () => void;
     let releaseDigest!: () => void;
@@ -1417,6 +1517,7 @@ describe('browser runtime domain envelope', () => {
     const observations: unknown[] = [];
     let barrier: string | null = null;
     const runtime = createBrowserRuntime({ networkId: 'redact-network', endpointId: 'redact-endpoint', trustedEndpoints: ['redact-endpoint'],
+      endpointRegistry: [{ url: 'wss://redact.fixture.test/ws', networkId: 'redact-network', endpointId: 'redact-endpoint' }],
       initialUrl: 'wss://redact.fixture.test/ws', onLines: lines => { publicLines.push(...lines); },
       onCredentialState: state => { credentialStates.push(state); } });
     dispose = () => runtime.dispose();
@@ -1519,7 +1620,12 @@ describe('browser runtime domain envelope', () => {
     };
     const socket = registerAccount(runtime, 'missingnick', account);
     expect(credentialRefs).toHaveLength(1);
-    const result = await runtime.dispatchDomain(domainCommand(runtime, 'missing-resume-0000000001', 'session', 'resume', { credentialRef: credentialRefs[0]! }));
+    const credentialRef = credentialRefs[0]!;
+    const blocked = await runtime.dispatchDomain(domainCommand(runtime, 'missing-resume-0000000000', 'session', 'resume', { credentialRef }));
+    expect(blocked.status).toBe('blocked');
+    expect(socket.sent.some(line => line.startsWith('SESSION RESUME '))).toBe(false);
+    expect(credentialRefs).toEqual([credentialRef]);
+    const result = await runtime.dispatchDomain(domainCommand(runtime, 'missing-resume-0000000001', 'session', 'resume', { credentialRef, acceptLegacyNewAttachment: true }));
     expect(result.status).toBe('transport-admitted');
     await vi.waitFor(() => expect(recovery.at(-1)).toEqual({ status: 'rejected', outcome: 'missing' }));
     await new Promise(resolve => setTimeout(resolve, 20));

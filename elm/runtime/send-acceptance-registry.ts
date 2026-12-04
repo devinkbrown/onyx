@@ -6,6 +6,7 @@ import { formatTaggedLine, parseIRCMessage } from '../../src/lib/irc/parser';
 export type SendAcceptanceOperation = 'privmsg' | 'memo-send';
 export type SendAcceptanceSemanticShape = 'single-message' | 'independent-message-lines' | 'multiline-batch-group' | 'memo';
 export type SendAdmissionObservation = 'transport-admitted' | 'blocked' | 'unknown';
+export type SendServerOutcome = 'server-accepted' | 'server-rejected';
 
 export interface PrepareAcceptanceAttemptInput {
   readonly context: RequestContext;
@@ -26,8 +27,10 @@ export interface PreparedAcceptanceAttempt {
   readonly lines: readonly string[];
   readonly validationReceipt: string;
   readonly planHash: string;
+  readonly serverOutcomeUnavailable?: true;
 }
 export interface SendAcceptanceProofReady {
+  readonly outcome: SendServerOutcome;
   readonly recordId: string;
   readonly proofRef: symbol;
   readonly context: RequestContext;
@@ -54,8 +57,8 @@ export interface SendAcceptancePublicApi {
   validateMemoryPreparedPlan(input: { readonly context: RequestContext; readonly ticket: LocalNamespaceTicket; readonly recordId: string; readonly clientIntentId: string; readonly claimNonce: string; readonly semanticCommitment: string; readonly baseTarget: string; readonly baseTargetKey: string; readonly wireTarget: string; readonly prepared: PreparedAcceptanceAttempt }): boolean;
   observeAdmission(input: { readonly recordId: string; readonly claimNonce: string; readonly planHash: string; readonly kind: SendAdmissionObservation }): void;
   ingest(event: PrivateIngressEvent): boolean;
-  verifyAcceptanceProof(proofRef: symbol, request: RequestContext & { readonly recordId: string }, row: Readonly<JournalRow>): boolean;
-  verifyMemoryAcceptanceProof(proofRef: symbol, request: RequestContext, recordId: string, clientIntentId: string): boolean;
+  verifyAcceptanceProof(proofRef: symbol, request: RequestContext & { readonly recordId: string }, row: Readonly<JournalRow>, outcome?: SendServerOutcome): boolean;
+  verifyMemoryAcceptanceProof(proofRef: symbol, request: RequestContext, recordId: string, clientIntentId: string, outcome?: SendServerOutcome): boolean;
   acceptanceProofCommitted(proofRef: symbol): void;
   memoCorrelationClear(request: RequestContext, ticket: LocalNamespaceTicket): boolean;
   retireOwner(owner: OwnerSnapshot): void;
@@ -67,6 +70,7 @@ interface ExpectedLine {
   readonly command: 'PRIVMSG' | 'MEMO';
   readonly target: string;
   messageId: string | null;
+  rejected?: true;
 }
 interface AcceptanceAttempt {
   readonly key: string;
@@ -90,7 +94,7 @@ interface AcceptanceAttempt {
   readonly requestId: RequestContext['requestId'];
   readonly context: RequestContext;
   readonly planHash: string;
-  readonly linesJson: string;
+  linesJson: string;
   readonly validationReceipt: string;
   readonly expiresAt: number;
   readonly expectations: ExpectedLine[];
@@ -106,6 +110,7 @@ interface AcceptanceReceipt {
   readonly planHash: string;
 }
 interface AcceptanceProof {
+  readonly outcome: SendServerOutcome;
   readonly proofRef: symbol;
   readonly attempt: AcceptanceAttempt;
   readonly messageIds: readonly string[];
@@ -113,11 +118,13 @@ interface AcceptanceProof {
 }
 
 const MAX_PENDING_ATTEMPTS = 32;
+const MAX_LATE_ATTEMPTS = 128;
 const MAX_EXPECTED_LINES = 1024;
 const MAX_TERMINAL_PROOFS = 256;
 const MAX_BATCHES = 256;
 const MAX_USED_LABELS = 65_536;
 const EXPECTATION_TTL_MS = 30_000;
+const LATE_REPLY_TTL_MS = 5 * 60_000;
 const MAX_LINE_BYTES = 64 * 1024;
 const MAX_GROUP_BYTES = 256 * 1024;
 const encoder = new TextEncoder();
@@ -164,6 +171,19 @@ function memoSuccess(body: string): boolean {
   return Boolean(forwarded?.[1]);
 }
 
+function rejectedPrivmsg(message: ReturnType<typeof parseIRCMessage>, target: string, nick: string | null): boolean {
+  if (message.command === 'FAIL') {
+    const context = message.params.slice(2, -1);
+    return message.params.length >= 3 && message.params[0]?.toUpperCase() === 'PRIVMSG' && Boolean(message.params[1])
+      && (context.length === 0 || context[0] === target);
+  }
+  if (!nick || message.params[0] !== nick) return false;
+  if (message.command === '401' || message.command === '403' || message.command === '404') return message.params[1] === target;
+  if (message.command !== 'NOTICE') return false;
+  const failure = /^FAIL PRIVMSG [A-Z0-9_-]{1,64}(?: ([^:\s]+))?: /u.exec(message.params[1] ?? '');
+  return Boolean(failure && (failure[1] === undefined || failure[1] === target));
+}
+
 /** Private, bounded correlation for source-proven server acknowledgements. */
 export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDependencies): SendAcceptancePublicApi {
   const attempts = new Map<string, AcceptanceAttempt>();
@@ -179,14 +199,22 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
     && sameOwner(activeOwner(), owner) && deps.isCurrent(owner) && deps.currentEndpointId() === endpoint;
   const trim = (): void => {
     const time = deps.now();
+    const late: string[] = [];
     for (const [key, attempt] of attempts) {
       if (attempt.expiresAt > time) continue;
       if (attempt.state === 'pending' || attempt.state === 'prepared') attempt.state = 'unknown';
       receipts.delete(attempt.validationReceipt);
+      attempt.linesJson = '';
+      if (attempt.operation === 'privmsg' && attempt.labelMode === 'labelled' && attempt.admission
+        && attempt.expectations.length > 0 && attempt.state === 'unknown' && attempt.expiresAt + LATE_REPLY_TTL_MS > time) {
+        late.push(key);
+        continue;
+      }
       if (attempt.labelMode === 'memo-unlabelled' && attempt.state === 'blocked') unlabelledMemoByScope.delete(scopeKey(attempt.owner));
       if (attempt.state === 'accepted' || attempt.state === 'rejected' || attempt.state === 'blocked'
         || attempt.labelMode !== 'memo-unlabelled') attempts.delete(key);
     }
+    for (const key of late.slice(0, -MAX_LATE_ATTEMPTS)) attempts.delete(key);
     for (const [ref, receipt] of receipts) if (receipt.expiresAt <= time) receipts.delete(ref);
     for (const [ref, proof] of proofs) if (proof.expiresAt <= time) proofs.delete(ref);
     for (const [ref, batch] of batchLabels) if (batch.expiresAt <= time) batchLabels.delete(ref);
@@ -206,15 +234,18 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
     // message IDs on the attempt, but publish the proof only after the journal
     // has recorded the transport outcome that binds this plan to a row.
     if (!attempt.admission || attempt.proofRef || attempt.state === 'blocked' || attempt.state === 'rejected') return;
-    if (!attempt.expectations.length || attempt.expectations.some((line) => !line.messageId)) return;
+    if (!attempt.expectations.length) return;
+    const outcome: SendServerOutcome | null = attempt.expectations.every((line) => line.messageId)
+      ? 'server-accepted' : attempt.expectations.every((line) => line.rejected) ? 'server-rejected' : null;
+    if (!outcome) return;
     const proofRef = Symbol('send-acceptance-proof');
     const messageIds = attempt.expectations.map((line) => line.messageId!).filter((id) => id && !id.startsWith('memo:'));
-    const proof: AcceptanceProof = { proofRef, attempt, messageIds, expiresAt: Math.max(attempt.expiresAt, deps.now() + EXPECTATION_TTL_MS) };
+    const proof: AcceptanceProof = { outcome, proofRef, attempt, messageIds, expiresAt: Math.max(attempt.expiresAt, deps.now() + EXPECTATION_TTL_MS) };
     proofs.set(proofRef, proof);
     attempt.proofRef = proofRef;
-    attempt.state = 'accepted';
+    attempt.state = outcome === 'server-accepted' ? 'accepted' : 'rejected';
     trim();
-    try { deps.onProofReady({ recordId: attempt.recordId, proofRef, context: attempt.context, messageIds, storageKind: attempt.storageKind, clientIntentId: attempt.clientIntentId }); } catch { /* bootstrap will reconcile only from its own queue */ }
+    try { deps.onProofReady({ outcome, recordId: attempt.recordId, proofRef, context: attempt.context, messageIds, storageKind: attempt.storageKind, clientIntentId: attempt.clientIntentId }); } catch { /* bootstrap will reconcile only from its own queue */ }
   };
   const releaseAttempt = (attempt: AcceptanceAttempt, state: AcceptanceAttempt['state']): void => {
     attempt.state = state;
@@ -228,7 +259,7 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
     const attempt = proof.attempt;
     return proof.expiresAt > deps.now() && attempt.recordId === request.recordId
       && attempt.requestId === request.requestId && sameOwner(attempt.owner, request.owner)
-      && scopeCurrent(attempt.owner, attempt.endpointId) && attempt.state === 'accepted'
+      && scopeCurrent(attempt.owner, attempt.endpointId) && deps.currentMappingRevision() === attempt.mappingRevision
       && deps.isNamespaceCurrent(attempt.ticket, request)
       && row.id === JSON.stringify([attempt.ticket.ownerKey, attempt.recordId]) && row.ownerKey === attempt.ticket.ownerKey
       && rowRecordId(row) === attempt.recordId && row.clientIntentId === attempt.clientIntentId
@@ -236,13 +267,16 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       && row.target === attempt.baseTarget && row.targetKey === attempt.baseTargetKey
       && row.payload.payloadCommitment === attempt.semanticCommitment
       && row.dispatchAttempt?.nonce === attempt.claimNonce && row.dispatchAttempt.planHash === attempt.planHash
-      && (row.state === 'transport-admitted' || row.state === 'delivery-unknown' || row.state === 'server-accepted');
+      && (row.state === 'transport-admitted' || row.state === 'delivery-unknown'
+        || row.state === (proof.outcome === 'server-rejected' ? 'discarded' : proof.outcome));
   };
 
   return {
     async prepareAttempt(input): Promise<PreparedAcceptanceAttempt | null> {
       trim();
-      if (disposed || attempts.size >= MAX_PENDING_ATTEMPTS || !clean(input.recordId, 512) || !clean(input.clientIntentId, 128)
+      if (disposed || attempts.size >= MAX_PENDING_ATTEMPTS + MAX_LATE_ATTEMPTS
+        || [...attempts.values()].filter((attempt) => attempt.expiresAt > deps.now()).length >= MAX_PENDING_ATTEMPTS
+        || !clean(input.recordId, 512) || !clean(input.clientIntentId, 128)
         || (input.storageKind !== 'durable' && input.storageKind !== 'memory')
         || !/^[a-f0-9]{64}$/u.test(input.semanticCommitment) || !validRef(input.claimNonce) || !clean(input.baseTarget, 512)
         || !clean(input.baseTargetKey, 512)
@@ -259,7 +293,6 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       const scope = scopeKey(owner);
       const caps = new Set([...deps.negotiatedCaps()].map((cap) => cap.toLowerCase().replace(/^[-~]/u, '')));
       const labelled = caps.has('message-tags') && caps.has('labeled-response');
-      const echo = caps.has('echo-message');
       if ((input.operation === 'memo-send') !== (input.semanticShape === 'memo')) return null;
       if (input.operation === 'memo-send' && input.semanticShape !== 'memo') return null;
       if (input.semanticShape === 'single-message' && input.lines.length !== 1) return null;
@@ -313,8 +346,6 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       if (finalTotal > MAX_GROUP_BYTES) { releaseMemoReservation(); return null; }
       const planHash = await hashText(JSON.stringify(lines));
       if (!planHash || !scopeCurrent(owner, endpointId) || !deps.isNamespaceCurrent(ticket, input.context)) { releaseMemoReservation(); return null; }
-      if (input.operation === 'privmsg' && (!echo || input.semanticShape === 'multiline-batch-group')) expectations.splice(0);
-      if (input.semanticShape === 'multiline-batch-group') expectations.splice(0);
       const key = `${scope}:${input.recordId}:${input.claimNonce}`;
       if (attempts.has(key)) { releaseMemoReservation(); return null; }
       const validationReceipt = opaqueRef();
@@ -331,7 +362,11 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       attempts.set(key, attempt);
       if (labelMode === 'memo-unlabelled') unlabelledMemoByScope.set(scope, key);
       receipts.set(validationReceipt, { attemptKey: key, expiresAt: attempt.expiresAt, linesJson: attempt.linesJson, planHash: attempt.planHash });
-      return { lines, validationReceipt, planHash };
+      return {
+        lines, validationReceipt, planHash,
+        // Onyx Server handles inbound multiline before capturing labeled replies.
+        ...(input.semanticShape === 'multiline-batch-group' ? { serverOutcomeUnavailable: true as const } : {}),
+      };
     },
     validatePreparedDispatch(row, request, ticket, prepared): boolean {
       trim();
@@ -345,6 +380,7 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       if (!receipt || receipt.expiresAt <= deps.now() || receipt.linesJson !== JSON.stringify(prepared.lines)) return false;
       const attempt = attempts.get(receipt.attemptKey);
       return Boolean(attempt && attempt.state === 'prepared' && attempt.expiresAt > deps.now()
+        && Boolean(prepared.serverOutcomeUnavailable) === (attempt.semanticShape === 'multiline-batch-group')
         && row.id === JSON.stringify([attempt.ticket.ownerKey, attempt.recordId]) && row.ownerKey === attempt.ticket.ownerKey
         && attempt.recordId === rowRecordId(row) && attempt.clientIntentId === row.clientIntentId
         && attempt.semanticCommitment === row.payload.payloadCommitment && attempt.claimNonce === row.claimNonce
@@ -377,6 +413,11 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       trim();
       for (const attempt of attempts.values()) {
         if (attempt.recordId !== input.recordId || attempt.claimNonce !== input.claimNonce || attempt.planHash !== input.planHash) continue;
+        if (attempt.semanticShape === 'multiline-batch-group') {
+          receipts.delete(attempt.validationReceipt);
+          attempts.delete(attempt.key);
+          return;
+        }
         if (input.kind === 'blocked') { if (!attempt.proofRef) releaseAttempt(attempt, 'blocked'); return; }
         attempt.admission = input.kind;
         if (!attempt.proofRef) attempt.state = input.kind === 'transport-admitted' ? 'pending' : 'unknown';
@@ -392,7 +433,9 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       const prefix = deps.currentServerPrefix();
       const nick = deps.currentNick();
       const message = parseIRCMessage(event.line);
-      if (event.sourceKind === 'server' && prefix && message.prefix === prefix && message.command === 'BATCH') {
+      const trustedServer = prefix !== null && event.sourceKind === 'server' && message.prefix === prefix;
+      const protocolReply = event.sourceKind === 'prefixless-protocol' && message.prefix === null;
+      if ((trustedServer || protocolReply) && message.command === 'BATCH') {
         const value = message.params[0] ?? '';
         if (value.startsWith('+') && message.params[1] === 'labeled-response') {
           const batchRef = value.slice(1);
@@ -403,10 +446,11 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
           batchLabels.set(batchRef, { label, scope, expiresAt: deps.now() + EXPECTATION_TTL_MS });
           trim(); return true;
         }
-        if (value.startsWith('-')) return batchLabels.delete(value.slice(1));
+        if (value.startsWith('-') && batchLabels.get(value.slice(1))?.scope === scope) return batchLabels.delete(value.slice(1));
       }
       const batchRef = message.tags.batch;
-      const batchLabel = batchRef ? batchLabels.get(batchRef) : undefined;
+      const binding = batchRef ? batchLabels.get(batchRef) : undefined;
+      const batchLabel = binding?.scope === scope ? binding : undefined;
       const directLabel = message.tags.label || null;
       if (directLabel && batchLabel && directLabel !== batchLabel.label) return false;
       const label = directLabel ?? batchLabel?.label ?? null;
@@ -417,10 +461,17 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
         if (label) {
           const expected = attempt.expectations.find((line) => line.label === label);
           if (!expected) continue;
+          if (attempt.proofRef || attempt.state === 'blocked' || attempt.state === 'rejected') continue;
           if (expected.command === 'PRIVMSG') {
-            if (event.sourceKind !== 'user' || !nick || message.nick !== nick || message.command !== 'PRIVMSG'
-              || message.params[0] !== expected.target || !message.tags.msgid || !makeMessageId(message.tags.msgid)) continue;
-            expected.messageId = message.tags.msgid;
+            if (deps.currentMappingRevision() !== attempt.mappingRevision || expected.messageId || expected.rejected) continue;
+            const trustedFailure = trustedServer || (protocolReply && message.command === 'FAIL');
+            if (trustedFailure && rejectedPrivmsg(message, expected.target, nick)) {
+              expected.rejected = true;
+            } else if (deps.negotiatedCaps().has('echo-message') && event.sourceKind === 'user' && nick && message.nick === nick
+              && message.command === 'PRIVMSG' && message.params[0] === expected.target
+              && message.tags.msgid && makeMessageId(message.tags.msgid)) {
+              expected.messageId = message.tags.msgid;
+            } else continue;
             consumed = true;
             makeProof(attempt);
             continue;
@@ -457,20 +508,20 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       }
       return consumed;
     },
-    verifyAcceptanceProof(proofRef, request, row): boolean {
+    verifyAcceptanceProof(proofRef, request, row, outcome = 'server-accepted'): boolean {
       trim();
       const proof = proofs.get(proofRef);
-      return Boolean(proof && currentProofAttempt(proof, request, row));
+      return Boolean(proof && proof.outcome === outcome && currentProofAttempt(proof, request, row));
     },
-    verifyMemoryAcceptanceProof(proofRef, request, recordId, clientIntentId): boolean {
+    verifyMemoryAcceptanceProof(proofRef, request, recordId, clientIntentId, outcome = 'server-accepted'): boolean {
       trim();
       const proof = proofs.get(proofRef);
       const attempt = proof?.attempt;
       return Boolean(proof && attempt && proof.expiresAt > deps.now() && attempt.storageKind === 'memory'
         && attempt.recordId === recordId && attempt.clientIntentId === clientIntentId && attempt.requestId === request.requestId
-        && sameOwner(attempt.owner, request.owner) && attempt.state === 'accepted'
-        && scopeCurrent(attempt.owner, attempt.endpointId) && deps.isNamespaceCurrent(attempt.ticket, request)
-        && attempt.expectations.length > 0 && attempt.expectations.every((line) => !!line.messageId));
+        && proof.outcome === outcome && sameOwner(attempt.owner, request.owner)
+        && scopeCurrent(attempt.owner, attempt.endpointId) && deps.currentMappingRevision() === attempt.mappingRevision
+        && deps.isNamespaceCurrent(attempt.ticket, request));
     },
     acceptanceProofCommitted(proofRef): void {
       const proof = proofs.get(proofRef);

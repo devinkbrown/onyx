@@ -6,9 +6,12 @@ module MessageWindow exposing
     , computeMessageWindow
     , defaultAnchorContext
     , defaultWindowSize
+    , maxLiveTailRows
     , maxWindowRows
     , planUnreadNavigation
     , selectMessageAnchorIndex
+    , sliceNewest
+    , tailOffset
     )
 
 {-| Bounded render-window math for the message thread (mirroring
@@ -46,6 +49,37 @@ defaultWindowSize =
     120
 
 
+{-| Live tail capacity including the overlap left for ordinary arrivals. -}
+maxLiveTailRows : Int
+maxLiveTailRows =
+    defaultWindowSize + 24
+
+
+{-| Offset past the default live window for a previously rendered first
+row. Keeping at most 24 additional rows lets ordinary arrivals append to
+the existing list before its leading edge needs to move again.
+-}
+tailOffset : (a -> Bool) -> List a -> Maybe Int
+tailOffset matches newestFirst =
+    let
+        find offset remaining =
+            case remaining of
+                row :: rest ->
+                    if offset > maxLiveTailRows - defaultWindowSize then
+                        Nothing
+
+                    else if matches row then
+                        Just offset
+
+                    else
+                        find (offset + 1) rest
+
+                [] ->
+                    Nothing
+    in
+    find 0 (List.drop (defaultWindowSize - 1) newestFirst)
+
+
 {-| Hard ceiling on rendered rows. -}
 maxWindowRows : Int
 maxWindowRows =
@@ -73,6 +107,34 @@ type alias MessageWindow =
     , hiddenAfter : Int
     , rendered : Int
     }
+
+
+{-| Return the chronological window and its preceding row from newest-first
+storage. The predecessor only supplies context for the first day divider.
+-}
+sliceNewest : MessageWindow -> List a -> { rows : List a, predecessor : Maybe a }
+sliceNewest window newestFirst =
+    let
+        collect left remaining rows =
+            if left <= 0 then
+                { rows = rows
+                , predecessor =
+                    if window.hiddenBefore > 0 then
+                        List.head remaining
+
+                    else
+                        Nothing
+                }
+
+            else
+                case remaining of
+                    row :: rest ->
+                        collect (left - 1) rest (row :: rows)
+
+                    [] ->
+                        { rows = rows, predecessor = Nothing }
+    in
+    collect window.rendered (List.drop window.hiddenAfter newestFirst) []
 
 
 {-| Anchor candidates in priority order (search, landing, unread),

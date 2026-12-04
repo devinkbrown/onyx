@@ -35,8 +35,8 @@ suite =
                 \_ ->
                     View.view { blank | route = Route.Landing }
                         |> .title
-                        |> Expect.equal "Onyx — good company. Great nights."
-            , test "one labelled main with the display heading" <|
+                        |> Expect.equal "Onyx — IRCv3/IRCX client for Onyx Server."
+            , test "one labelled main with the sheet heading" <|
                 \_ ->
                     let
                         q =
@@ -54,7 +54,7 @@ suite =
                         , \_ ->
                             q
                                 |> Query.find [ Selector.tag "h1" ]
-                                |> Query.has [ Selector.text "Rooms, DMs, and calls", Selector.text "for your people." ]
+                                |> Query.has [ Selector.text "Onyx", Selector.text "IRCv3 / IRCX client for Onyx Server" ]
                         , \_ -> Query.has [ Selector.text "Skip to content" ] q
                         ]
                         ()
@@ -71,25 +71,34 @@ suite =
                         , \_ -> q |> Query.hasNot [ Selector.class "site-sketch" ]
                         , \_ ->
                             q
-                                |> Query.find [ Selector.class "site-hero" ]
-                                |> Query.findAll [ Selector.tag "img", Selector.attribute (Attr.attribute "loading" "eager") ]
-                                |> Query.count (Expect.atLeast 1)
+                                |> Query.find [ Selector.class "site-sheet" ]
+                                |> Query.findAll [ Selector.tag "img", Selector.attribute (Attr.attribute "loading" "lazy") ]
+                                |> Query.count (Expect.atLeast 4)
                         ]
                         ()
-            , test "one primary call to action in the hero goes to the app" <|
+            , test "one primary call to action in the sheet goes to the app" <|
                 \_ ->
                     query { blank | route = Route.Landing }
-                        |> Query.find [ Selector.class "site-hero" ]
+                        |> Query.find [ Selector.class "site-sheet-head" ]
                         |> Query.findAll [ Selector.class "site-cta-primary" ]
                         |> Expect.all
                             [ Query.count (Expect.equal 1)
                             , Query.first >> Query.has [ Selector.attribute (Attr.href "/app/"), Selector.text "Open Onyx" ]
                             ]
-            , test "the page never claims group rooms are end-to-end encrypted" <|
+            , test "the sheet lists full server coverage without infomercial copy" <|
                 \_ ->
-                    query { blank | route = Route.Landing }
-                        |> Query.find [ Selector.class "site-trust" ]
-                        |> Query.has [ Selector.text "Encrypted rooms seal messages between enrolled devices (new; security review pending)." ]
+                    let
+                        q =
+                            query { blank | route = Route.Landing }
+                    in
+                    Expect.all
+                        [ \_ -> q |> Query.find [ Selector.class "site-sheet" ] |> Query.has [ Selector.text "179 command" ]
+                        , \_ -> q |> Query.has [ Selector.text "47 capabilities" ]
+                        , \_ -> q |> Query.has [ Selector.text "Wire sample" ]
+                        , \_ -> Query.hasNot [ Selector.text "for your people" ] q
+                        , \_ -> Query.hasNot [ Selector.class "site-hero" ] q
+                        ]
+                        ()
             , test "landing masthead offers the shared menu with every destination" <|
                 \_ ->
                     let
@@ -108,11 +117,11 @@ suite =
                                 |> Query.count (Expect.equal (List.length primaryNav + List.length moreNav))
                         ]
                         ()
-            , test "feature icons are hidden from assistive tech" <|
+            , test "wire transcript is present" <|
                 \_ ->
                     query { blank | route = Route.Landing }
-                        |> Query.findAll [ Selector.class "site-icon", Selector.attribute (Attr.attribute "aria-hidden" "true") ]
-                        |> Query.count (Expect.equal 10)
+                        |> Query.findAll [ Selector.class "site-sheet-wire-tag" ]
+                        |> Query.count (Expect.atLeast 6)
             , test "landing footer explores the site" <|
                 \_ ->
                     query { blank | route = Route.Landing }

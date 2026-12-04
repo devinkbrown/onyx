@@ -90,8 +90,7 @@ export function parseArgs(argv) {
   if (topology && !['two', 'line3'].includes(topology)) throw new Error('invalid_topology');
   if (suite && !['foundation', 'sessions', 'history', 'group'].includes(suite)) throw new Error('invalid_suite');
   if (scenario && !['logical', 'exact'].includes(scenario)) throw new Error('invalid_scenario');
-  // The group journey runs both browsers on one node of a two-node mesh.
-  if (suite === 'group' && (topology !== 'two' || scenario !== 'logical')) throw new Error('invalid_group_selection');
+  if (suite === 'group' && scenario !== 'logical') throw new Error('invalid_group_selection');
   if (values.has('--server-build-receipt')) {
     const rawBuildReceipt = values.get('--server-build-receipt');
     if (/[\0\r\n]/u.test(rawBuildReceipt)) throw new Error('invalid_build_receipt_path');
@@ -191,13 +190,15 @@ export async function createPrivateRun({ scratchParent, serverBin, serverSource,
  * message bodies, device keys, room keys or transcripts.
  */
 export const GROUP_CASES = Object.freeze({
-  'group-signin': ['elm-browser-registration', 'elm-private-identify', 'reusable-session'],
+  'group-signin': ['elm-browser-registration', 'source-node-registration', 'elm-private-identify', 'reusable-session'],
   'group-room-policy': ['ircx-create', 'encryption-policy-required'],
   'group-enroll': ['device-enrollment'],
-  'group-genesis': ['founder-genesis', 'group-commit-relay'],
+  'group-genesis': ['founder-genesis', 'group-commit-relay', 'current-device-controls'],
   'group-author-ciphertext': ['ciphertext-on-wire', 'author-render'],
   'group-member-bootstrap': ['member-join', 'member-enrollment', 'device-trust-review', 'key-rotation', 'welcome-delivery', 'bootstrap-preview', 'bootstrap-approve'],
   'group-encrypted-delivery': ['ciphertext-on-wire', 'peer-decrypt-render', 'member-send'],
+  'group-third-device-review': ['third-join', 'third-enrollment', 'pre-checkpoint-device-review', 'three-member-key-rotation', 'three-member-encrypted-delivery'],
+  'group-fourth-device-review': ['fourth-join', 'fourth-enrollment', 'pre-checkpoint-device-review', 'four-member-key-rotation', 'four-member-encrypted-delivery'],
   'group-device-removal': ['remove-device', 'epoch-advance', 'removed-device-excluded'],
 });
 export const GROUP_SPEC_TITLES = Object.freeze({
@@ -208,18 +209,22 @@ export const GROUP_SPEC_TITLES = Object.freeze({
   'group-author-ciphertext': 'group: founder message is ciphertext on the wire and rendered for its author',
   'group-member-bootstrap': 'group: member joins, enrolls and approves the founder key update checkpoint',
   'group-encrypted-delivery': 'group: encrypted message is ciphertext on the wire and decrypted for the peer',
+  'group-third-device-review': 'group: third member can review devices before its first key',
+  'group-fourth-device-review': 'group: fourth member can review devices before its first key',
   'group-device-removal': 'group: founder removes the member device and installs a new epoch',
 });
 export const GROUP_STAGE_CODES = Object.freeze(['lab_endpoints_missing', 'lab_accounts_missing', 'previous_stage_missing',
-  'signin_live_timeout', 'signin_lobby_join_missing', 'signin_identify_not_confirmed', 'signin_dialog_not_confirmed', 'session_intent_unavailable', 'session_token_absent',
+  'signin_live_timeout', 'signin_wrong_node', 'signin_lobby_join_missing', 'signin_identify_not_confirmed', 'signin_dialog_not_confirmed', 'session_intent_unavailable', 'session_issue_control_unavailable', 'session_token_absent',
+  'room_selection_unavailable', 'composer_input_unavailable', 'composer_send_unavailable',
   'create_not_sent', 'create_oid_reply_missing', 'policy_not_sent', 'policy_not_confirmed',
   'enroll_control_unavailable', 'enroll_result_timeout', 'enroll_founder_not_verified', 'enroll_member_not_verified',
   'genesis_directory_control_unavailable', 'genesis_directory_result_timeout', 'genesis_author_entry_unavailable',
   'genesis_plan_control_unavailable', 'genesis_plan_result_timeout', 'genesis_plan_refused',
-  'genesis_commit_control_unavailable', 'genesis_commit_result_timeout', 'genesis_commit_refused', 'genesis_commit_not_relayed', 'genesis_head_not_installed',
-  'member_join_missing', 'member_policy_not_observed', 'rotation_head_unavailable',
+  'genesis_commit_control_unavailable', 'genesis_commit_result_timeout', 'genesis_commit_refused', 'genesis_commit_not_relayed', 'genesis_head_not_installed', 'current_device_controls_incorrect',
+  'member_join_missing', 'member_policy_not_observed', 'member_roster_query_not_observed', 'member_roster_reply_not_observed',
+  'member_roster_not_observed', 'member_directory_not_observed', 'rotation_head_unavailable',
   'trust_preview_control_unavailable', 'trust_preview_result_timeout', 'trust_preview_refused', 'trust_confirm_control_unavailable', 'trust_confirm_result_timeout', 'trust_confirm_refused',
-  'member_ciphertext_not_sent', 'member_send_not_rendered', 'post_removal_not_sent', 'post_removal_not_delivered', 'removed_device_decrypted',
+  'third_device_review_unavailable', 'peer_device_review_unavailable', 'member_ciphertext_not_sent', 'member_send_not_rendered', 'post_removal_not_sent', 'post_removal_not_delivered', 'removed_device_decrypted', 'retained_device_decryption_not_rendered', 'retained_device_reply_not_sent', 'retained_device_reply_not_rendered',
   'rotation_plan_control_unavailable', 'rotation_plan_result_timeout', 'rotation_plan_refused',
   'rotation_commit_control_unavailable', 'rotation_commit_result_timeout', 'rotation_commit_refused', 'rotation_head_not_installed',
   'member_welcome_not_delivered', 'bootstrap_preview_unavailable', 'bootstrap_approve_control_unavailable', 'bootstrap_approve_result_timeout', 'bootstrap_approve_refused', 'member_head_not_installed',
@@ -231,15 +236,21 @@ const GROUP_REASONS = new Set([...GROUP_STAGE_CODES.map((code) => `group_${code}
 const GROUP_CASE_IDS = new Set([...Object.keys(GROUP_CASES), 'group-wss-preflight', 'current-source-binding', 'setup']);
 const GROUP_SCENARIOS = new Set([...Object.values(GROUP_CASES).flat(), 'tls-wss', 'binary-source-provenance']);
 const GROUP_LIMITATIONS = new Set(['supplied server binary is not proven to match current server source',
-  'both browsers attach to node A; cross-node group delivery is not exercised']);
+  'both browsers attach to node A; cross-node group delivery is not exercised',
+  'three browsers attach to node A; cross-node group delivery is not exercised',
+  'four browsers attach to node A; cross-node group delivery is not exercised',
+  'group has two members; larger encrypted rooms are not exercised']);
 const exactKeys = (value, names) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join('|') === [...names].sort().join('|');
 const isHash = (value) => value === 'unavailable' || HASH_RE.test(value);
 export function validateGroupReceipt(value) {
   const top = ['schemaVersion', 'kind', 'startedAt', 'finishedAt', 'commandArgsRedacted', 'client', 'server', 'environment', 'topology', 'cases', 'compatibleLabObservation', 'currentSourceAcceptance', 'limitations', 'teardown'];
   if (!exactKeys(value, top) || value.schemaVersion !== 1 || value.kind !== 'local-lab-runtime') throw new Error('group_receipt_schema_invalid');
+  const topology = value.topology;
+  const line3 = topology?.kind === 'line3';
+  if (!line3 && topology?.kind !== 'two') throw new Error('group_receipt_topology_invalid');
   const hasBuild = value.commandArgsRedacted?.includes('--server-build-receipt');
   const args = ['--server-bin', '[path-redacted]', '--server-source', '[path-redacted]', ...(hasBuild ? ['--server-build-receipt', '[path-redacted]'] : []),
-    '--scratch-parent', '/tmp', '--topology', 'two', '--suite', 'group', '--scenario', 'logical', '--receipt', '[path-redacted]'];
+    '--scratch-parent', '/tmp', '--topology', topology.kind, '--suite', 'group', '--scenario', 'logical', '--receipt', '[path-redacted]'];
   if (JSON.stringify(value.commandArgsRedacted) !== JSON.stringify(args)) throw new Error('group_receipt_args_invalid');
   const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u;
   if (!time.test(value.startedAt) || !time.test(value.finishedAt)) throw new Error('group_receipt_time_invalid');
@@ -261,12 +272,16 @@ export function validateGroupReceipt(value) {
       || server.buildReceipt.binarySha256 !== server.binarySha256 || server.buildReceipt.sourceManifestSha256 !== server.sourceManifestSha256
       || !Array.isArray(server.buildReceipt.command) || server.buildReceipt.command.some((arg) => typeof arg !== 'string' || arg.startsWith('/'))))) throw new Error('group_receipt_server_invalid');
   if (!exactKeys(value.environment, ['node', 'python', 'openssl', 'browser', 'os']) || !/^v\d+\.\d+\.\d+$/u.test(value.environment.node) || value.environment.python !== 'not-used'
-    || !/^OpenSSL \d+\.\d+\.\d+$/u.test(value.environment.openssl) || !/^Chromium \d+\.\d+\.\d+\.\d+$/u.test(value.environment.browser) || !['linux', 'darwin', 'win32'].includes(value.environment.os)) throw new Error('group_receipt_environment_invalid');
-  const topology = value.topology;
-  if (!exactKeys(topology, ['kind', 'nodes', 'edges']) || topology.kind !== 'two' || !Array.isArray(topology.nodes) || !Array.isArray(topology.edges)
-    || !(topology.nodes.length === 0 || topology.nodes.length === 2) || !topology.nodes.every((node) => exactKeys(node, ['id', 'host', 'ircPort', 'tlsPort', 'wsPort', 's2sPort', 'metricsPort', 'configSha256'])
-      && ['A', 'B'].includes(node.id) && node.host === LOOPBACK && ['ircPort', 'tlsPort', 'wsPort', 's2sPort', 'metricsPort'].every((field) => Number.isInteger(node[field]) && node[field] > 0 && node[field] < 65536) && HASH_RE.test(node.configSha256))
-    || !topology.edges.every((edge) => exactKeys(edge, ['from', 'to']) && edge.from === 'A' && edge.to === 'B')) throw new Error('group_receipt_topology_invalid');
+    || !/^OpenSSL \d+\.\d+\.\d+$/u.test(value.environment.openssl) || !/^(?:Chromium \d+\.\d+\.\d+\.\d+|Firefox \d+\.\d+(?:\.\d+)?(?:esr)?)$/u.test(value.environment.browser) || !['linux', 'darwin', 'win32'].includes(value.environment.os)) throw new Error('group_receipt_environment_invalid');
+  const expectedNodes = line3 ? ['A', 'B', 'C'] : ['A', 'B'];
+  const expectedEdges = line3 ? [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }] : [{ from: 'A', to: 'B' }];
+  if (!exactKeys(topology, ['kind', 'nodes', 'edges']) || !Array.isArray(topology.nodes) || !Array.isArray(topology.edges)
+    || !(topology.nodes.length === 0 || topology.nodes.length === expectedNodes.length)
+    || !topology.nodes.every((node, index) => exactKeys(node, ['id', 'host', 'ircPort', 'tlsPort', 'wsPort', 's2sPort', 'metricsPort', 'configSha256'])
+      && node.id === expectedNodes[index] && node.host === LOOPBACK && ['ircPort', 'tlsPort', 'wsPort', 's2sPort', 'metricsPort'].every((field) => Number.isInteger(node[field]) && node[field] > 0 && node[field] < 65536) && HASH_RE.test(node.configSha256))
+    || !(topology.nodes.length === 0 && topology.edges.length === 0
+      || topology.edges.length === expectedEdges.length && topology.edges.every((edge, index) =>
+        exactKeys(edge, ['from', 'to']) && edge.from === expectedEdges[index].from && edge.to === expectedEdges[index].to))) throw new Error('group_receipt_topology_invalid');
   if (!['pass', 'fail', 'blocked'].includes(value.compatibleLabObservation) || !['pass', 'fail', 'blocked'].includes(value.currentSourceAcceptance)
     || !Array.isArray(value.limitations) || value.limitations.some((entry) => !GROUP_LIMITATIONS.has(entry))) throw new Error('group_receipt_outcome_invalid');
   if (!exactKeys(value.teardown, ['trackedChildrenStopped', 'tempRemoved']) || typeof value.teardown.trackedChildrenStopped !== 'boolean' || typeof value.teardown.tempRemoved !== 'boolean') throw new Error('group_receipt_teardown_invalid');

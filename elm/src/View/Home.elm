@@ -1,31 +1,52 @@
 module View.Home exposing (home)
 
-{-| Home: where the shell lands, not a room.
-
-Slice 1 of the v3 Home (`claude/elm-port-fix-f381d5:elm/src/View/Home.elm`):
-the welcome strip with the first-hour coach tip, a "Needs you" list of
-conversations with mentions or unread direct messages (each opens the
-conversation), and the next actions. The v3 resume points, quiet-room
-digest and "Mark all caught up" are left for a later slice.
-
--}
+{-| Resume the last conversation and catch up on what arrived since. -}
 
 import App exposing (Channel, Model, Msg(..))
 import Dict
 import FirstHour
+import HomeCatchUp
 import Html exposing (Html, button, div, h2, h3, li, p, section, span, text, ul)
-import Html.Attributes exposing (attribute, class, id, tabindex, type_)
+import Html.Attributes exposing (attribute, class, disabled, id, tabindex, type_)
 import Html.Events exposing (onClick)
 
 
 home : Model -> Html Msg
 home model =
     let
-        needsYou =
-            model.channels
-                |> Dict.values
-                |> List.filter (needsAttention model)
-                |> List.sortBy (\c -> ( negate c.highlights, negate c.unread, String.toLower c.name ))
+        unread =
+            HomeCatchUp.unreadConversations (App.ircCaseKey model) model.ourNick (Dict.values model.channels)
+
+        ( needsYou, otherRooms ) =
+            List.partition (\c -> c.highlights > 0 || not (App.isChannelName model c.name)) unread
+
+        eligible name =
+            let
+                key = App.ircCaseKey model name
+            in
+            key /= App.ircCaseKey model model.ourNick
+                && not (List.any (\c -> App.ircCaseKey model c.name == key) unread)
+
+        resume =
+            case model.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels) of
+                Just channel ->
+                    if eligible channel.name then
+                        [ conversationRow model channel ]
+
+                    else
+                        []
+
+                Nothing ->
+                    case model.homeResumeTarget of
+                        Just name ->
+                            if eligible name then
+                                [ storedResumeRow model name ]
+
+                            else
+                                []
+
+                        Nothing ->
+                            []
 
         nick =
             String.trim model.ourNick
@@ -42,15 +63,17 @@ home model =
                     )
                 ]
             , coach model
-            , p [ class "onyx-home-lede" ] [ text "Find a room, meet people, and make yourself at home." ]
-            , if List.isEmpty needsYou then
+            , conversationGroup model "home-needs-you" "Needs you"
+                (List.sortBy (\c -> ( negate c.highlights, negate c.unread, String.toLower c.name )) needsYou)
+            , conversationGroup model "home-unread-rooms" "Unread rooms"
+                (List.sortBy (\c -> ( negate (Maybe.withDefault 0 (List.head c.messages |> Maybe.map .at)), String.toLower c.name )) otherRooms)
+            , if List.isEmpty unread then
                 text ""
 
               else
-                div [ class "onyx-home-group" ]
-                    [ h3 [ id "home-needs-you" ] [ text "Needs you" ]
-                    , ul [ attribute "aria-labelledby" "home-needs-you" ] (List.map (needsRow model) needsYou)
-                    ]
+                div [ class "onyx-empty-actions onyx-home-actions onyx-home-catch-up" ]
+                    [ button [ type_ "button", onClick HomeMarkAllCaughtUp ] [ text "Mark all caught up" ] ]
+            , rowGroup "home-resume" "Continue reading" resume
             , div [ class "onyx-empty-actions onyx-home-actions" ]
                 [ button [ type_ "button", onClick BrowserOpen ] [ text "Browse rooms" ]
                 , button [ type_ "button", onClick CreateRoomOpen ] [ text "Start a room" ]
@@ -60,43 +83,114 @@ home model =
         ]
 
 
-{-| Mentions anywhere, or anything unread in a direct conversation. -}
-needsAttention : Model -> Channel -> Bool
-needsAttention model channel =
-    -- A bucket named after ourselves is never a conversation that needs
-    -- us (server notices addressed to our nick used to land there).
-    String.toLower channel.name
-        /= String.toLower model.ourNick
-        && (channel.highlights > 0 || (channel.unread > 0 && not (App.isChannelName model channel.name)))
+conversationGroup : Model -> String -> String -> List Channel -> Html Msg
+conversationGroup model headingId title channels =
+    rowGroup headingId title (List.map (conversationRow model) channels)
 
 
-needsRow : Model -> Channel -> Html Msg
-needsRow model channel =
+rowGroup : String -> String -> List (Html Msg) -> Html Msg
+rowGroup headingId title rows =
+    case rows of
+        [] ->
+            text ""
+
+        _ ->
+            section [ class "onyx-home-group", attribute "aria-labelledby" headingId ]
+                [ h3 [ id headingId ] [ text title ]
+                , ul [ attribute "aria-labelledby" headingId ] rows
+                ]
+
+
+conversationRow : Model -> Channel -> Html Msg
+conversationRow model channel =
     let
+        isRoom =
+            App.isChannelName model channel.name
+
         detail =
-            if channel.highlights > 0 then
+            if isRoom && channel.highlights > 0 then
                 String.fromInt channel.highlights ++ (if channel.highlights == 1 then " mention" else " mentions")
 
-            else
+            else if channel.unread > 0 then
                 String.fromInt channel.unread ++ " unread"
 
+            else
+                ""
+
+    in
+    li [] [ targetButton model channel.name detail False (ChannelSelect channel.name) ]
+
+
+storedResumeRow : Model -> String -> Html Msg
+storedResumeRow model name =
+    let
+        needsJoin =
+            App.isChannelName model name && not (Dict.member (App.ircCaseKey model name) model.channels)
+
+        attempted =
+            needsJoin && model.browserAttemptedJoin == Just (String.toLower name)
+
+        pending =
+            attempted && model.browserJoinPhase == App.BrowserJoinPending
+
+        offline =
+            needsJoin && model.connection /= App.Live
+
+        detail =
+            if offline then
+                "Connect to open"
+
+            else if pending then
+                "Joining…"
+
+            else
+                ""
+
+        feedback =
+            if attempted && model.browserJoinPhase == App.BrowserJoinRejected then
+                model.channelJoinPrompt
+                    |> Maybe.map .error
+                    |> Maybe.withDefault "The server refused the join."
+
+            else if attempted && model.browserJoinPhase == App.BrowserJoinUncertain then
+                "The server did not confirm the join. Try again."
+
+            else
+                detail
+    in
+    li []
+        [ targetButton model name detail (offline || pending) HomeResumeOpen
+        , if String.isEmpty feedback || feedback == detail then
+            text ""
+
+          else
+            p [ attribute "role" "status" ] [ text feedback ]
+        ]
+
+
+targetButton : Model -> String -> String -> Bool -> Msg -> Html Msg
+targetButton model name detail unavailable action =
+    let
         kind =
-            if App.isChannelName model channel.name then
+            if App.isChannelName model name then
                 "Room"
 
             else
                 "Direct message"
     in
-    li []
-        [ button
-            [ type_ "button"
-            , class "onyx-home-row"
-            , attribute "aria-label" (channel.name ++ ", " ++ kind ++ ", " ++ detail)
-            , onClick (ChannelSelect channel.name)
-            ]
-            [ span [ class "onyx-home-row-name" ] [ text channel.name ]
-            , span [ class "onyx-home-row-detail", attribute "aria-hidden" "true" ] [ text detail ]
-            ]
+    button
+        [ type_ "button"
+        , class "onyx-home-row"
+        , attribute "aria-label" (String.join ", " (List.filter (not << String.isEmpty) [ name, kind, detail ]))
+        , disabled unavailable
+        , onClick action
+        ]
+        [ span [ class "onyx-home-row-name" ] [ text name ]
+        , if String.isEmpty detail then
+            text ""
+
+          else
+            span [ class "onyx-home-row-detail", attribute "aria-hidden" "true" ] [ text detail ]
         ]
 
 

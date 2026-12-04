@@ -4,6 +4,1629 @@ Newest first. Formal acceptance is recorded only in
 [`acceptance-ledger.json`](acceptance-ledger.json) (4 of 53 packages accepted:
 E00, E02, E03, E04). Runs not bound to a frozen source cut promote nothing.
 
+## Session 2026-11-28 — Attachment playback and compact conversations
+
+- The unread jump has its own strip above the transcript. It focuses
+  the unread divider and leaves room above it, so it can disappear once
+  the divider is visible. On phones the room header omits the empty
+  topic placeholder while keeping the member count and room details.
+  The room and DM screenshot checks found no overflow or undersized
+  visible controls at 320, 390, or 1,280 px.
+  [Screenshots](/tmp/onyx-media-ui/screens/report.json)
+- The picker stays in the document while open, then detaches on selection
+  or cancel. The 10 MB file limit leaves headroom under the upload service's
+  10 MiB multipart request limit. Protected conversations refuse plain
+  attachments before upload and keep the draft. The isolated service
+  returned HTTP 200 for a 10,000,000-byte file and HTTP 413 for an
+  11,000,000-byte file.
+- A locally isolated copy of the real upload service accepted the
+  selected PNG from desktop Chromium, mobile Chromium, and mobile WebKit.
+  The test checked the stored bytes, one echoed attachment, image decoding,
+  and the in-conversation viewer.
+  [Upload service browser runs](/tmp/onyx-media-ui/native-upload.log)
+- A generated clip played inline in desktop Chromium and Firefox and
+  in mobile Chromium. The Linux WebKit test browser rejected its WebM
+  and MP4 clips both in Onyx and in a standalone video element. Onyx
+  offered its attachment link after the failure. Native iPhone video
+  playback remains unverified. Chromium's local microphone check
+  sampled a fake input signal on desktop and in phone emulation.
+  [Inline video](/tmp/onyx-media-ui/playback-final.log)
+  [Standalone WebKit check](/tmp/onyx-media-ui/playback-native.log)
+  [Microphone check](/tmp/onyx-media-ui/soundcheck.log)
+- The previously deployed build failed the connected-picker and unread
+  layout checks. The updated build passed both along with 18 related
+  browser checks, the 38 browser smoke tests, both typechecks, lint with
+  zero errors, all 3,080 Elm tests, 538 runtime tests, and 248 port checks.
+  The broader Chromium audit ran on the same UI and bridge before the
+  protected-room guard and finished with 862 passed and 197 skipped.
+  [Baseline failures](/tmp/onyx-media-ui/baseline/elm-audit/results.json)
+  [Updated cross-browser checks](/tmp/onyx-media-ui/protected-cross/elm-audit/results.json)
+  [Broader Chromium audit](/tmp/onyx-media-ui/full-audit.log)
+
+## Session 2026-11-28 — Page history across equal timestamps
+
+- The server resolves a message ID to its timestamp and position in the
+  retained room history. `BEFORE`, `AFTER`, bounded `LATEST`, `BETWEEN`,
+  and `AROUND` keep that position when distinguishing messages stamped in
+  the same millisecond. Timestamp-only bounds keep their timestamp
+  semantics.
+- All 26 history storage tests passed in Debug and ReleaseSafe. The
+  regression covers equal-time neighbors on both sides of a cursor,
+  reverse ranges, ring wrap, and a redacted cursor. The daemon regression
+  seeds three messages at the same timestamp and checks five selectors
+  over a real connection.
+  [Storage tests](/tmp/onyx-exact-history/unit.log)
+  [Protocol regression](/tmp/onyx-exact-history/deterministic.log)
+- The source-bound optimized two-node lab passed all six equal-time wire
+  assertions, 101 ordinary history assertions, and four browser journeys.
+  Its daemon build preceded the addition of the deterministic test. The
+  separate history rate-limit trigger remains unavailable.
+  [Two-node receipt](/tmp/onyx-exact-history/history.json)
+- All 19 selected Debug CHATHISTORY tests passed after the regression
+  was added. On the released client, a separate four-run emulated-phone
+  probe delivered 500 guest messages in groups of 20. Native loopback
+  WebSocket peaks were 151 and 165 ms. The mock socket peaks were 151
+  and 159 ms. The full authenticated mobile replay still exceeds the
+  proposed 200 ms limit.
+  [Debug protocol gate](/tmp/onyx-exact-history/chathistory-final.log)
+  [Transport probe](/tmp/onyx-exact-history/transport-probe.log)
+
+## Session 2026-11-28 — Recover missed chat after an empty history page
+
+- **Check for newer messages** refreshes the latest history when the
+  transcript has no server-identified row, even after an empty history
+  reply. With an identified row, the request uses the newest server
+  message by timestamp. Pending sends and rows without a message ID
+  cannot advance that cursor. The old build failed the browser regression
+  before sending a second request. The new build recovered both missed
+  messages and kept the unconfirmed local send queued.
+  [Baseline browser](/tmp/onyx-history-catch-up/baseline-browser.log)
+  [Candidate browser](/tmp/onyx-history-catch-up/candidate-browser.log)
+- Renaming a room carries recent message IDs with its transcript. The
+  regression sends an already displayed ID to the new name and then a
+  fresh ID. It checks that the original body appears once and the fresh
+  message is admitted even when the destination key had stale IDs.
+  [Baseline Elm](/tmp/onyx-history-catch-up/rename-baseline.log)
+  [Candidate Elm](/tmp/onyx-history-catch-up/rename-candidate.log)
+- The release build passed both typechecks, lint with zero errors,
+  3,079 Elm tests, 538 runtime tests, 561 shared tests, 246 port checks,
+  38 mock browser checks, and 143 deploy-controller checks. The two-node
+  history lab passed four browser journeys and all 101 ordinary wire
+  assertions. The server still omits one message at the equal-timestamp
+  boundary, and the deterministic rate-limit trigger remains unavailable.
+  [Mock browser gate](/tmp/onyx-finish-release/mock.log)
+  [History lab receipt](/tmp/onyx-finish-release/history.json)
+- All twelve targeted desktop and mobile checks passed across Chromium,
+  Firefox, and WebKit. The first live verification found that the deploy
+  script rewrote the Appearance document after Elm computed its checksum.
+  The deploy script now preserves Elm's route documents and checks every
+  shell asset before touching the live tree. All 145 controller checks
+  passed, and the corrected release publicly verified all 42 shell assets
+  for build `635a9370fc5eae2bdd1d15652668793a`.
+  [Cross-browser audit](/tmp/onyx-finish-release/audit-artifacts/elm-audit/results.json)
+  [Deploy controller](/tmp/onyx-finish-release/deploy-controller-final.log)
+  [Live verification](/tmp/onyx-finish-release/live-verification-final.log)
+
+## Session 2026-11-28 — Reduce work per incoming chat row
+
+- The mobile trace completed and recorded three frames over 200 ms in
+  the two marked replay cycles. The longest render frame took 288 ms,
+  with 261 ms in Elm's callback. Two other frames spent most of their
+  time in browser layout and painting. Two roughly 400 ms timer tasks
+  originated from timers registered during DevTools evaluation. The
+  application callback resolved to Elm's outgoing-port scheduler and
+  accounted for under 10 ms of each timer. The rest is unassigned.
+  [Phase trace](/tmp/onyx-replay-hotpath/current/phases.json)
+  [Long task breakdown](/tmp/onyx-replay-hotpath/current/long-tasks.json)
+- A source-mapped profile of the staged build showed repeated Elm model
+  copies during delivery. The row insert now updates channel storage,
+  message sequence, and row ownership in one copy. The transcript,
+  notifications, and topic read tracking reuse the parsed message
+  identity, time, and topic. Equal and older receipt stamps reuse the
+  current clock value.
+  [Browser profile stacks](/tmp/onyx-replay-hotpath/current/burst-stacks.txt)
+- In four alternating Chromium runs with 4× CPU throttling, 500 messages
+  produced 50 ingress dispatches per run. Time inside the Elm ingress
+  port was 2.23 and 2.29 s on the baseline and 1.69 and 1.82 s on the
+  candidate. Port p95 fell from 73–74 to 54–59 ms, and the median time for
+  a cohort's last message to appear fell from 402–404 to 328–359 ms.
+  Tail appearance p95 ranged from 662–764 ms on the baseline and
+  654–666 ms on the candidate. All four runs observed identical DOM row
+  counts and stayed aligned at the latest message across a resize.
+  [Alternating browser observations](/tmp/onyx-replay-hotpath/fold-comparison.log)
+- Elm compiled and all 3,076 Elm tests passed, including three PONGs
+  with advancing, equal, and older receipt stamps. Both typechecks, lint
+  with zero errors, 538 runtime tests, 246 port checks, and 37 mock browser
+  checks passed. The mock suite served the same compiled app bytes.
+  [Mock browser gate](/tmp/onyx-replay-hotpath/mock-gate.log)
+- The paired full replay validated the baseline and completed ten
+  transcript checkpoints and all five durable writes in each lane.
+  Desktop peaked at 102 ms, down from 223 ms in this baseline run.
+  Mobile tasks over 200 ms fell from eight to six, while the longest
+  task rose from 443 to 450 ms and input p95 rose from 65 to 74 ms.
+  Mobile retained heap grew 9.42%, below the 10% threshold in this run.
+  The proposed 200 ms mobile long-task threshold remains open.
+  [Paired replay receipt](/tmp/onyx-replay-hotpath/paired.json)
+  [Comparison](/tmp/onyx-replay-hotpath/paired-summary.jsonl)
+
+## Session 2026-11-28 — Reduce transcript row moves during live bursts
+
+- A new conversation opens with the default 120-row tail. Live batches
+  keep its first visible row until up to 24 additional rows fill the
+  overlap, then advance the window. Readers who have scrolled back
+  keep that room's expanded window as new rows arrive. Explicit search,
+  unread navigation, history pages, and returning to latest retain their
+  own window rules.
+- In a 400-message room at 4× CPU throttling, both baseline runs made
+  1,800 row insertions and 1,800 row removals across fifteen ten-message
+  batches. Both candidate runs made 700 of each, with up to 140 rows
+  mounted during those batches. All runs began with 120 rows and stayed
+  at the latest message through the burst and a desktop resize.
+  [Alternating browser observations](/tmp/onyx-thread-tail/dom.log)
+- All twelve focused browser checks passed across Chromium, Firefox,
+  and WebKit, including reading position and archived search. The Elm
+  regression covers the initial tail, the 144-row limit, trimming while
+  following, preserving the expanded window while reading earlier, and
+  returning to latest. All 42 staged shell assets verified.
+  [Focused browser checks](/tmp/onyx-thread-tail/cross/elm-audit/results.json)
+  [Focused Elm tests](/tmp/onyx-thread-tail/elm-focused.log)
+- The matched v4 replay observations completed all five cycles and
+  durable writes in each lane. On emulated mobile, the peak fell from
+  419 to 353 ms, tasks over 200 ms fell from eight to six, and median
+  persistence settlement fell from 5.09 to 3.96 seconds. The typing
+  sample rose from 51 to 68 ms p95. The 200 ms task target remains
+  open. Desktop peaked at 105 ms and met the measured thresholds.
+  The 63 files used for browser verification and replay matched.
+  [Replay receipt](/tmp/onyx-thread-tail/v4-tail.json)
+  [Sequential comparison](/tmp/onyx-thread-tail/comparison.log)
+- Both typechecks, lint with zero errors, 3,076 Elm tests, 538 runtime
+  tests, 246 port checks, and 37 mock browser checks passed. The two-node
+  local server passed all four foundation cases. The room and DM
+  screenshots reported no issues at 320, 390, and 1280 px.
+  [Foundation receipt](/tmp/onyx-thread-tail/foundation.json)
+  [Screenshot report](/tmp/onyx-thread-tail/screens/report.json)
+- The first audit process was terminated before it produced a final
+  report. The isolated rerun passed 850 checks with 197 skipped and
+  no failures.
+  [Full audit rerun](/tmp/onyx-thread-tail/audit/elm-audit/results.json)
+- The isolated typing probe opened the same loaded 400-message room
+  on both staged builds and recorded 100 inputs per build at 4× CPU
+  throttling. P95 was 49 ms on the baseline and 53 ms on the candidate,
+  a smaller difference than the typing sample in the full replay
+  workload.
+  [Alternating typing observations](/tmp/onyx-thread-tail/typing.log)
+
+## Session 2026-11-28 — Measure replay checkpoints in the browser
+
+- A trace of the previous benchmark captured timer tasks of 422 and
+  356 ms that were scheduled during DevTools evaluation. It also
+  captured a 336 ms animation frame with 312 ms in Elm's callback.
+  The trace completed, and the direct runner reached result collection,
+  where it failed because the output file did not exist. A direct run
+  now creates its JSONL receipt and appends subsequent observations.
+  [Long tasks](/tmp/onyx-replay-attribution/long-tasks.json)
+  [Timer origins](/tmp/onyx-replay-attribution/timers.json)
+- The benchmark now arms a transcript observer before each cohort and
+  checks for a unique exact marker at the tail under the 10-second
+  browser deadline. The runner uses a new comparison version. The
+  updated baseline observed all ten checkpoints and completed all five
+  persistence cycles in each lane on the byte-identical audited build.
+  Desktop peaked at 103 ms and measured 10.37% retained heap growth
+  against the 10% target. Mobile peaked at 419 ms with eight tasks over
+  200 ms and a 5.09-second median settlement.
+  [Measurement method](performance-methodology.md)
+  [Baseline receipt](/tmp/onyx-replay-attribution/v4-baseline.json)
+- A storage-only prototype pipelined reads during pruning. The median
+  replacement went from 163 to 203 ms, and the median insert went from
+  147 to 199 ms. The prototype was discarded.
+  [Pruning observations](/tmp/onyx-replay-attribution/prune-browser.log)
+- Increasing write batches from 128 to 200 rows lowered median
+  1,000-row snapshot time from 1.88 to 1.53 seconds, while the peak
+  task rose from 81 to 119 ms. In a second direct comparison, pacing
+  the 200-row transaction across browser tasks lowered median snapshot
+  time from 1.81 to 1.68 seconds. Its longest write task was 76 ms
+  versus 73 ms in the corresponding baseline. All runs retained the
+  most recent 400 rows.
+  [Write size](/tmp/onyx-replay-attribution/put-size.log)
+  [Paced writes](/tmp/onyx-replay-attribution/segmented-put.log)
+- The full paced-write run preserved all five durable cycles in both
+  browser lanes. Desktop median settlement fell from 2.00 to 1.23
+  seconds. Mobile median settlement fell from 5.09 to 4.80 seconds,
+  while input p95 rose from 51 to 62 ms, tasks over 200 ms rose from
+  8 to 29, and the peak rose from 419 to 473 ms. The paced-write
+  change and its regression test were removed. The runtime files
+  match the updated baseline hashes.
+  [Paced replay receipt](/tmp/onyx-replay-attribution/v4-paced.json)
+  [Sequential comparison](/tmp/onyx-replay-attribution/v4-comparison.log)
+- A marked trace of the restored build placed all three captured tasks
+  above 200 ms before the final persistence wait for their cycle. The
+  two timer tasks measured 356 and 362 ms and were scheduled during
+  DevTools evaluation. The 305 ms animation frame spent 282 ms in
+  Elm's callback while the second cohort was arriving. No task above
+  200 ms was recorded during either marked final persistence wait.
+  The phase marks do not rule out background writes during ingestion.
+  [Marked trace summary](/tmp/onyx-replay-attribution/final-trace.log)
+- The direct trace run created its receipt and recorded all ten mobile
+  checkpoints and five durable cycles. The restored source matches
+  the updated baseline digest. Typechecks, lint with zero errors,
+  3,075 Elm tests, 538 runtime tests, 246 port checks, 37 mock browser
+  checks, and three performance fixture tests passed.
+  [Direct diagnostic receipt](/tmp/onyx-replay-attribution/v4-trace/result.jsonl)
+
+## Session 2026-11-28 — Keep the same message in view while reading earlier
+
+- A phone transcript reading earlier keeps a visible message at its
+  viewport position as newer messages come in. It tracks the first few
+  visible messages so the next one can take over if the first leaves the
+  render window. It checks the saved position again when the pane or
+  transcript resizes. Returning to the latest message releases the saved
+  position and the resize observer.
+- The browser regression failed on the previous build in Chromium,
+  Firefox, and WebKit. On the fix, all twelve repeats passed across the
+  same engines. The check delivered three ten-message bursts and expanded
+  a rendered row to simulate a late media resize. The same message stayed
+  within two pixels of its saved offset. **Back to latest** returned to
+  the newest message.
+  [Baseline failures](/tmp/onyx-reader-anchor-baseline-final/elm-audit/results.json)
+  [Repeated browser regression](/tmp/onyx-reader-anchor-repeat/elm-audit/results.json)
+- The latest-message view made zero repeated style reads across 15
+  incoming batches in both before and after Chromium runs at 4× CPU
+  throttling. All four runs stayed at the tail and resized to desktop.
+  [Tail-follow probe](/tmp/onyx-reader-anchor-tail-style.log)
+- Both typechecks, lint with zero errors, 3,075 Elm tests, 538 runtime
+  tests, 246 port checks, and 37 mock browser checks passed. The port
+  regression covers a retired anchor, a delayed automatic scroll event,
+  and resize observer cleanup. The keepalive smoke test now advances
+  a controlled clock through the idle and timeout boundaries after a
+  real-timer failure under concurrent browser load.
+  [Port gate rerun](/tmp/onyx-reader-anchor-final-ports-rerun.log)
+- Twelve focused browser checks also passed on the final staged build.
+  Room and DM screenshots at 320, 390, and 1280 px reported no issues,
+  and all 42 shell assets verified.
+  [Focused staged audit](/tmp/onyx-reader-anchor-final-cross/elm-audit/results.json)
+  [Screenshot report](/tmp/onyx-reader-anchor-final-screens/report.json)
+- All four foundation cases passed against the two-node local server.
+  [Foundation receipt](/tmp/onyx-reader-anchor-foundation.json)
+- The full desktop and phone audit passed 850 checks with 197 skipped.
+  [Full browser audit](/tmp/onyx-reader-anchor-final-audit/elm-audit/results.json)
+
+## Session 2026-11-28 — Avoid repeated mobile transcript layout reads
+
+- A transcript following the newest message in a reversed layout stays
+  at scroll position zero as rows arrive. The browser bridge skips repeat
+  tail measurements there and checks again after a scroll, viewport resize,
+  or explicit reveal. It continues to check whether the unread divider is
+  visible. A port regression covers appends, a near-tail reader movement,
+  and a resize into the normal desktop layout.
+- In a 400-message room at 4× CPU throttling, each baseline run read the
+  transcript's computed style 15 times over 15 batches of 10 incoming
+  messages. Both prototype runs made zero reads. All four runs followed
+  the latest message and landed at the desktop tail after resizing.
+  [Alternating browser observations](/tmp/onyx-replay-scroll-browser.log)
+- Firefox and emulated iPhone WebKit also followed incoming messages,
+  stayed away from the tail when scrolled farther back, and correctly
+  reached the desktop tail after a resize. A separate test closer to
+  the tail reproduced an unintended jump during a ten-message batch
+  in both engines on the baseline and candidate.
+  [Cross-engine scroll checks](/tmp/onyx-replay-scroll-browser-cross-verified.log)
+  [Earlier-reader offsets](/tmp/onyx-replay-scroll-earlier-anchor.log)
+- In WebKit, disabling native scroll anchoring held the numeric offset
+  through that burst. The message at the same viewport position still
+  changed from row 552 to row 564. Preserving the reader's message
+  requires more than keeping the offset.
+  [Viewport anchor probe](/tmp/onyx-replay-scroll-anchor-row.log)
+- The fresh full-replay baseline passed desktop with a 104 ms peak task.
+  Its mobile run missed the 10-second assertion for the 1,000th message of
+  the second cycle. The follow-up DOM snapshot already showed that message
+  at the tail. The run gives no mobile replay comparison.
+  [Replay receipt](/tmp/onyx-replay-scroll-baseline.json)
+  [Timeout diagnostic](/tmp/onyx-replay-scroll-baseline.log)
+- The optimized build completed all five replay and persistence cycles
+  in desktop and mobile Chromium. Desktop peaked at 97 ms and met the
+  thresholds. Mobile input p95 was 50 ms and retained heap grew 1.9%.
+  Mobile replay still exceeded the 200 ms target, with eight tasks above
+  it and a peak of 432 ms. The audit and replay stages had identical
+  bytes. The observed source change was limited to the scroll bridge and
+  its smoke test.
+  [Optimized replay receipt](/tmp/onyx-replay-scroll-candidate.json)
+- Both typechecks, lint with zero errors, 3,075 Elm tests, 538 runtime
+  tests, 245 port checks, and 37 mock browser checks passed. Eight targeted
+  Firefox and emulated iPhone WebKit checks passed. Room and DM snapshots
+  at 320, 390, and 1280 px reported no issues. All 42 shell assets verified.
+  [Targeted browser results](/tmp/onyx-replay-scroll-cross/elm-audit/results.json)
+  [Viewport screenshots](/tmp/onyx-replay-scroll-screens/report.json)
+- The full desktop and phone audit passed 844 checks with 197 skipped.
+  [Full browser audit](/tmp/onyx-replay-scroll-audit/elm-audit/results.json)
+
+## Session 2026-11-28 — Identify the server in connection settings
+
+- Connection settings show the transport's server address. A custom
+  server's IRC network name is shown as **Reported network** once it
+  advertises one. The address excludes the URL path and query. A disconnected
+  custom server's previous network name is hidden, and registered Onyx nodes
+  retain their Onyx label.
+- The custom-server notice is visible on the sign-in screen before the
+  socket opens. Sign-in copy refers to the account on that server.
+  The mock wire advertised `NETWORK=Neighborhood`. The dialog previously
+  showed Onyx and now shows `fable-audit.test` and Neighborhood.
+  [Before](/tmp/onyx-custom-network-label-probe.log)
+  [After](/tmp/onyx-network-label-final-probe.log)
+- Twelve sign-in and connection checks passed across desktop and phone
+  Chromium, Firefox, and emulated iPhone WebKit. Screenshots cover
+  320, 390, and 1280 px. All 42 staged shell assets verified.
+  [Focused browser results](/tmp/onyx-network-label-cross-audit/elm-audit/results.json)
+  [320 px screenshot](/tmp/onyx-network-label-final-screens/gate-signin-320x568.png)
+- Both typechecks, lint with zero errors, 3,075 Elm tests, 538 runtime
+  tests, 244 port checks, and 37 mock browser checks passed.
+  The two-node local-server lab passed all four foundation cases.
+  [Foundation receipt](/tmp/onyx-network-label-foundation.json)
+- The full desktop and phone audit passed 844 checks with 197 skipped.
+  [Full browser audit](/tmp/onyx-network-label-final-audit/elm-audit/results.json)
+- The latest staged build kept the search latency gain. In the
+  400-message room at 4× CPU throttling, input-to-highlight p95 was
+  31 ms versus 138 ms on the earlier baseline. Two baseline runs
+  bracketed two staged-build runs, with 24 samples per build.
+  [Search benchmark](/tmp/onyx-network-label-latest-search.log)
+
+## Session 2026-11-28 — Review clearing retained drafts
+
+- Clearing retained drafts after reconnect now shows the number of drafts
+  affected across this tab's conversations and requires a second action.
+  The review focuses **Keep drafts**. Canceling keeps the draft text,
+  and a confirmed clear returns focus to the composer. Navigation and
+  editing close the review.
+- A reconnect journey created drafts in two rooms and verified cancellation,
+  confirmation, and focus in Chromium, Firefox, and emulated iPhone WebKit.
+  Both confirmation buttons fit at 320 × 568 and measured 44 px in height.
+  [Reconnect journey](/tmp/onyx-draft-scope-focus/elm-audit/results.json)
+  [320 px screenshot](/tmp/onyx-draft-scope-320.png)
+- Both typechecks, lint with zero errors, 3,074 Elm tests, 538 runtime
+  tests, 244 port checks, and 37 mock browser checks passed. All 42 staged
+  shell assets verified. All 14 CI-selected WebKit checks and eight
+  browser stress cases passed locally.
+  The full desktop and phone audit passed 838 checks with 197 skipped.
+  [Desktop and phone audit](/tmp/onyx-draft-scope-audit/elm-audit/results.json)
+  [WebKit CI selection](/tmp/onyx-draft-scope-webkit-ci/elm-audit/results.json)
+  [Browser stress receipt](/tmp/onyx-draft-scope-stress.json)
+- A separate connection-settings probe found that a custom endpoint
+  advertised `NETWORK=Neighborhood` while the dialog displayed Onyx.
+  [Connection label probe](/tmp/onyx-custom-network-label-probe.log)
+
+## Session 2026-11-28 — Search on short phone screens
+
+- When search is open on a short phone screen, the transcript uses the
+  composer's space. Search keeps an active composer or schedule dialog
+  usable during a resize. Closing search restores the draft and returns
+  focus to the Search button. The transcript's skip control, Reply, Edit,
+  and Quote open the composer directly from search.
+- Previous, Next, and Close sit beside the query. The selected message has
+  a visible outline, and the floating unread jump leaves the match text
+  clear in the compact layout. Saved, device, and archived search controls
+  remain available by scrolling the panel.
+- At 320 × 568 with an unsent draft, transcript height rose from 13 to
+  191 px. The whole 122 px selected row was visible. At 568 × 320 the
+  transcript had 99 px and the regression verified the match text and
+  search controls. At 844 × 390 the transcript grew from 20 to 168 px
+  and showed the full selected row. The 390 × 844 probe measured the
+  same transcript height as before.
+  [Baseline regression](/tmp/onyx-short-search-baseline/elm-audit/results.json)
+  [Geometry observations](/tmp/onyx-short-search-complete-geometry.log)
+  [320 px screenshot](/tmp/onyx-short-search-320x568.png)
+  [Schedule dialog resize check](/tmp/onyx-short-search-complete-dialog.log)
+  [Forced-colors outline](/tmp/onyx-short-search-complete-forced.log)
+- The 20 targeted browser checks passed across Chromium, Firefox, and
+  WebKit. The 13 CI-selected WebKit checks also passed locally. The
+  default gates passed 3,074 Elm tests, 538 runtime tests, 244 port
+  checks, and 37 mock browser checks, plus both typechecks and lint with
+  zero errors. All 42 staged shell assets verified.
+  [Targeted browser checks](/tmp/onyx-short-search-handoff-focus/elm-audit/results.json)
+  [WebKit CI selection](/tmp/onyx-short-search-handoff-webkit-ci/elm-audit/results.json)
+- The desktop and phone audit passed 831 checks with 197 skipped. One
+  Chromium check failed because its relative-time fixture contained no
+  messages from today near midnight. With a same-day message in the
+  fixture, the check passed in desktop and phone Chromium.
+  [Full audit](/tmp/onyx-short-search-handoff-audit/elm-audit/results.json)
+  [Corrected separator check](/tmp/onyx-short-search-separator-rerun/elm-audit/results.json)
+- The separate browser stress run passed all eight mock cases, including
+  a draft surviving an IndexedDB quota failure and same-profile account
+  isolation for device history and pending sends.
+  [Stress receipt](/tmp/onyx-short-search-stress.json)
+
+## Session 2026-11-27 — Open archived search results
+
+- Selecting an archived search result opens its exact message. If the row
+  is already loaded, Onyx focuses it immediately. Otherwise Onyx requests
+  `CHATHISTORY AROUND` by message ID and keeps search open until the
+  selected row arrives. A missing result or refused request leaves search
+  open for retry. Changing the query retires the selection.
+- The mock browser test opens an archived result that shares its timestamp
+  with a neighboring message. It retries an empty history reply, focuses
+  the selected row, and preserves an unsent draft.
+- Chromium and Firefox both passed the new browser journey over WSS against
+  the build-proven two-node local server. The selected message was outside
+  the first history page, and the browser loaded its context and focused
+  it. Both labs passed the three other browser cases and 101 raw history
+  assertions. Equal-time continuation still failed, and the rate-limit
+  test lacked a deterministic trigger.
+  [Chromium receipt](/tmp/onyx-archive-verified-history.json)
+  [Firefox receipt](/tmp/onyx-archive-firefox-history.json)
+- Both typechecks, lint with zero errors, 3,073 Elm tests, 538 runtime tests,
+  561 root tests, 244 port checks, and 37 mock browser checks passed.
+  The default desktop and phone audit passed 826 checks with 197 skipped.
+  The focused mock journey passed in stock Firefox and emulated iPhone
+  WebKit. All 42 staged shell assets verified.
+  [Desktop and phone audit](/tmp/onyx-archive-verified-audit/elm-audit/results.json)
+  [Cross-engine browser checks](/tmp/onyx-archive-verified-cross/elm-audit/results.json)
+
+## Session 2026-11-27 — Keyboard message search
+
+- Chromium reproduced an empty composer after pressing Ctrl+F with an
+  unsent message. The shortcut now opens or refocuses message search
+  with the draft and query intact. The browser retains its find shortcut
+  on public pages and at the connect gate.
+  [Baseline reproduction](/tmp/onyx-ime-baseline/elm-audit/results.json)
+- Enter and Shift+Enter move through matches with focus in the search
+  field. The transcript scrolls to the highlighted row, including system
+  events. Escape inside the panel returns focus to the conversation's
+  Search button when available. Search shortcuts leave composition
+  confirmation and cancellation keys to the input method.
+  [Cross-engine regression](/tmp/onyx-ime-cross-engine/elm-audit/results.json)
+  [Chromium composition probe](/tmp/onyx-ime-native-probe.log)
+- Both typechecks, lint with zero errors, 3,072 Elm tests, 538 runtime
+  tests, 244 port checks, and 37 mock browser checks passed. All 42 staged
+  shell assets verified. The desktop and phone audit passed 820 checks
+  with 197 skipped across the default profiles. All 12 CI-selected
+  WebKit checks passed locally.
+  [Desktop and phone audit](/tmp/onyx-ime-audit/elm-audit/results.json)
+  [WebKit CI selection](/tmp/onyx-ime-webkit-ci/elm-audit/results.json)
+- The search panel fit horizontally at 320, 390, and 1280 px. With a
+  two-line unsent draft and its session-only storage notice at 320 × 568,
+  the transcript had 13 px of height and showed 2 px of the highlighted
+  row. The same match was fully visible at 390 × 844 and 1280 × 800.
+  These measurements informed the short-screen search change above.
+  [Viewport measurements](/tmp/onyx-ime-search-geometry.log)
+  [320 px screenshot](/tmp/onyx-ime-search-320.png)
+- A later CSS probe gave the transcript 191 px at 320 × 568 by using
+  the composer space while search was open. The full 122 px match was
+  visible, and Escape restored the draft and returned focus to Search.
+  [Short-viewport prototype measurements](/tmp/onyx-search-short-screen-probe.log)
+- A mock-server probe confirmed a reproducible archived-result navigation
+  gap. Onyx received and displayed a result, then closed search when the
+  result was clicked. The click sent no history request and the archived
+  message was absent from the transcript.
+  [Archived-result probe](/tmp/onyx-archived-click-probe.log)
+
+## Session 2026-11-27 — Vault replay experiments
+
+- Batching record ID digests reduced desktop median write settlement from
+  1.55 to 1.32 seconds. In mobile emulation it increased median settlement
+  from 4.21 to 4.55 seconds and peak task duration from 357 to 371 ms. The
+  batching change was reverted.
+  [Replay receipt](/tmp/onyx-vault-hash-candidate.json)
+- An IndexedDB count before pruning avoided the cursor for replacements at
+  the 400-message cap when expiry was disabled. In Chromium at 4× CPU
+  throttling, median write time for 100 replacements fell from 164 to 66 ms
+  across 20 samples per build. Median write time for 50 fresh inserts over
+  the cap rose from 148 to 158 ms across 12 samples per build.
+  [IndexedDB observations](/tmp/onyx-vault-count-browser.log)
+- The full count-before-pruning replay run completed all five durable
+  cycles per lane on the same host and methodology as the transcript run.
+  Desktop median settlement moved from 1.55 to 1.52 seconds. Mobile median
+  settlement rose from 4.21 to 4.60 seconds, the peak task rose from 357 to
+  424 ms, and tasks over 200 ms went from six to seven. The vault change was
+  reverted. Both vault files match the transcript run's source hashes.
+  [Transcript receipt](/tmp/onyx-mobile-render-candidate.json)
+  [Count-before-pruning receipt](/tmp/onyx-vault-count-candidate.json)
+- Verification after reverting both experiments passed both typechecks,
+  lint with zero errors, 3,071 Elm tests, 538 runtime tests, 242 port checks,
+  and 37 mock browser checks. The local-server lab passed all three browser
+  cases and 101 raw history assertions. It reproduced the equal-timestamp
+  paging failure, and the rate-limit case lacked a deterministic trigger.
+  [Local-server receipt](/tmp/onyx-vault-final-history.json)
+
+## Session 2026-11-27 — Transcript search and replay costs
+
+- Elm looks up a history landing when a reveal is due. The transcript
+  shares one search selection across its row highlights, and adjacent
+  rows in the same UTC minute reuse their local calendar date. A view
+  regression covers messages in the same minute and at local midnight.
+- In a 400-message room at 4× CPU throttling, the time from entering a
+  query to highlighting the matching transcript row fell from 126 to
+  27 ms at p95. Two baseline runs bracketed two candidate runs, with
+  24 samples per build.
+  [Search observations](/tmp/onyx-mobile-search-paired.log)
+- Sequential full replay runs on the same host and methodology completed
+  all five ingest and durable write cycles per lane. On mobile emulation,
+  the peak fell from 423 to 357 ms, tasks over 200 ms fell from 13 to six,
+  input p95 fell from 92 to 61 ms, and median persistence settlement fell
+  from 4.40 to 4.21 seconds. The proposed 200 ms peak remains open.
+  Desktop peaked at 101 ms and met the proposed thresholds in this run.
+  [Baseline receipt](/tmp/onyx-mobile-render-baseline.json)
+  [Candidate receipt](/tmp/onyx-mobile-render-candidate.json)
+- The push deadline test now waits for the simulated timer to register
+  before firing it. The initial runtime run timed out under parallel browser
+  load. The rerun passed all 538 tests, with the production bundle unchanged.
+  [Runtime rerun](/tmp/onyx-mobile-render-runtime-final.log)
+- A Firefox section-link focus failure reproduced on both the baseline and
+  transcript candidate. About and Stats now use native navigation for their
+  in-page links, as the skip links already do. The final build passed all
+  sixteen Firefox repeats. Keyboard activation moved focus and updated the
+  fragment for all nine links in Chromium, Firefox, and WebKit.
+  [Baseline repeat](/tmp/onyx-mobile-render-anchor-baseline/elm-audit/results.json)
+  [Firefox fix repeat](/tmp/onyx-mobile-render-focus-repeat/elm-audit/results.json)
+  [Cross-engine keyboard check](/tmp/onyx-mobile-render-focus-all.log)
+- One pointer check in the broad Firefox run still missed its link. A probe
+  captured a click landing on a `div` and leaving the URL unchanged. The
+  Stats audit now waits for the feed to settle before clicking. The full
+  Firefox rerun passed 122 checks with 45 skipped, and the updated section
+  link check passed in the six Chromium profiles and WebKit.
+  [Pointer probe](/tmp/onyx-mobile-render-pointer-probe.log)
+  [Firefox rerun](/tmp/onyx-mobile-render-focus-firefox-final/elm-audit/results.json)
+  [Other section-link reruns](/tmp/onyx-mobile-render-focus-other-repeat/elm-audit/results.json)
+- Final verification covered 1,060 passing browser cases with 285 skipped
+  across the full runs and reruns. All eleven CI-selected WebKit cases
+  passed locally. Typechecks, lint, 3,071 Elm tests, 242 port checks, and 37
+  mock browser checks passed. Room and DM screenshots at 320, 390, and
+  1280 px reported no layout issues. All 42 staged shell assets verified.
+  [Original Chromium and Firefox run](/tmp/onyx-mobile-render-focus-other/elm-audit/results.json)
+  [Full WebKit run](/tmp/onyx-mobile-render-focus-webkit/elm-audit/results.json)
+  [CI selector](/tmp/onyx-mobile-render-focus-ci/elm-audit/results.json)
+
+## Session 2026-11-27 — Invite entry on narrow screens
+
+- The invite page shows the room once, followed by the name field and Join
+  button. The optional sender, topic, and room access note follow the form.
+  A roomless link explains the fallback and labels its primary action
+  **Open Onyx**. Share metadata and the room handoff use the existing links.
+- At 320 × 568 in Chromium the bottom edge of Join moved from about 589 px
+  to 359 px for `#root` and from about 818 px to 487 px for a long room name.
+  WebKit also showed the full action with no horizontal overflow. The audit
+  covers the long room, preserved context, and the roomless route to `/app/`.
+  [Before](/tmp/onyx-invite-before.png)
+  [After in Chromium](/tmp/onyx-invite-after-chromium.png)
+  [After in WebKit](/tmp/onyx-invite-after-webkit.png)
+- An invalid name is announced after submit and linked to the focused
+  field. Editing clears the error. The invite journey checks the field's
+  accessible description and then continues through nick refusal, retry,
+  chat, reconnect, and history.
+- The browser audit passed 1,060 cases with 285 skipped and zero failures
+  or flaky results. Typechecks, lint, 3,070 Elm tests, 538 runtime tests,
+  242 port checks, and 37 mock browser checks passed. The ten CI-selected
+  WebKit cases passed locally.
+  [WebKit audit](/tmp/onyx-invite-audit-webkit/elm-audit/results.json)
+  [Chromium and Firefox audit](/tmp/onyx-invite-audit-other/elm-audit/results.json)
+  [CI selector](/tmp/onyx-invite-ci/elm-audit/results.json)
+- The final rebuild changed only the clipboard failure text and generated
+  build metadata. All ten invite checks passed on that rebuild. Blocking
+  clipboard access confirmed the error was announced and Join stayed enabled
+  in Chromium, Firefox, and WebKit. All 42 staged shell assets verified.
+  [Staged file comparison](/tmp/onyx-invite-copy-artifacts.log)
+  [Invite rerun](/tmp/onyx-invite-copy-focused/elm-audit/results.json)
+  [Clipboard probe](/tmp/onyx-invite-copy-browser.log)
+
+## Session 2026-11-27 — WebKit phone audit and message actions
+
+- The WebKit 26.4 phone profile reproduced a missing-glyph square in
+  the transcript's message-actions button. The button now uses Onyx's
+  existing three-dot icon and retains its accessible name. The browser
+  audit checks that the icon has a rendered mask.
+  [Before](/tmp/onyx-webkit-iphone-screens/room.png)
+  [After](/tmp/onyx-webkit-iphone-screens/room-after.png)
+  [Forced-colors rendering](/tmp/onyx-webkit-iphone-screens/room-forced-colors.png)
+- The opt-in audit uses the iPhone 13 viewport and Playwright touch events.
+  The guest journey taps Join, Send, and the room navigation controls.
+  CI includes that journey, skip links, message actions, inbox-to-message
+  focus, and one- and two-tab worker updates. Physical-device testing
+  remains open.
+- A repeat run reproduced delayed focus after activating the landing skip
+  link in seven of sixteen cases. The focus trace measured approximately
+  four to five seconds between the fragment change and Elm's focus call.
+  Native fragment navigation focused the destination in all 12 probes
+  and is now used by the public and app skip links. The rebuilt client
+  passed all 16 repeats under the same eight-worker load.
+  [Reproduction](/tmp/onyx-webkit-skip-repeat/elm-audit/results.json)
+  [Elm focus trace](/tmp/onyx-webkit-skip-probe.log)
+  [Native focus probe](/tmp/onyx-webkit-native-skip-probe.log)
+  [Rebuilt-client repeat](/tmp/onyx-webkit-native-repeat/elm-audit/results.json)
+- Inbox focus waits for the exact message row to receive focus and enter
+  the viewport. The phone profile exercises rail label reveal through
+  keyboard focus. The forced-colors checks still verify rendered colors
+  and borders and record the missing `forced-color-adjust` CSS property
+  on this WebKit build.
+- The final WebKit run passed 123 cases with 43 skipped and zero failures
+  or flaky results. The Chromium and stock Firefox matrix passed 928 cases
+  with 242 skipped and zero failures or flaky results. All nine CI-selected
+  cases passed locally. Typechecks, lint, 3,070 Elm tests, 538 runtime tests,
+  242 port checks, and 37 mock browser checks passed. The staged worker
+  envelope matched all 42 assets.
+  [WebKit report](/tmp/onyx-webkit-native-webkit/elm-audit/results.json)
+  [Chromium and Firefox report](/tmp/onyx-webkit-native-other/elm-audit/results.json)
+  [Local run of the CI selector](/tmp/onyx-webkit-native-ci/elm-audit/results.json)
+  [Screenshot report](/tmp/onyx-webkit-native-screens/report.json)
+
+## Session 2026-11-27 — Stock Firefox browser audit
+
+- An empty page reproduced the stackless Firefox BiDi permission error
+  from Playwright preloads and DOM snapshots. A page script throwing the
+  same message carried a source frame. The Firefox audit retains
+  failure actions and screenshots, records the exact stackless preload
+  error as a driver annotation, and still checks for application errors.
+  [Blank-page probe](/tmp/onyx-firefox-no-app-probe.log)
+  [Page-error provenance probe](/tmp/onyx-firefox-error-provenance.log)
+- Stock Firefox uses native dark-mode preferences and a separate
+  forced-colors profile. The continuation-row check follows the
+  browser's actual hover media query. The forced-colors checks assert
+  that the media query is active before measuring styles.
+- The one- and two-tab worker update cases use a native TLS WebSocket
+  with the existing mock IRC replies. All four targeted cases passed
+  across Chromium and Firefox, covering draft protection, activation,
+  reconnection, and the new build ID after reload.
+  [Cross-browser worker checks](/tmp/onyx-firefox-verified-worker/elm-audit/results.json)
+- Typechecks, lint, 3,070 Elm tests, 538 runtime tests, 561 shared tests,
+  242 port checks, and 37 mock browser checks passed.
+- The combined browser audit passed 928 cases with 242 skipped and zero
+  failures or flaky results. Stock Firefox passed 119 cases and its native
+  forced-colors profile passed both checks. The report records the known
+  BiDi preload diagnostic on 36 Firefox cases.
+  [Combined browser audit](/tmp/onyx-firefox-verified-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Single-line drafts surrounded by blank lines
+
+- A plain chat draft with one nonblank line now sends as an ordinary
+  PRIVMSG. Content-line spaces are preserved, and the wire plan uses
+  the ordinary labeled response when it is available. Extra blank
+  lines around the message are omitted on the wire.
+- The signed-in foundation browser negotiated multiline, sent one
+  labeled PRIVMSG for a padded draft, then cleared its queued marker
+  and persisted server acceptance when the held echo was released.
+  The same case still exercised a native batch for a draft with two
+  nonblank lines. All four local foundation cases passed.
+  [Foundation receipt](/tmp/onyx-padded-send-foundation-verified.json)
+- Typechecks, lint, 3,070 Elm tests, 538 runtime tests, 561 shared
+  tests, 242 port checks, nine lab receipt tests, and 37 mock browser
+  checks passed. Home and room screenshots reported no issues at
+  390px and 1280px.
+  [Screenshot report](/tmp/onyx-padded-send-screens/report.json)
+- The Chromium and emulated-phone audit passed 807 checks with 197
+  profile-specific skips.
+  [Browser audit](/tmp/onyx-padded-send-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Delivery status for negotiated multiline sends
+
+- Onyx Server routes inbound multiline batches before labeled-response
+  capture. In the local lab it echoed each line with its own message ID,
+  without a label linking the echo to the original batch.
+- Onyx still sends native multiline batches. Once every frame has been
+  handed to the socket, the client records delivery as unknown and warns
+  before the user sends it again. The transcript shows the server's echoes
+  without a duplicate queued row. A partial handoff keeps the draft, and
+  a later result preserves newer typing.
+- The same outcome reaches the conversation when the outbox sends a
+  batch after reconnect. The reducer handles either order of the queue
+  result and the outbox dispatch result. Fully admitted batches remain
+  ineligible for replay and use the journal's existing retention window.
+- Typechecks, lint, 3,069 Elm tests, 538 runtime tests, 561 shared
+  tests, 242 port checks, nine lab receipt tests, and 37 mock browser
+  checks passed. The four foundation cases passed on local Onyx Server.
+  The authenticated case verified one native batch, one transcript row
+  per echo, and the unknown outcome in both IndexedDB and the composer.
+  Home and room screenshots reported no issues at 390px and 1280px.
+  [Foundation receipt](/tmp/onyx-multiline-verified-foundation.json)
+  [Screenshot report](/tmp/onyx-multiline-verified-screens/report.json)
+- The Chromium and emulated-phone audit passed 807 checks with 197
+  profile-specific skips. The public keyboard test waits for the page
+  content before sending Tab, and the 35-page width sweep has enough
+  time to finish under parallel load.
+  [Browser audit](/tmp/onyx-multiline-verified-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Server rejection in the delivery journal
+
+- The runtime settles an ordinary labeled chat send on a matching server
+  refusal, including when it arrives in a labeled response batch. The
+  client clears the queued row and shows “Message not delivered.” If
+  rejection arrives before the queue result, the composer keeps the draft.
+  An authenticated rejection is terminal, so the journal cannot retry it.
+- The runtime retains bounded correlation for up to five additional
+  minutes after the 30-second response window. A send whose independently
+  labeled parts have mixed outcomes stays unresolved. Negotiated outbound
+  multiline batches still lack a runtime server-outcome correlation.
+- The source-bound Onyx Server foundation passed all four cases. In the
+  authenticated browser case a room-membership change caused a real
+  labeled rejection, which was committed to IndexedDB and shown in the
+  app. Chromium and Firefox also passed the mock browser test that
+  delivered a batched rejection after a real 31-second delay.
+  [Foundation receipt](/tmp/onyx-journal-runtime-foundation.json)
+- Typechecks, lint, 3,068 Elm tests, 535 runtime tests, 561 shared tests,
+  242 port checks, nine lab receipt tests, and 37 mock browser checks
+  passed. Home and room screenshots reported no issues at 390px and
+  1280px.
+  [Screenshot report](/tmp/onyx-journal-runtime-screens/report.json)
+- The Chromium and emulated-phone audit passed 807 checks, with 197
+  profile-specific skips.
+  [Browser audit](/tmp/onyx-journal-runtime-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Late rejections for Elm labeled sends
+
+- An Elm-managed send can now move from “Delivery outcome unknown” to
+  “Message not delivered” when a matching rejection arrives on the same
+  connection. The client handles both direct and batched replies, clears
+  the provisional rows, and emits no retry. The correlation checks cover
+  the command, any room or recipient named in a PRIVMSG failure, and the
+  current connection and owner.
+- Typechecks, lint, 3,068 Elm tests, 532 runtime tests, 241 port
+  smokes, and 36 mock browser checks passed. The source-bound foundation
+  browser and wire cases passed. The Home and room screenshots reported
+  no issues at 390px and 1280px.
+  [Foundation receipt](/tmp/onyx-send-rejection-foundation.json)
+  [Screenshot report](/tmp/onyx-send-rejection-screens-verified/report.json)
+- The browser audit recorded 864 passes, 242 skips, and 64 failures.
+  The Chromium width check timed out and passed on its own. Firefox
+  recorded 63 failures. Nine targeted checks on the prior build reproduced
+  the Firefox failure types, including permission errors, row height,
+  color handling, and service-worker updates.
+  [Full audit](/tmp/onyx-send-rejection-audit/elm-audit/results.json)
+  [Chromium width rerun](/tmp/onyx-send-rejection-audit-route-recheck/elm-audit/results.json)
+- Journal-managed sends use the runtime acceptance registry. Its late
+  rejection path still needs work. The PRIVMSG arm handles matching echoes
+  and bypasses the labeled failure check, and its label expires after 30 seconds.
+
+## Session 2026-11-27 — Unread counts after a read-marker update
+
+- Read-marker and history rebuilds apply the same delivery and notification
+  filters used for live chat. System rows, pending sends, ignored senders,
+  and muted direct messages stay out of unread counts. Mentions-only rooms
+  count matching messages, and out-of-order rows use the oldest qualifying
+  timestamp for the unread divider.
+- Elm tests cover sender exclusions, muted rooms and DMs, highlight
+  keywords, system rows, and the divider. Typechecks, lint, 3,065 Elm tests,
+  532 runtime tests, 241 port smokes, and 36 mock browser checks passed.
+  Ordinary local history passed 101 wire assertions and three browser
+  checks. Equal-time continuation still fails on the server.
+  [History receipt](/tmp/onyx-unread-rebuild-history-verified.json)
+- The mentions-only regression passed in all seven browser profiles.
+  The full audit passed 807 checks with 197 profile-specific skips. Home
+  and Rooms screenshots reported no issues at 390px and 1280px.
+  [Browser audit](/tmp/onyx-unread-rebuild-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Opening a conversation and delayed history
+
+- Opening a room or DM, or using `/read`, records the newest loaded
+  incoming message as the read position. A later history reply can
+  surface unread messages beyond that point. The guest room position
+  uses the same message boundary.
+- A visit can be saved independently of a read position. An empty room
+  can appear in Continue reading after sign-in, and reopening with no
+  loaded messages preserves a previously saved read position.
+- The source-bound foundation lab passed all four cases, including Home
+  resume after signing back in. Normal history again passed 101 wire
+  assertions and all three browser checks. The server's equal-time
+  continuation case still fails.
+  [Foundation receipt](/tmp/onyx-open-read-foundation.json)
+  [History receipt](/tmp/onyx-open-read-history.json)
+- Typechecks, lint, 3,063 Elm tests, 532 runtime tests, 241 port smokes,
+  and 36 mock browser checks passed. The full audit passed 792 checks
+  with 197 profile-specific skips. Its seven failures in the new replay
+  test passed after narrowing the message selector, and the public-route
+  width check passed on an isolated rerun after timing out in the full
+  run. Home and room screenshots reported no issues at 390px and 1280px.
+  [Full audit](/tmp/onyx-open-read-audit/elm-audit/results.json)
+  [Replay rerun](/tmp/onyx-open-read-audit-recheck/elm-audit/results.json)
+  [Width rerun](/tmp/onyx-open-read-route-recheck/elm-audit/results.json)
+
+## Session 2026-11-27 — Home catch-up and delayed history
+
+- Home's **Mark all caught up** marks each conversation through the newest
+  incoming message already loaded in that conversation. A local send or
+  system row cannot move that boundary. A later history reply can still
+  surface unread messages beyond it, even when their timestamps precede the
+  click.
+- Elm checks the resulting MARKREAD timestamp, out-of-order delivery and
+  the unread count after replay. All seven browser audit profiles exercised
+  the same sequence through Home. Ordinary local history passed all 101 wire
+  assertions and three browser checks. The equal-time failure still
+  reproduces on the server.
+  [History receipt](/tmp/onyx-bulk-read-history.json)
+- Typechecks, lint, 3,062 Elm tests, 532 runtime tests, 241 port smokes, and
+  36 mock browser checks passed. The full audit passed 793 checks with 197
+  profile-specific skips. Home screenshot reports had no issues at 390px
+  and 1280px.
+  [Browser audit](/tmp/onyx-catch-up-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Reading during a pending marker lookup
+
+- A new read position can be sent while a lookup or older write is pending.
+  The runtime tracks the newest write per conversation and requires the server
+  marker to reach that timestamp. Duplicate or older write attempts leave the
+  newest entry intact. A failed replacement send preserves earlier tracking.
+- The runtime integration tests covered unset, timed-out, and pending
+  lookups, late replies, and a socket send failure. Typechecks, lint,
+  532 runtime tests, 3,061 Elm tests, 241 port smokes, and 36 mock browser
+  checks passed. Normal local history passed all 101 wire assertions and three
+  browser checks. The known equal-time continuation failure still reproduces.
+  [History receipt](/tmp/onyx-marker-supersession-history.json)
+
+## Session 2026-11-27 — Read-marker retries
+
+- An unset server reply now completes a pending read-marker lookup. A
+  silent lookup stops blocking new writes after its 15-second deadline.
+  The runtime still admits only one live request per conversation and keeps
+  a pending write intact when an older timestamp or unset reply arrives.
+- Both runtime integration tests sent a follow-up write and verified its
+  valid reply was persisted as confirmed. Typechecks, lint, 531 runtime
+  tests, 3,061 Elm tests, 241 port smokes, and 36 mock browser checks passed.
+  Ordinary local-server history passed all 101 wire assertions and three
+  browser checks. The equal-time server failure still reproduces.
+  [History receipt](/tmp/onyx-marker-recovery-history.json)
+
+## Session 2026-11-27 — Local and confirmed read positions
+
+- Opening a conversation records where this device read. The confirmed
+  position only advances from a valid server marker or the current runtime
+  owner's accepted anchor. A delayed confirmation can update the confirmed
+  position without making locally read messages unread again.
+- A malformed marker leaves the room and Inbox counts intact. Elm coverage
+  checks the marker, the unread boundary, and current-owner and sequence guards.
+  The browser regression confirmed an Inbox mention remained unread across
+  all seven Chromium desktop and phone profiles.
+- Typechecks, lint, 3,061 Elm tests, 529 runtime tests, 241 port smokes, and
+  36 mock browser checks passed. Normal local-server history passed all 101
+  wire assertions and three browser checks. The equal-time omission still
+  reproduces in the server.
+  The full audit passed 779 checks with 197 profile-specific skips. Its seven
+  failures came from the first version of the new Inbox test, which expected
+  an unread count in a Home row that displays mentions. All seven passed
+  with the corrected selector. Inbox screenshots had no reported issues at
+  390px and 1280px.
+  [History receipt](/tmp/onyx-read-authority-history.json)
+  [Full audit](/tmp/onyx-read-authority-audit/elm-audit/results.json)
+  [Inbox regression](/tmp/onyx-read-authority-audit-recheck/elm-audit/results.json)
+
+## Session 2026-11-27 — Equal-time history boundary
+
+- The local lab now verifies an equal-time boundary from server replay.
+  It confirms distinct message IDs at the same timestamp, verifies the
+  truncated first page, then asks for the next page using its last message ID.
+  Both runs omitted the other message at the cursor timestamp. The raw case
+  passed two of three assertions on node A in both topologies.
+  [Two-node receipt](/tmp/onyx-history-ties-chromium.json)
+  [Three-node receipt](/tmp/onyx-history-ties-firefox.json)
+- Onyx Server resolves the message-ID selector to a timestamp. Lotus then
+  skips every row at or after that timestamp. Complete continuation needs
+  the server to use the cursor's exact row position within the timestamp tie.
+- Ordinary history still passed 101 wire assertions and all three browser
+  checks in Chromium and Firefox. The rate-limit trigger remains unavailable.
+  Typechecks, lint, 3,059 Elm tests, 529 runtime tests, 253 Node checks, and
+  36 mock browser checks passed.
+
+## Session 2026-11-27 — History discovery recovery
+
+- History discovery releases a request after 30 seconds without a reply or
+  without the end of an open response batch. Incomplete batches leave the
+  last completed sweep and the conversation list intact.
+- When the server supports labeled standard replies, Onyx retries a timed-out
+  discovery once with a fresh label. Late openings and refusals from the first
+  request leave the retry alone. On a legacy connection, discovery resumes at
+  the next registration on a fresh connection.
+- Chromium and stock Firefox observed matching discovery labels on real WSS
+  and passed the three browser history checks and 101 raw wire assertions.
+  Elm tests covered silent and unfinished responses. Typechecks, lint, 3,059
+  Elm tests, 529 runtime tests, 241 port smokes, and 36 mock Chromium checks
+  passed. Real-server throttling and equal-time pagination remain unverified.
+  [Chromium receipt](/tmp/onyx-history-discovery-chromium.json)
+  [Firefox receipt](/tmp/onyx-history-discovery-firefox.json)
+
+## Session 2026-11-27 — History request timeout
+
+- Conversation history requests that receive no opening batch or matching
+  refusal release their loading state after 30 seconds. The active conversation
+  shows a timeout and keeps the cursor available for a manual retry.
+- Elm tests exercise the deadline, an unfinished late labeled batch during a
+  retry, and unlabeled replies after an earlier request times out. On a legacy
+  connection, valid rows still merge, but an empty page cannot establish
+  exhaustion for that target until the connection is replaced.
+- At 390px, the mock browser waited 30 seconds for a withheld response, saw
+  the timeout, retried the same cursor, and loaded the next older page.
+- Chromium and stock Firefox each passed the three browser history checks and
+  all 101 ordinary wire assertions against the captured Onyx Server build.
+  Real-server throttle and equal-time cases remain blocked.
+  [Chromium receipt](/tmp/onyx-history-watchdog-chromium.json)
+  [Firefox receipt](/tmp/onyx-history-watchdog-firefox.json)
+- Typechecks, lint, 3,057 Elm tests, 529 runtime tests, 241 port smokes, and
+  36 mock browser checks passed. The UI audit passed 778 checks with 197
+  profile-specific skips. The public-route width test timed out during page
+  navigation and passed on an isolated rerun. Room screenshot reports
+  contained no issues at 390px and 1280px.
+  [Full audit](/tmp/onyx-history-watchdog-audit/elm-audit/results.json)
+  [Isolated rerun](/tmp/onyx-history-watchdog-audit-recheck/elm-audit/results.json)
+
+## Session 2026-11-27 — History refusal recovery
+
+- On servers with labeled standard replies, tracked history requests now
+  carry a per-request label. A targetless refusal clears the matching
+  loader and preserves the conversation and cursor. Late replies with a
+  retired label cannot settle a retry. Unlabeled targetless refusals still
+  lack a way to identify the failed conversation.
+- Chromium and stock Firefox passed all three browser checks and all
+  101 wire assertions against the captured Onyx Server build. In a joined
+  room with operator-only history, a guest could send a live message,
+  receive the history denial, and use the history control again. The raw
+  check verified the server echoed the label on a denial without a target.
+  Real-server throttle and equal-time cases remain blocked.
+  [Chromium receipt](/tmp/onyx-history-refusal-chromium.json)
+  [Firefox receipt](/tmp/onyx-history-refusal-firefox.json)
+- Typechecks and lint passed with zero lint errors. The gates passed 3,055
+  Elm tests, 529 runtime tests, 253 Node checks, 36 mock browser checks, and
+  779 UI audit checks with 197 profile-specific skips. Room screenshot
+  checks reported no issues at 390px and 1280px.
+  [UI audit report](/tmp/onyx-history-refusal-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Retrying throttled history
+
+- Elm releases the matching request when a target-scoped history rate limit
+  arrives as WARN or FAIL. The conversation keeps its messages and cursor.
+  The active conversation shows a warning and can retry on demand.
+- Chromium at 390px and 1280px exercised the warning through the mock WebSocket
+  and confirmed that a second click sends the same message ID and loads the
+  older page. An Elm test covers both reply kinds, concurrent target
+  isolation, and a reply without a target.
+- Against a build tied to the local Onyx Server source, Chromium and stock
+  Firefox each passed both history browser checks and all 101 wire assertions.
+  The real-server throttle and equal-time cases remain blocked on
+  deterministic triggers.
+  [Chromium receipt](/tmp/onyx-history-retry-local.json)
+  [Firefox receipt](/tmp/onyx-history-retry-local-firefox.json)
+- Typechecks and lint passed with zero lint errors. The gates passed 3,054
+  Elm tests, 529 runtime tests, 241 port smokes, 36 mock Chromium checks, and
+  779 UI audit checks (197 profile-specific skips). The room screenshot
+  checks reported no issues at 390px and 1280px.
+  [UI audit report](/tmp/onyx-history-retry-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Four-member encrypted rooms
+
+- Chromium 156.0.8078.79 and Firefox 151.0.3 each passed all ten stages
+  against a build tied to the local Onyx Server source. The fourth member
+  joined, enrolled, and reviewed peer devices before its first checkpoint.
+  All four contexts installed the rotated key, and all three recipients
+  decrypted the founder's ciphertext.
+  [Chromium receipt](/tmp/onyx-four-member-confirmed-chromium.json)
+  [Firefox receipt](/tmp/onyx-four-member-confirmed-firefox.json)
+- After the founder removed the first member's device, that device
+  received the next epoch's ciphertext without rendering the message. Both
+  retained members installed the new key, decrypted the message, and sent
+  encrypted replies that the founder could read.
+- Firefox reproduced the cross-node failure after five of eight stages.
+  The founder's server completed its NAMES reply without listing the
+  remote member.
+  [Cross-node receipt](/tmp/onyx-four-member-change-firefox-line3.json)
+- Local Playwright artifacts use each lab run's private scratch directory.
+  Typechecks, lint, 3,053 Elm tests, 529 runtime tests, 253 Node checks,
+  and 36 mock Chromium tests passed.
+
+## Session 2026-11-27 — Encrypted rooms in Firefox
+
+- The encrypted-room lab now runs on stock Firefox over native WSS.
+  Its observer forwards only public fixture frames needed by assertions
+  and counts authentication, credentials and encrypted control frames.
+- Firefox 151.0.3 passed all nine stages on node A with three browser
+  contexts. It verified ciphertext delivery and decryption, initial
+  device review, and key rotation after device removal. Chromium passed
+  the same one-node journey.
+  [Firefox receipt](/tmp/onyx-group-confirmed-firefox-two.json)
+  [Chromium receipt](/tmp/onyx-group-chromium-two.json)
+- In the three-node Firefox run, the first five stages passed. The founder
+  sent NAMES and saw the end of the server's reply, but the roster lacked
+  the remote member. Member bootstrap failed and the two later stages
+  were blocked. [Cross-node receipt](/tmp/onyx-group-confirmed-firefox-line3.json)
+- The lab typecheck now resolves shared runtime imports. Lab tests,
+  runtime and root typechecks, lint, 3,053 Elm tests, 529 runtime tests,
+  253 Node checks, and 36 mock Chromium tests passed.
+
+## Session 2026-11-27 — Legacy attachment recovery
+
+- A local legacy credential can create a new attachment from saved session
+  state. Advanced explains that behavior and offers **Continue with a new
+  attachment**. Automatic recovery skips local legacy credentials, and
+  the runtime blocks a resume with one until the user authorizes it.
+- Firefox connected to the source-bound local server, remembered a legacy
+  credential, reconnected, and signed in again. The browser observed zero
+  resume commands before the choice, one resume after it, a legacy
+  attachment confirmation, and one settled room message.
+  Firefox also passed exact recovery, and Chromium passed all four
+  foundation cases.
+  [Legacy Firefox](/tmp/onyx-attachment-consent-firefox-logical.json)
+  [Exact Firefox](/tmp/onyx-attachment-consent-firefox-exact.json)
+  [Chromium foundation](/tmp/onyx-attachment-consent-chromium.json)
+- Elm passed 3,053 tests, runtime passed 529, Node smokes and lab tests
+  passed 253, and mock Chromium passed 36. Typechecks and lint passed.
+  Advanced screenshots at 320, 390, and 1280 px reported no layout issues.
+  The Chromium audit passed 779 checks and skipped 197.
+
+## Session 2026-11-27 — Saved attachment recovery in Firefox
+
+- In Advanced, **List saved attachments** now opens the active account's
+  recovery credentials and exposes the restore and forget controls.
+  Browser attachment intents have a separate list. The runtime test
+  verifies that the credential list exposes metadata and opaque references.
+- With exact credential issuance enabled, Firefox 151.0.3 signed in,
+  remembered and listed the credential, reconnected after the socket closed,
+  signed in again, and received the server's recovery confirmation. Its
+  room message settled as one transcript row. The source-bound logical
+  foundation run also passed Firefox sign-in and delivery.
+  [Exact receipt](/tmp/onyx-firefox-foundation-exact-verified.json)
+  [Logical receipt](/tmp/onyx-firefox-foundation-logical-verified.json)
+- A legacy logical recovery trial sent a resume request but did not reach
+  the expected recovery confirmation. The logical foundation result
+  covers sign-in and delivery. Chromium passed all four foundation cases.
+  [Legacy recovery trial](/tmp/onyx-firefox-recovery-list-logical.json)
+  [Chromium foundation](/tmp/onyx-saved-attachments-chromium.json)
+- Elm passed 3,053 tests, runtime passed 529, Node passed 253, and mock
+  Chromium passed 36. Typechecks and lint passed. Advanced screenshots at
+  320, 390, and 1280 px reported no layout issues. The Chromium audit
+  passed 779 checks and skipped 197.
+
+## Session 2026-11-27 — Firefox against the local server
+
+- The lab can select stock Firefox and records the browser version in its
+  receipt. Firefox history uses native connections. The staged site's
+  Content Security Policy limits connections to its own origin and the
+  designated loopback WSS endpoint.
+- Initial Firefox runs timed out with Playwright network interception.
+  Native networking restored registration and rendering. The history case
+  observes just the seeded room's requests and replies through the native
+  socket because BiDi did not expose its frames to Playwright.
+- Firefox 151.0.3 passed registration and real-server pagination, including
+  all 80 fixture messages and both message-ID continuations. Chromium also
+  passed the history and foundation labs after the harness changes.
+  [Firefox history](/tmp/onyx-firefox-history-verified.json)
+  [Chromium history](/tmp/onyx-firefox-work-chromium-history.json)
+  [Chromium foundation](/tmp/onyx-firefox-work-chromium-foundation.json)
+- Elm passed 3,052 tests, runtime passed 529, Node smokes and lab tests
+  passed 253, and mock Chromium passed 36. Both typechecks, a strict
+  typecheck of the lab browser files, and lint passed.
+
+## Session 2026-11-27 — Paging past short history replies
+
+- The local real-server browser test reproduced a missing-page bug. The
+  daemon selected 50 history entries and sent 47 chat rows after filtering
+  playback events. Elm marked the conversation exhausted and hid the
+  older-history control.
+- Nonempty history pages keep the control available. A complete empty
+  response to a locally owned LATEST or BEFORE request ends older paging.
+  The transcript now says “No earlier messages to show.”
+- The browser lab verifies the actual WSS LATEST and BEFORE requests,
+  message-ID continuation, all 80 fixture messages in order, and the
+  empty continuation. The source-bound two- and three-node-topology labs
+  each passed browser registration and pagination on node A, plus
+  101 raw wire assertions. Rate-limit denial and equal-time pagination
+  remain blocked.
+  [Two-node receipt](/tmp/onyx-real-browser-history-fixed.json)
+  [Three-node receipt](/tmp/onyx-real-browser-history-line3.json)
+- Elm passed 3,052 tests, runtime passed 529, Node smokes and lab tests
+  passed 253, and mock Chromium passed 36. Both typechecks passed and lint
+  reported zero errors with 142 warnings. Room screenshots at 320, 390,
+  and 1280 px reported no layout issues.
+- The Chromium audit reran against the same staged build after the first
+  process was terminated. It passed 779 checks and skipped 197.
+
+## Session 2026-11-27 — History snapshot preparation
+
+- The previous build's mobile trace captured 352 ms and 399 ms timer
+  tasks that included vault-pump startup, plus a 301 ms frame task
+  with 279 ms in Elm's animation callback. These diagnostic samples
+  used tracing and relaxed guards.
+  [Chromium timeline](/tmp/onyx-vault-mobile-trace/mobile.json)
+- The candidate canonicalized each target spelling once per history snapshot
+  and shared the validated message identity between admission and normalization.
+  The runtime test covered case aliases, equal IDs in different conversations,
+  and distinct local and wire IDs.
+- The paired candidate also suppressed the vault receipt that schedules
+  an Elm render. The bridge was restored after the mobile repeat.
+- For the paired candidate, Elm passed 3,052 tests, runtime passed 529,
+  Node smokes and lab tests passed 254, and mock Chromium passed 36. Both
+  typechecks passed and lint reported zero errors with 142 warnings.
+- The source-bound history lab passed registration and 101 wire assertions.
+  Rate-limit denial and equal-time pagination remain blocked in that suite.
+  [History receipt](/tmp/onyx-vault-prep-history.json)
+- Both builds completed all five ingest and durable write cycles per lane.
+  Desktop peaked at 86 ms, down from 100 ms, and median persistence
+  settlement fell from 1.55 to 1.46 seconds. Desktop met all proposed thresholds.
+- At 4× mobile CPU throttling, the peak fell from 378 to 318 ms, tasks above
+  200 ms increased from six to seven, and median persistence settlement
+  increased from 3.83 to 4.45 seconds. Candidate input p95 was 55.5 ms,
+  and retained heap grew 0.7%. [Paired receipt](/tmp/onyx-vault-prep-paired.json)
+- A mobile repeat of the same stage settled in a median 4.51 seconds
+  and peaked at 374 ms. All five writes were durable.
+  [Repeat observations](/tmp/onyx-vault-prep-mobile-repeat/results.jsonl)
+- Restoring the receipt and measuring only the runtime change gave a
+  4.29-second median settlement, a 355 ms peak, and five durable writes.
+  The snapshot change was also reverted. The bounded performance source
+  digest matches the prior atomic-retention build.
+  [Isolated runtime observations](/tmp/onyx-vault-prep-only-mobile/results.jsonl)
+
+## Session 2026-11-27 — Atomic history retention writes
+
+- History writes now read and update the retention record, store the
+  projected rows, and prune the target in one transaction. A batch
+  reads metadata once per target. The write retains the newest stored
+  expiry cutoff across concurrent writes and clock rollback.
+- A regression test changes live policy after the metadata read. The
+  transaction rolls back the rows and the proposed expiry cutoff. The
+  existing concurrent-write, count-cap, and expiry coverage also passed.
+- Elm passed 3,052 tests, runtime passed 529, Node smokes and lab tests
+  passed 253, and mock Chromium passed 36. Both typechecks passed and lint
+  reported zero errors with 142 warnings.
+- The source-bound local-server history run passed browser registration and
+  101 wire assertions. Rate-limit denial and equal-time pagination still
+  require deterministic server triggers. [History receipt](/tmp/onyx-vault-atomic-history.json)
+- Both builds completed every ingest and durable write cycle in the paired
+  run. Median persistence settlement fell from 2.00 to 1.54 seconds on
+  desktop and from 5.56 to 3.91 seconds at 4× mobile CPU throttling.
+- On desktop, the peak task fell from 248 to 108 ms and the candidate met
+  every proposed threshold in this run. In mobile emulation, tasks above
+  200 ms fell from 44 to 8, while the peak rose from 344 to 372 ms.
+  Candidate input p95 was 36.3 ms on desktop and 58.9 ms in mobile emulation.
+  Retained-heap growth was 0.7% and −7.3%, respectively.
+  [Paired receipt](/tmp/onyx-vault-atomic-paired.json)
+
+## Session 2026-11-27 — Render work for closed room panels
+
+- The mobile trace of the previous candidate captured a 286 ms frame
+  task, including 262 ms in Elm's animation-frame callback. It also
+  captured IndexedDB transaction completion tasks from 204 to 254 ms.
+  The trace finished before the diagnostic run's receipt step failed to
+  open its output file. [Chromium timeline](/tmp/onyx-current-mobile-trace/mobile.json)
+- The transcript computes topic summaries and unread badges once for the
+  filter bar and forum. Unlabelled messages require no topic records.
+  With no named topics, the transcript skips unread projection.
+- While Room Details is closed, Onyx skips its topic controls and
+  facepile. In an open panel, the facepile reuses its rendering while
+  the room name and membership stay the same.
+- Both builds completed every ingest and persistence cycle in the paired
+  run. At 4× mobile CPU throttling, the maximum task fell from 372 to
+  315 ms, tasks above 200 ms fell from 67 to 38, and input p95 fell from
+  70.6 to 45.4 ms.
+- Four desktop candidate cycles peaked at 59–66 ms. A fifth hit 244 ms,
+  against the paired baseline maximum of 77 ms. The desktop and mobile
+  long-task checks remain open. Candidate retained-heap growth was 0.4%
+  on desktop and −7.5% on emulated mobile, within the 10% target.
+  [Paired receipt](/tmp/onyx-topic-render-paired.json)
+- An isolated desktop repeat served the same candidate stage. It peaked at
+  190 ms and recorded 11.5% retained-heap growth. Both samples remain in
+  the evidence. [Repeat observations](/tmp/onyx-topic-render-desktop-repeat/results.jsonl)
+- Elm passed 3,052 tests, runtime passed 529, and Node smokes and lab tests
+  passed 253. Typechecks and lint passed. Mock Chromium passed 36, and the
+  real-server foundation passed four cases. Room and Details screenshot
+  checks passed at 320, 390, and 1280 px.
+  [Foundation receipt](/tmp/onyx-topic-render-foundation.json)
+- The Chromium audit passed 779 checks and skipped 197.
+
+## Session 2026-11-27 — Transcript window and unread layout
+
+- The transcript keeps the newest-first buffer in place and orders only
+  the visible window. Its preceding row still defines the first day
+  divider. The incoming-message announcement reads the newest eligible
+  row without reversing the buffer twice.
+- Mutation callbacks share one unread-divider geometry check per animation
+  frame. The scroll still follows only while the reader stays at the
+  tail. A latest jump that leaves scroll position unchanged still updates
+  divider visibility.
+- Both builds completed all five ingest and durable persistence cycles per
+  lane. Paired peak tasks were 92 → 86 ms on desktop and 340 → 344 ms at
+  4× mobile CPU throttling. Candidate input p95 was 35.8 ms on desktop and
+  50.2 ms on emulated mobile.
+- Candidate mobile retained-heap growth was 5.8%. Desktop growth was
+  24.9% against the 10% target. The candidate's final desktop sample was
+  18.85 MB and the baseline's was 18.95 MB. The baseline's third desktop
+  sample was 18.71 MB and the candidate's was 15.09 MB, which changes the
+  growth comparison. The desktop growth and mobile long-task checks remain
+  open. [Paired receipt](/tmp/onyx-tail-paired.json)
+- Elm passed 3,052 tests, runtime passed 529, and Node smokes and lab tests
+  passed 253. Both typechecks and lint passed. Mock Chromium passed 36.
+  The Chromium audit passed 779 checks and skipped 197. Room and DM
+  screenshots passed the layout checks at 320, 390, and 1280 px.
+
+## Session 2026-11-27 — Manage room access rules
+
+- Room moderators can load, add, and remove access rules from Members.
+  The panel offers the levels the viewer's current rank can manage and
+  requires a review step before removing a rule.
+- A full server snapshot populates the list. A separate snapshot prevents
+  a filtered console listing from replacing the panel's full list. Writes
+  wait for server confirmation, using labels on connections that support
+  them.
+- Permanent and timed rules are supported. Duplicate additions prompt the
+  moderator to remove the existing rule before recreating it.
+- The foundation lab passed all four cases, including rule loading, timed
+  deny creation, and reviewed removal at 390 px. Browser assertions covered
+  focus during review and after confirmation, plus horizontal fit.
+  Receipt `/tmp/onyx-access-desk-final-foundation.json`.
+- Elm passed 3,051 tests, runtime passed 529, Node smokes and lab tests
+  passed 251, and mock Chromium passed 36. Both typechecks and lint passed.
+  The Chromium audit passed 779 checks and skipped 197. The access panel
+  screenshot sweep found no horizontal overflow or undersized visible
+  controls at 320, 390, and 1280 px.
+
+## Session 2026-11-27 — Confirm raw room policy deletions
+
+- Raw IRCX deletes and clears update Room Details after a matching server
+  reply. The client matches the request label, room, recipient, and server.
+  It handles both direct replies and labeled-response batches.
+- Deletion replies clear the relevant cached policies without marking a room
+  property snapshot complete in Elm or in the private runtime. Refused and
+  expired requests preserve the displayed values.
+- The local foundation flow covers both delete forms and CLEAR, and checks
+  that the signed-in browser updates the controls without rejoining. All
+  four foundation cases and all nine same-node encrypted-room cases passed.
+  Receipts `/tmp/onyx-policy-delete-verified-foundation.json` and
+  `/tmp/onyx-policy-delete-verified-group.json`.
+- Elm passed 3,050 tests, runtime passed 529, Node smokes and lab tests
+  passed 251, and mock Chromium passed 36. Both typechecks and lint passed.
+- Immediate refresh for raw deletes uses the negotiated
+  `labeled-response` capability.
+
+## Session 2026-11-27 — Room history access and AI consent
+
+- Room Details shows the confirmed history policy and effective AI consent.
+  Joined room operators can change them. The UI commits values from server
+  replies and reports refusals or timeouts.
+- History access uses `history-policy` with `public`, `members`, and `opers`.
+  AI consent uses the three independent `no-ai`, `local-only`, and
+  `server-ai-ok` flags. The displayed summary follows server precedence.
+- Elm tests cover operator gating, offline edits, unrelated replies,
+  refusal, timeout, matching confirmation, and policy refresh after room
+  rename. The property registry keeps differently cased UTF-8 room names
+  distinct under the server's ASCII case mapping.
+- The foundation lab passed all four cases. The signed-in Chromium browser
+  used Room Details at 390 px to set history access and toggle all three AI
+  flags. It observed the matching `818` replies and verified the displayed
+  precedence. Receipt `/tmp/onyx-room-policy-foundation-reviewed.json`.
+- The three-member encrypted-room regression passed all nine stages on one
+  node. Receipt `/tmp/onyx-room-policy-group.json`.
+- Elm passed 3,049 tests, runtime passed 529, Node smokes and lab tests
+  passed 251, and mock Chromium passed 36. Runtime and root typechecks and
+  lint passed. The Chromium audit passed 778 checks and skipped 197. The
+  public route width sweep hit its time limit in parallel and passed its
+  isolated rerun against the same staged build.
+
+## Session 2026-11-27 — Three-member encrypted rooms
+
+- Members can review a device fingerprint before receiving their first room
+  key. Removing a device requires an installed room key.
+- An explicit room-key rotation confirms an owner-bound, one-time plan.
+  The plan shows the room and next epoch. The private runtime retains the
+  full membership revision and compares it before rotating and creating the
+  recoverable encrypted backup.
+- The three-browser suite on node A passed all nine stages against the build
+  tied to Onyx Server source `833031f8dba8`. Each browser installed the
+  rotated epoch. Both members decrypted the founder's next message.
+  After the founder removed the first member's device, the retained member
+  decrypted the founder's next message and sent a reply the founder could
+  decrypt. The removed device received ciphertext and did not render the
+  message after removal. The lab parsed both sends as ciphertext at the
+  new epoch.
+  [Three-browser lab receipt](/tmp/onyx-group-integrated-retained.json)
+- The line topology passed five stages. The member joined and enrolled on C.
+  A's fresh roster reply still lacked that member.
+  [Cross-node lab receipt](/tmp/onyx-group-integrated-final-line3.json)
+- Elm 3,047/3,047, runtime 529/529, shared Vitest 561/561, port smokes
+  239/239, lab unit tests 12/12, and Chromium mock 36/36 passed. The
+  Chromium audit passed 779 checks with 197 skips. Runtime and project
+  typechecks passed. Lint reported existing warnings and zero errors.
+  [Browser audit](/tmp/onyx-group-integrated-final-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Identify this device in encrypted rooms
+
+- The encrypted-room directory labels the exact device in use and omits its
+  fingerprint review and removal controls. Devices on the same account keep
+  their own trust and removal controls. A live browser test checks the current
+  row after installing the first verified room epoch.
+- The local group suite also supports a three-node line. Each browser verifies
+  the source of its own registration. The founder connects to A and the member
+  to C, using a common lab network identity. The two-node invocation remains
+  the same-node control.
+- The same-node run passed all eight stages on Onyx Server 0.11.8, build
+  proven against source HEAD `833031f8dba8`.
+  [Same-node receipt](/tmp/onyx-group-device-two-copy.json)
+- The three-node run passed five stages. The member joined and enrolled on
+  C in one run, but a fresh `NAMES` reply from A did not list that member.
+  Another run stopped earlier because C did not return the room's
+  encryption-required policy. An isolated A–B diagnostic also stopped
+  at the member's policy check. Cross-node delivery and removal remain open.
+  [Three-node roster receipt](/tmp/onyx-group-device-roster.json)
+  [Three-node policy receipt](/tmp/onyx-group-device-line3-copy.json)
+  [Adjacent-node diagnostic receipt](/tmp/onyx-group-adjacent-observation.json)
+- In an isolated three-browser diagnostic, the third account joined and
+  enrolled on A. Its Advanced panel offered no fingerprint review for an
+  existing member before the third browser installed its own room key.
+  [Three-browser diagnostic receipt](/tmp/onyx-group-third-observation.json)
+- An isolated build that exposed review before a room key let the three
+  browsers confirm trust. The founder's rotation plan was then accepted by
+  the runtime but missing its confirmation button. The Elm plan decoder
+  applies a 128-character limit to a revision composed from every member's
+  account and directory revision.
+  [Three-browser plan diagnostic](/tmp/onyx-group-third-proof.json)
+- The isolated prototype kept the full revision in the private runtime and
+  confirmed the plan with a short reference. All nine stages passed. Three
+  browsers installed the same rotated epoch, and both members decrypted the
+  founder's next message. This run used a temporary worktree.
+  [Three-browser prototype receipt](/tmp/onyx-group-third-revision.json)
+- Elm 3,045/3,045, runtime 528/528, port smokes 239/239, lab unit tests
+  12/12, and Chromium mock 36/36 passed. The full Chromium audit reported
+  779 passes and 197 skips. Advanced fit at 320, 390, and 1,280 px.
+  Typechecks and lint passed, with existing lint warnings.
+  [Audit report](/tmp/onyx-group-device-copy-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Source-bound labs and encrypted-room setup
+
+- The browser can explicitly request a reusable session credential from
+  Advanced → Local services after sign-in, including its first sign-in.
+  The existing issuance action acquires a tab intent and keeps the
+  credential in the private runtime. The view test checks that guests
+  lack the control and that pending issuance disables a second request.
+- The founder can install the first room epoch from its verified server
+  echo. When the exact current device has no saved pin, the runtime
+  resolves its signer from the owner-bound local public key. Directory,
+  signature, room authorization, and key-install checks still apply.
+  Separate devices retain the trust review flow. The regression failed
+  before the fix because the welcome remained queued. During that run,
+  the Advanced device directory still offered fingerprint review for the
+  current device.
+- The group lab passed all eight stages, including peer decryption,
+  device trust review, key rotation, and removal. Both browsers attached
+  to node A. Cross-node delivery and groups of three or more members
+  remain open.
+  [Group receipt](/tmp/onyx-group-identity-final-proven.json)
+- The foundation lab rerun passed all four cases on the final client,
+  including extended directory, sign-in, and reload behavior.
+  [Foundation receipt](/tmp/onyx-group-identity-foundation.json)
+- The labs used an Onyx Server 0.11.8 build from HEAD `833031f8dba8` and
+  source manifest `3ade7ae760545d254d0b6bbc5255f818eaa11733ba55a7177f2f8f17febf605c`.
+  The build receipt binds the binary to the captured working tree,
+  which had local changes.
+- The two-node exact session path passed 13/13 raw assertions. The
+  three-node logical session path passed 20/20, plus 15/15 for link
+  recovery. Three-node exact restore passed 9/10 before the detached
+  restore returned `TEMPORARILY_UNAVAILABLE`. The two-node logical
+  run passed 10/11 and failed a channel canary's delivery-count check.
+  Browser bootstrap passed in all four runs. The separate fault-injection
+  case remained blocked.
+  [Two-node exact receipt](/tmp/onyx-proven-sessions-two-exact-1127.json)
+  [Three-node logical receipt](/tmp/onyx-proven-sessions-logical-1127.json)
+  [Three-node exact receipt](/tmp/onyx-proven-sessions-exact-1127.json)
+  [Two-node logical receipt](/tmp/onyx-proven-sessions-two-logical-1127.json)
+- Two- and three-node history each passed browser bootstrap and 101/101
+  retrieval assertions. The rate-limit and equal-time continuation cases
+  remain blocked pending deterministic server triggers.
+  [Two-node history receipt](/tmp/onyx-proven-history-logical-1127.json)
+  [Three-node history receipt](/tmp/onyx-proven-history-line3-1127.json)
+- The browser audit's default server now refuses an occupied port.
+  Explicit `ONYX_AUDIT_ORIGIN` still permits a pre-staged build. Both
+  options were checked after a retry picked up a different local build.
+- Elm 3,044/3,044, runtime 528/528, port smokes 239/239, lab unit tests
+  12/12, shared Vitest 561/561, and Chromium mock 36/36 passed. The
+  fresh-stage Chromium audit recorded 779 passes and 197 skips. Advanced
+  fit at 320, 390, and 1,280 px. Runtime and project typechecks and lint
+  passed, with existing lint warnings.
+  [Audit report](/tmp/onyx-group-identity-verified-audit/elm-audit/results.json)
+
+## Session 2026-11-27 — Extended room directory
+
+- Browse rooms uses LISTX after IRCX confirmation from the current
+  server and recipient. It collects the extended reply separately from
+  LIST, shows a partial-directory notice on server truncation, and
+  falls back to LIST if the extension is refused or times out.
+- An identity change clears both visible and cached directory entries.
+  An in-flight result drains without repopulating the new owner’s directory.
+- The two-node foundation lab saw the browser request LISTX, receive the
+  room and end replies over local WSS, and show the room. All four functional
+  cases also passed against a fresh Onyx Server 0.11.8 build from
+  `833031f8dba8`. The receipt reports `sourceBinding=build-proven` and
+  `currentSourceAcceptance=pass` for the foundation suite.
+  [Foundation receipt](/tmp/onyx-listx-foundation-proven.json)
+- Elm 3,043/3,043, runtime 527/527, port smokes 239/239, Chromium mock
+  36/36, and lab unit tests 12/12 passed. The full Chromium audit rerun
+  recorded 779 passes and 197 skips after the invite test was updated to
+  wait for the first unread row. Home and room screenshot checks reported
+  no issues at 320, 390, and 1,280 px. The partial-directory notice also
+  fit at 320 and 1,280 px.
+
+## Session 2026-11-27 — Index the recent delivery window
+
+- Each IRC target keeps its 400 most recent delivery IDs in a bounded
+  circular buffer with indexed membership. An ordinary new message no
+  longer scans or copies the full window. Reconfirming an already-seen
+  labelled echo still refreshes its position without consuming a second
+  slot. Owner retirement, target removal, and case-mapping changes retain
+  their existing behavior.
+- Elm 3,037/3,037, runtime 527/527, port smokes 239/239, and Chromium mock
+  36/36 passed. The Elm suite compares wraparound and refresh behavior
+  against the previous ordered-list implementation.
+- A benchmark timeout now reports whether the exact expected marker is
+  at the tail when diagnostics run. The workload and guards are unchanged.
+- The [standalone performance receipt](/tmp/onyx-seen-ingest-perf.json)
+  records five completed ingest and persistence cycles in both lanes.
+  Persistence settled in 1.3–2.4 s on desktop and 5.3–7.6 s at 4× mobile
+  CPU throttling. The maximum task exceeded the 200 ms target in both
+  lanes, reaching 243 ms on desktop and 344 ms on emulated mobile. Input
+  p95 was 35.2 ms and 70.8 ms respectively, and both retained heap series
+  grew by less than 1%. The long-task gap and paired comparison remain open.
+
+## Session 2026-11-27 — Transcript rendering during bursts
+
+- Settled text rows reuse their keyed rendering when the message, clock,
+  ownership, continuation, and menu eligibility are stable. The same row
+  renderer presents delivery changes, search hits, opened menus, reactions,
+  threads, and media. Attachment parsing keeps caption and receipt order
+  and skips splitting ordinary text.
+- The keyboard audit confirms that Escape returns focus to the original
+  message menu button, including on phone profiles. The full Chromium
+  audit recorded 779 passes and 197 skips. The room and direct-message
+  screenshot checks reported no issues at 320, 390, and 1,280 px.
+  Elm 3,035/3,035, runtime 527/527, port smokes 239/239, and Chromium mock
+  36/36 passed.
+- Performance failures now report loaded and rendered counts and whether
+  the window is on earlier messages. The ingest and persistence guards
+  remain 10 seconds.
+- The [standalone receipt](/tmp/onyx-transcript-perf.json) recorded a passing
+  desktop lane with a 135 ms maximum ingest task. The mobile lane timed out
+  at the first 500-message cohort while the browser audit was also running.
+  The [isolated mobile retry](/tmp/onyx-transcript-mobile-isolated/run.log)
+  settled the first three cycles and then timed out waiting for the 1,000th
+  message of cycle four. The diagnostic saw 1,000 loaded rows, 120 rendered
+  rows, and the window following the latest messages. The two runs produced
+  no complete mobile long-task series.
+
+## Session 2026-11-27 — Vault work during message bursts
+
+- Incoming rows record their local vault ID and target without projecting
+  a second copy of the row. A flush builds the storage snapshot only when
+  the signature changes. The signature retains the existing FNV-1a output,
+  including supplementary Unicode characters.
+- The runtime groups up to 128 small rows per storage transaction under a
+  128 KiB batch budget. A test verifies that 123 short rows commit together,
+  two 32 KB message bodies commit separately, and owner retirement fences
+  a pending write.
+- Elm 3,034/3,034, runtime 527/527, port smokes 239/239, and Chromium mock
+  36/36 passed. Runtime and project typechecks and lint passed.
+- The repeated baseline timed out in the throttled mobile cohort, before
+  the paired runner could execute the candidate. The baseline trace used
+  relaxed timeouts for diagnosis. It showed renderer tasks around 230–246 ms
+  combining Elm rendering, style, layout and paint, alongside timer-driven
+  work during vault writes. The forced heap collections in that trace were
+  outside the measured ingest window.
+- The [standalone candidate receipt](/tmp/onyx-mobile-ingest-candidate-1127.json)
+  records five successful ingest and persistence cycles in both Chromium
+  lanes with the original guards. Desktop passed the proposed thresholds
+  with an 87 ms maximum ingest task, 39.4 ms input p95, and 1.0% retained
+  heap growth. At 4× mobile CPU throttling, persistence settled in 4.5–7.7 s
+  against the 10 s guard, input p95 was 73.9 ms, and retained heap grew 0.6%.
+  The mobile maximum ingest task was 239 ms against the 200 ms target.
+  This run establishes current candidate behavior in Chromium emulation.
+  A paired delta and physical-device results remain unavailable.
+
+## Session 2026-11-27 — Restore Home across reloads
+
+- Home restores the most recently viewed room or direct message after the
+  same account signs in again on the same network and browser. It reuses
+  the account's existing device read anchors. Guest resume stays in the tab.
+- A room opens on selection through ordinary server admission. A direct
+  message opens through the normal Messages collection. A stale lookup
+  cannot populate Home after an account or workspace change.
+- On the final build, the Home journey passed in all seven Chromium profiles,
+  and the Chromium mock suite passed 36/36. The full audit of the updated
+  Home rendering reported 779 passes and 197 skips. Elm 3,034/3,034, runtime
+  527/527, and port smokes 239/239 passed.
+- The two-node local foundation lab verified sign-in after a reload and
+  exactly one room JOIN on selection. Current-source acceptance remains
+  blocked by missing server build provenance.
+
+## Session 2026-11-27 — Home catch-up and resume
+
+- Home offers a return to the last selected conversation in the tab. It
+  separates conversations with mentions or unread DMs from ordinary unread
+  rooms. Plain unread rooms are ordered by recent activity, and opening one
+  lands on the existing first-unread divider.
+- Mark all caught up clears unread counts and dividers in the listed
+  conversations. It uses the existing read-marker capability where available,
+  saves the final topic ledger once, and leaves actionable notifications like
+  invites in the inbox. Focus returns to the Home heading after the button
+  disappears.
+- The Home journey passed in all seven Chromium profiles. The full browser
+  audit reported 779 passes and 197 skips. Elm 3,032/3,032, runtime 526/526,
+  port smokes 239/239, and Chromium mock 36/36 passed. The Home screenshot
+  checks found no layout issues at 320, 390, and 1,280 px.
+- The local history lab passed browser bootstrap and history retrieval.
+  Its rate-limit, equal-time, and source-binding cases remain open.
+
+## Session 2026-11-27 — app updates across two tabs
+
+- A tab can verify a waiting worker through the browser registration before
+  it has made its own registration request. Once a tab has approved the
+  update, it reloads when that worker takes control and the tab is still
+  safe to reload. A notification from the same controller does not count
+  as a takeover.
+- The two-tab browser regression confirms that the idle tab's update
+  request is blocked while the other tab has a draft. Clearing the draft
+  lets both tabs reload once into the new build and reopen their room.
+  The previous browser build failed the two-tab reload check.
+- The single-tab update, two-tab update, and invite journeys passed in
+  all seven Chromium profiles. Runtime 526/526, Elm 3,030/3,030, port
+  smokes 239/239, and Chromium mock 36/36 passed. The keyboard and ping
+  timing checks passed on rerun.
+
+## Session 2026-11-27 — app updates after an unsent draft
+
+- The runtime rechecks a waiting update when the composer becomes idle.
+  Activation still requires the existing client safety check and worker lease.
+- The local preview server serves the materialized route documents, so
+  worker installation can verify their precache hashes.
+- The browser regression uses a real waiting service worker and two build
+  envelopes on one isolated preview origin. It keeps a guest draft through
+  the startup and visibility checks, then verifies one reload and re-entry to
+  the room after the draft clears. Before the fix, the update stayed waiting
+  after the draft cleared. The update and invite regressions passed in all seven
+  Chromium profiles.
+- Root Vitest 561/561, runtime 525/525, Elm 3,030/3,030, port smokes 239/239,
+  Chromium mock 36/36 and targeted route audit 43/43 passed. The physical
+  device update check remains part of the phone pilot.
+
+## Session 2026-11-27 — guest reconnect without a server marker
+
+- Onyx keeps a timestamp for the last viewed guest room in the open tab.
+  A fresh guest connection can use that timestamp when the same room's
+  history arrives without a server marker. The position is scoped to the
+  endpoint, network and guest nickname. The fallback stores no messages,
+  persists nothing, and emits no marker.
+- A fresh guest now rejoins its rooms even when the server advertises
+  `onyx/session-sync`. Account recovery still uses its server replay.
+- The invite regression passed in all seven Chromium profiles with the
+  server fixture returning an unset marker. In the isolated two-node
+  foundation lab, two browsers verified the guest reconnect and divider
+  after the other browser sent a message during the disconnect. All four
+  functional lab cases passed. Source binding remained unverified.
+- Elm 3,030/3,030, runtime 524/524, port smokes 239/239, and Chromium mock
+  36/36 passed.
+
+## Session 2026-11-27 — unread position after history replay
+
+- When a read marker is available, history replay rebuilds the unread count
+  and first unread position for a room behind Home or in a hidden tab.
+  Replay preserves the marker and does not send a new `MARKREAD`.
+- The browser regression reconnects on Home, receives a read marker and
+  batched history from the fixture, then checks the room badge and the
+  divider before the missed message. It failed on the previous build and
+  passed in all seven Chromium audit profiles with the fix. The fixture
+  supplies the marker explicitly. A fresh guest connection to Onyx Server
+  does not inherit the old connection's marker.
+- Elm 3,029/3,029, runtime 524/524, port smokes 239/239, and Chromium mock
+  36/36 passed. The local history lab passed browser bootstrap and history
+  retrieval. Rate limiting, equal-time history boundaries, and source
+  binding remained blocked in the lab.
+
+## Session 2026-11-27 — first room conversation
+
+- Submitting the public invite now carries the room and chosen name into app
+  initialization. Onyx waits for the server to confirm the name before joining.
+  A taken name keeps the room in the form so the guest can retry. The invite's
+  sign-in path joins after account proof.
+- Live messages in the last-selected room stay unread while Home is on screen
+  or the browser tab is hidden. Reopening the room captures the first unread
+  row for the divider.
+- The browser journey covers the invite, name refusal and retry, confirmed
+  send, reply, socket loss, in-tab draft, unread divider, and duplicate-free
+  history on return. It passes in desktop Chromium and iPhone 13 and Pixel 7
+  Chromium emulation.
+- The isolated two-node foundation lab passed its four functional cases,
+  including a guest on a phone-sized viewport exchanging messages with a
+  second browser and restoring the transcript after reload. Server source
+  binding was unverified, so the lab receipt promotes no package.
+- Elm 3,028/3,028, runtime 524/524, port smokes 239/239, and Chromium mock
+  36/36 passed. The UI audit had 757 passes and 197 skips. One desktop
+  route-width check timed out in the parallel run and passed on an isolated
+  rerun. The invite journey passed in all seven audit profiles.
+- Physical iPhone Safari and Android Chrome runs with first-time guests
+  remain open. [Pilot procedure](../testing-and-release.md#first-room-conversation-on-a-phone).
+
 ## Session 2026-11-05/06 (Claude): UI overhaul, Fable audit pass, wire and update fixes
 
 No ledger row was promoted: none of these runs is bound to a frozen source

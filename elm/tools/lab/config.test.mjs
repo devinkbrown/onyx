@@ -30,10 +30,10 @@ test('CLI accepts only the explicit contract and rejects non-tmp receipts', () =
   assert.throws(() => parseArgs(goodArgs.slice(0, -2)), /missing_required_argument/);
 });
 
-test('group suite is accepted only for the two-node logical lab and owns a strict redacted receipt', () => {
+test('group suite accepts both logical topologies and owns a strict redacted receipt', () => {
   const groupArgs = goodArgs.map((value, index) => index === 7 ? 'two' : index === 9 ? 'group' : value);
   assert.equal(parseArgs(groupArgs)['--suite'], 'group');
-  assert.throws(() => parseArgs(goodArgs.map((value, index) => index === 9 ? 'group' : value)), /invalid_group_selection/);
+  assert.equal(parseArgs(goodArgs.map((value, index) => index === 9 ? 'group' : value))['--topology'], 'line3');
   assert.throws(() => parseArgs(groupArgs.map((value, index) => index === 11 ? 'exact' : value)), /invalid_group_selection/);
   const receipt = { ...baseReceipt(), kind: 'local-lab-runtime',
     commandArgsRedacted: ['--server-bin', '[path-redacted]', '--server-source', '[path-redacted]', '--scratch-parent', '/tmp', '--topology', 'two', '--suite', 'group', '--scenario', 'logical', '--receipt', '[path-redacted]'],
@@ -44,6 +44,22 @@ test('group suite is accepted only for the two-node logical lab and owns a stric
       { id: 'group-device-removal', scenarioIds: GROUP_CASES['group-device-removal'], driver: 'elm-browser', status: 'blocked', assertions: { executed: 0, passed: 0, failed: 0 }, reasonCode: 'browser_stage_not_run', evidenceRefs: [] },
     ], compatibleLabObservation: 'fail', currentSourceAcceptance: 'fail' };
   assert.equal(validateGroupReceipt(receipt), receipt);
+  const firefox = { ...receipt, environment: { ...receipt.environment, browser: 'Firefox 151.0.3' } };
+  assert.equal(validateGroupReceipt(firefox), firefox);
+  const crossNode = {
+    ...receipt,
+    commandArgsRedacted: receipt.commandArgsRedacted.map(arg => arg === 'two' ? 'line3' : arg),
+    topology: {
+      kind: 'line3',
+      nodes: ['A', 'B', 'C'].map((id, i) => ({ id, host: '127.0.0.1', ircPort: 4000 + i, tlsPort: 4010 + i,
+        wsPort: 4020 + i, s2sPort: 4030 + i, metricsPort: 4040 + i, configSha256: 'b'.repeat(64) })),
+      edges: [{ from: 'A', to: 'B' }, { from: 'B', to: 'C' }],
+    },
+    limitations: ['group has two members; larger encrypted rooms are not exercised'],
+  };
+  assert.equal(validateGroupReceipt(crossNode), crossNode);
+  const missingHop = { ...crossNode, topology: { ...crossNode.topology, edges: [{ from: 'A', to: 'B' }] } };
+  assert.throws(() => validateGroupReceipt(missingHop), /group_receipt_topology_invalid/);
   // The shared schema still refuses the group suite; it is not widened.
   assert.throws(() => validateReceipt(receipt), /receipt_args_invalid/);
   const freeText = structuredClone(receipt); freeText.cases[1].reasonCode = 'group_stage:genesis plaintext body';
@@ -58,7 +74,7 @@ test('group suite is accepted only for the two-node logical lab and owns a stric
 });
 
 test('external build receipt must bind source, artifact, and the available compiler bytes', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'onyx-lab-build-receipt-'));
+  const root = await mkdtemp(join('/tmp', 'onyx-lab-build-receipt-'));
   try {
     const compiler = join(root, 'zig');
     const compilerBytes = Buffer.from('#!/bin/sh\nexit 0\n');
@@ -143,6 +159,10 @@ test('receipt schema rejects unverified acceptance, arbitrary fields and inconsi
   buildProven.cases = [{ id: 'setup', scenarioIds: [], driver: 'raw-tls', status: 'blocked',
     assertions: { executed: 0, passed: 0, failed: 0 }, reasonCode: 'config_preflight_refused', evidenceRefs: [] }];
   assert.equal(validateReceipt(buildProven), buildProven);
+  const firefox = { ...buildProven, environment: { ...buildProven.environment, browser: 'Firefox 151.0.3' } };
+  assert.equal(validateReceipt(firefox), firefox);
+  const invalidBrowser = { ...firefox, environment: { ...firefox.environment, browser: 'Firefox /private/path' } };
+  assert.throws(() => validateReceipt(invalidBrowser), /receipt_environment_invalid/);
   const wrongBuildHash = structuredClone(buildProven); wrongBuildHash.server.buildReceipt.binarySha256 = 'd'.repeat(64);
   assert.throws(() => validateReceipt(wrongBuildHash), /receipt_server_build_invalid/);
   const unsafeBuildCommand = structuredClone(buildProven); unsafeBuildCommand.server.buildReceipt.command = ['zig', 'run', '[path-redacted]'];

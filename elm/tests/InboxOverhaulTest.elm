@@ -249,11 +249,15 @@ high =
 
                     remote =
                         Tuple.first (feed noted ":me!u@h MARKREAD #c timestamp=2026-01-01T00:00:02.000Z")
+
+                    malformed =
+                        Tuple.first (feed remote ":me!u@h MARKREAD #c timestamp=bad")
                 in
                 Expect.all
                     [ \_ -> Expect.equal 2 (unreadAttentionCount noted)
                     , \_ -> Expect.equal 0 (unreadAttentionCount opened)
                     , \_ -> Expect.equal [ "later me" ] (List.filter (\n -> not (Set.member n.id remote.readNotificationIds)) remote.notifications |> List.map .text)
+                    , \_ -> Expect.equal remote.readNotificationIds malformed.readNotificationIds
                     ]
                     ()
         , test "H3: rows keep their msgid and activation lands on the message" <|

@@ -840,6 +840,18 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+echo "-- staged Elm shell integrity"
+elm_shell="${TMP}/elm-shell"
+mkdir -p "${elm_shell}/appearance"
+printf 'Elm appearance page\n' > "${elm_shell}/appearance/index.html"
+elm_page_hash="$(sha256sum "${elm_shell}/appearance/index.html" | awk '{print $1}')"
+printf '{"buildCompatibility":{"shellAssets":[{"path":"/appearance/","sha256":"%s"}]}}' \
+  "${elm_page_hash}" > "${elm_shell}/runtime-build.json"
+printf 'const BUILD_ENVELOPE = %s;\n' "$(cat "${elm_shell}/runtime-build.json")" > "${elm_shell}/sw.js"
+assert_ok "accepts Elm routes matching the worker envelope" verify_elm_shell_assets "${elm_shell}"
+printf 'rewritten appearance page\n' > "${elm_shell}/appearance/index.html"
+assert_fail "rejects a rewritten Elm route before deployment" verify_elm_shell_assets "${elm_shell}"
+
 echo "-- production out untouched"
 if [[ "${prod_marker_before}" == "ABSENT" ]]; then
   if [[ -d "${PROD_OUT}" ]]; then

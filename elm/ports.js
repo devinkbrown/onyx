@@ -1982,16 +1982,23 @@ function fetchPublicFeed(url) {
         });
       });
     }
-    /* A send the server confirmed (its echo matched): clears the row's
-       "queued" state in Elm. */
-    if (runtime && typeof runtime.subscribeSendAccepted === "function" && app.ports.runtimeSendAccepted) {
+    /* Project the durable or volatile send owner's delivery status. */
+    if (runtime && typeof runtime.subscribeSendOutcome === "function") {
       try {
-        var stopSendAccepted = runtime.subscribeSendAccepted(function (event) {
-          if (!event || typeof event.clientIntentId !== "string" || !event.clientIntentId || typeof event.ownerRef !== "string") return;
-          app.ports.runtimeSendAccepted.send({ clientIntentId: event.clientIntentId, ownerRef: event.ownerRef,
+        var stopSendOutcome = runtime.subscribeSendOutcome(function (event) {
+          if (!event || typeof event.clientIntentId !== "string" || !event.clientIntentId || typeof event.ownerRef !== "string"
+            || !Number.isSafeInteger(event.accountGeneration) || !Number.isSafeInteger(event.connectionGeneration)) return;
+          var port;
+          switch (event.outcome) {
+            case "server-accepted": port = app.ports.runtimeSendAccepted; break;
+            case "server-rejected": port = app.ports.runtimeSendRejected; break;
+            case "admitted-unconfirmed": port = app.ports.runtimeSendUnconfirmed; break;
+            default: return;
+          }
+          if (port) port.send({ clientIntentId: event.clientIntentId, ownerRef: event.ownerRef,
             accountGeneration: event.accountGeneration, connectionGeneration: event.connectionGeneration });
         });
-        if (typeof stopSendAccepted === "function" && typeof runtime.onDispose === "function") runtime.onDispose(stopSendAccepted);
+        if (typeof stopSendOutcome === "function" && typeof runtime.onDispose === "function") runtime.onDispose(stopSendOutcome);
       } catch (_error) { /* delivery state stays conservative */ }
     }
     if (runtime && typeof runtime.subscribeDomainObservations === "function" && app.ports.runtimeDomainObservation) {
@@ -3496,8 +3503,8 @@ function fetchPublicFeed(url) {
     /* Ctrl/Cmd+F message-search hotkey (mirroring AppShell
        handleMessageSearchHotkey guard-for-guard: `f` with ctrl or
        meta, no shift/alt, not composing, never behind a modal
-       dialog — preventDefault runs synchronously so the browser
-       find bar never opens, then Elm opens the search panel). */
+       dialog. Only claim the key where the chat shell can open
+       message search. */
     function isFindHotkey(e) {
       if (!e || e.defaultPrevented) return false;
       if (e.isComposing || e.keyCode === 229) return false;
@@ -3506,8 +3513,9 @@ function fetchPublicFeed(url) {
       if (!(e.metaKey || e.ctrlKey)) return false;
       if (e.shiftKey || e.altKey) return false;
       try {
-        if (typeof document !== "undefined" && document.querySelector
-          && document.querySelector('[role="dialog"][aria-modal="true"]')) return false;
+        if (typeof document === "undefined" || !document.querySelector
+          || !document.querySelector(".onyx-shell")
+          || document.querySelector('[role="dialog"][aria-modal="true"]')) return false;
       } catch (err) { return false; }
       return true;
     }
@@ -3945,10 +3953,14 @@ function fetchPublicFeed(url) {
       var lastFollowProjection = "";
       var pendingFollowFrame = null;
       var lastAutomaticFollow = null;
+      var atReversedTail = false;
+      var readerAnchor = null;
+      var readerResizeObserver = null;
+      var observedReaderThread = null;
+      var lastReaderRestore = null;
       var overflowAnchorOverride = null;
-      // While tail-follow is active, this bridge owns scroll positioning.
-      // Suppress native anchoring so appended rows cannot move the reader away;
-      // restore the authored inline declaration as soon as following ends.
+      // While this bridge owns the scroll position, native anchoring can
+      // compete with either tail-follow or the saved message position.
       function restoreOverflowAnchor(pane) {
         var override = overflowAnchorOverride;
         if (!override || override.pane !== pane) return;
@@ -3958,7 +3970,7 @@ function fetchPublicFeed(url) {
       }
       function syncOverflowAnchor() {
         if (!followedPane) return;
-        if (!followingTail) {
+        if (!followingTail && !readerAnchor) {
           restoreOverflowAnchor(followedPane);
           return;
         }
@@ -3970,11 +3982,89 @@ function fetchPublicFeed(url) {
             priority: followedPane.style.getPropertyPriority("overflow-anchor")
           };
         }
-        followedPane.style.setProperty("overflow-anchor", "none");
+        if (followedPane.style.getPropertyValue("overflow-anchor") !== "none") {
+          followedPane.style.setProperty("overflow-anchor", "none");
+        }
       }
-      function tailPosition(pane) {
-        return window.getComputedStyle(pane).flexDirection === "column-reverse"
-          ? 0 : Math.max(0, pane.scrollHeight - pane.clientHeight);
+      function isReversed(pane) {
+        return window.getComputedStyle(pane).flexDirection === "column-reverse";
+      }
+      function tailPosition(pane, reversed) {
+        return reversed ? 0 : Math.max(0, pane.scrollHeight - pane.clientHeight);
+      }
+      function scrollToTail(pane, generation) {
+        var reversed = isReversed(pane);
+        pane.scrollTop = tailPosition(pane, reversed);
+        var top = pane.scrollTop;
+        atReversedTail = reversed && top === 0;
+        lastAutomaticFollow = { pane: pane, top: top, generation: generation };
+      }
+      function captureReaderAnchor(pane) {
+        var thread = pane.querySelector(".onyx-thread");
+        if (!thread) return null;
+        var rows = thread.children;
+        var viewport = pane.getBoundingClientRect();
+        var low = 0;
+        var high = rows.length;
+        // Children are chronological and laid out top to bottom, even when
+        // the containing pane's scroll origin is at the bottom.
+        while (low < high) {
+          var mid = Math.floor((low + high) / 2);
+          if (rows[mid].getBoundingClientRect().bottom <= viewport.top) low = mid + 1;
+          else high = mid;
+        }
+        var visible = [];
+        for (var index = low; index < rows.length && visible.length < 3; index++) {
+          var row = rows[index];
+          var bounds = row.getBoundingClientRect();
+          if (bounds.top >= viewport.bottom) break;
+          var id = row.getAttribute("data-message-id");
+          if (id !== null) visible.push({ row: row, id: id, offset: bounds.top - viewport.top });
+        }
+        return visible.length > 0 ? {
+          pane: pane,
+          target: pane.getAttribute("data-conversation"),
+          rows: visible
+        } : null;
+      }
+      function setReaderAnchor(anchor) {
+        readerAnchor = anchor;
+        var thread = anchor ? anchor.rows[0].row.parentElement : null;
+        if (thread === observedReaderThread || typeof window.ResizeObserver !== "function") return;
+        if (readerResizeObserver) readerResizeObserver.disconnect();
+        observedReaderThread = thread;
+        if (!thread) return;
+        // Media can resize a row, and the composer can resize the pane,
+        // without a child-list mutation. Watch only while reading earlier.
+        if (!readerResizeObserver) readerResizeObserver = new window.ResizeObserver(followTranscript);
+        readerResizeObserver.observe(thread);
+        readerResizeObserver.observe(anchor.pane);
+      }
+      function restoreReaderPosition(pane) {
+        if (!readerAnchor) return;
+        if (readerAnchor.pane !== pane || readerAnchor.target !== pane.getAttribute("data-conversation")) {
+          setReaderAnchor(null);
+          lastReaderRestore = null;
+          syncOverflowAnchor();
+          return;
+        }
+        var thread = pane.querySelector(".onyx-thread");
+        var anchor = readerAnchor.rows.find(function (entry) {
+          return thread && entry.row.parentElement === thread
+            && entry.row.getAttribute("data-message-id") === entry.id;
+        });
+        if (!anchor) {
+          // A history window can retire all of the saved rows.
+          setReaderAnchor(captureReaderAnchor(pane));
+          syncOverflowAnchor();
+          return;
+        }
+        var delta = anchor.row.getBoundingClientRect().top - pane.getBoundingClientRect().top - anchor.offset;
+        if (Math.abs(delta) < 1) return;
+        var before = pane.scrollTop;
+        pane.scrollTop = before + delta;
+        var top = pane.scrollTop;
+        if (top !== before) lastReaderRestore = { pane: pane, top: top };
       }
       function publishFollowState() {
         if (!followedPane || !app.ports.threadFollowState) return;
@@ -3995,11 +4085,18 @@ function fetchPublicFeed(url) {
           var p = pane.getBoundingClientRect();
           visible = d.bottom > p.top && d.top < p.bottom;
         }
-        if (visible) pane.setAttribute("data-unread-visible", "");
-        else pane.removeAttribute("data-unread-visible");
+        if (visible !== pane.hasAttribute("data-unread-visible")) {
+          pane.toggleAttribute("data-unread-visible", visible);
+        }
       }
       function rememberTail() {
         syncUnreadJump(followedPane);
+        if (lastReaderRestore && lastReaderRestore.pane === followedPane
+          && followedPane.scrollTop === lastReaderRestore.top) {
+          lastReaderRestore = null;
+          return;
+        }
+        lastReaderRestore = null;
         var pending = pendingFollowFrame;
         var automatic = lastAutomaticFollow;
         if (followingTail && followedPane && pending && automatic
@@ -4009,13 +4106,19 @@ function fetchPublicFeed(url) {
           && automatic.generation === pending.generation
           && followedPane.scrollTop === automatic.top) return;
         lastAutomaticFollow = null;
-        if (followedPane) followingTail = Math.abs(followedPane.scrollTop - tailPosition(followedPane)) < 64;
+        atReversedTail = false;
+        if (followedPane) {
+          var top = followedPane.scrollTop;
+          var reversed = isReversed(followedPane);
+          followingTail = Math.abs(top - tailPosition(followedPane, reversed)) < 64;
+          atReversedTail = reversed && top === 0;
+          setReaderAnchor(!followingTail && (reversed || readerAnchor) ? captureReaderAnchor(followedPane) : null);
+        }
         syncOverflowAnchor();
         publishFollowState();
       }
       function followTranscript() {
         var pane = document.querySelector(".onyx-thread-pane");
-        syncUnreadJump(pane);
         if (pane !== followedPane) {
           if (followedPane) {
             followedPane.removeEventListener("scroll", rememberTail);
@@ -4024,14 +4127,17 @@ function fetchPublicFeed(url) {
           followedPane = pane;
           followingTail = true;
           lastAutomaticFollow = null;
+          atReversedTail = false;
+          setReaderAnchor(null);
+          lastReaderRestore = null;
           if (pane) pane.addEventListener("scroll", rememberTail, { passive: true });
         }
         syncOverflowAnchor();
         publishFollowState();
-        if (!pane || !followingTail) return;
+        if (!pane) return;
         var generation = threadRevealGeneration;
-        // Several MutationObserver deliveries can describe the same pending
-        // render. One latest-layout scroll per pane/reveal generation is enough.
+        // Wait for the frame before reading geometry. A burst of mutations
+        // needs only one unread-visibility check and at most one tail scroll.
         if (pendingFollowFrame
           && pendingFollowFrame.pane === pane
           && pendingFollowFrame.generation === generation) return;
@@ -4039,43 +4145,55 @@ function fetchPublicFeed(url) {
         pendingFollowFrame = scheduledFollow;
         window.requestAnimationFrame(function () {
           if (pendingFollowFrame === scheduledFollow) pendingFollowFrame = null;
-          if (pane === followedPane && pane.isConnected && followingTail && generation === threadRevealGeneration) {
-            pane.scrollTop = tailPosition(pane);
-            lastAutomaticFollow = { pane: pane, top: pane.scrollTop, generation: generation };
+          if (pane !== followedPane || !pane.isConnected) return;
+          if (generation === threadRevealGeneration) {
+            // In a reversed pane already at zero, new content needs no scroll.
+            if (followingTail && !atReversedTail) scrollToTail(pane, generation);
+            else if (!followingTail) restoreReaderPosition(pane);
           }
+          syncUnreadJump(pane);
         });
       }
       if (typeof window !== "undefined" && typeof document !== "undefined" && window.MutationObserver && window.requestAnimationFrame) {
         new window.MutationObserver(followTranscript).observe(document.body, { childList: true, subtree: true });
-        window.addEventListener("resize", followTranscript);
+        window.addEventListener("resize", function () {
+          atReversedTail = false;
+          followTranscript();
+        });
         followTranscript();
       }
 
       app.ports.threadReveal.subscribe(function (req) {
-        if (!req || typeof req.target !== "string" || !/^(latest|earlier|row)$/.test(req.mode)) return;
+        if (!req || typeof req.target !== "string" || !/^(latest|earlier|row|search|unread)$/.test(req.mode)) return;
         var generation = ++threadRevealGeneration;
         lastAutomaticFollow = null;
+        atReversedTail = false;
         function reveal() {
           if (generation !== threadRevealGeneration || typeof document === "undefined") return;
           var pane = document.querySelector(".onyx-thread-pane");
           if (!pane || pane.getAttribute("data-conversation") !== req.target) return;
           if (req.mode === "latest") {
-            var reverse = window.getComputedStyle(pane).flexDirection === "column-reverse";
+            setReaderAnchor(null);
+            lastReaderRestore = null;
             followingTail = true;
             syncOverflowAnchor();
-            pane.scrollTop = reverse ? 0 : Math.max(0, pane.scrollHeight - pane.clientHeight);
-            lastAutomaticFollow = { pane: pane, top: pane.scrollTop, generation: generation };
+            scrollToTail(pane, generation);
             publishFollowState();
             return;
           }
           lastAutomaticFollow = null;
           var rows = pane.querySelectorAll("[data-message-id]");
-          var row = req.mode === "earlier" ? rows[0] : Array.prototype.find.call(rows, function (item) {
+          var row = req.mode === "unread" ? pane.querySelector(".onyx-unread-divider")
+            : req.mode === "earlier" ? rows[0] : Array.prototype.find.call(rows, function (item) {
             return item.getAttribute("data-message-id") === req.rowId;
           });
-          if (!row) return;
-          pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-          if (typeof row.focus === "function") row.focus({ preventScroll: true });
+          if (!row || (req.mode === "search" && !row.classList.contains("onyx-message-search-current"))) return;
+          setReaderAnchor(null);
+          lastReaderRestore = null;
+          var bounds = pane.getBoundingClientRect();
+          var offset = req.mode === "unread" ? Math.min(72, (bounds.bottom - bounds.top) / 4) : 12;
+          pane.scrollTop += row.getBoundingClientRect().top - bounds.top - offset;
+          if (req.mode !== "search" && typeof row.focus === "function") row.focus({ preventScroll: true });
           rememberTail();
         }
         var raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
@@ -4792,15 +4910,29 @@ function fetchPublicFeed(url) {
     /* Upload picker + send wiring (bridge functions live at top
        level beside the node probe so smokes can drive them). */
     var pendingUploadFiles = {};
+    var activeUploadPicker = null;
+
+    function closeUploadPicker(picker) {
+      if (picker !== activeUploadPicker) return;
+      activeUploadPicker = null;
+      picker.remove();
+    }
 
     if (app.ports.uploadPick) {
       app.ports.uploadPick.subscribe(function (req) {
+        var picker;
         try {
-          var picker = document.createElement("input");
+          if (activeUploadPicker) closeUploadPicker(activeUploadPicker);
+          picker = document.createElement("input");
           picker.type = "file";
+          picker.className = "sr-only";
+          picker.tabIndex = -1;
+          picker.setAttribute("aria-hidden", "true");
           if (req && typeof req.accept === "string" && req.accept) picker.accept = req.accept;
           if (req && req.multiple === true) picker.multiple = true;
+          picker.oncancel = function () { closeUploadPicker(picker); };
           picker.onchange = function () {
+            if (picker !== activeUploadPicker) return;
             var files = [];
             var held = [];
             var list = picker.files || [];
@@ -4809,13 +4941,18 @@ function fetchPublicFeed(url) {
               files.push({ name: file.name || "", size: file.size || 0, mime: file.type || "" });
               held.push(file);
             }
+            closeUploadPicker(picker);
             pendingUploadFiles[req && req.key] = held;
             try {
               app.ports.uploadPicked.send({ key: (req && req.key) || "", files: files });
             } catch (err) { /* port gone */ }
           };
+          activeUploadPicker = picker;
+          document.body.appendChild(picker);
           picker.click();
-        } catch (err) { /* no DOM file picker here */ }
+        } catch (err) {
+          if (picker) closeUploadPicker(picker);
+        }
       });
     }
 

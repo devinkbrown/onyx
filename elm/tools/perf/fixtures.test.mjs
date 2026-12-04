@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { SEED, DISK_TARGETS, PER_TARGET, diskRows } from './fixtures.ts';
 import { digestRecords } from './source-cut.mjs';
+import { record } from './receipt.ts';
 
 test('seeded disk fixture is deterministic, exact, and within per-target vault bounds', () => {
   const first = diskRows();
@@ -36,6 +37,25 @@ test('source digest changes when a selected source byte changes', () => {
     const after = readFileSync(file);
     assert.notEqual(digestRecords(record(after)), beforeDigest);
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a direct performance run creates its receipt and appends subsequent lanes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'onyx-perf-receipt-'));
+  const previous = process.env.ONYX_PERF_RESULT;
+  try {
+    const receipt = join(directory, 'receipt.jsonl');
+    process.env.ONYX_PERF_RESULT = receipt;
+    record({ mode: 'desktop', count: 5 });
+    record({ mode: 'mobile', count: 5 });
+    assert.deepEqual(readFileSync(receipt, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line)), [
+      { mode: 'desktop', count: 5 },
+      { mode: 'mobile', count: 5 },
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.ONYX_PERF_RESULT;
+    else process.env.ONYX_PERF_RESULT = previous;
     rmSync(directory, { recursive: true, force: true });
   }
 });

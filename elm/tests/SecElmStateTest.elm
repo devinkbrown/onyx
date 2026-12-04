@@ -11,6 +11,7 @@ import Media
 import Wire
 import Dict
 import Expect
+import SeenMessageIds
 import Set
 import Test exposing (..)
 import Time
@@ -331,7 +332,7 @@ ownerQuarantine =
                             | vaultSeenIds = VaultSeenIds.remember [ "bob:1" ] VaultSeenIds.empty
                             , vaultPersistSig = Dict.singleton "bob" "sig"
                             , translations = Dict.singleton "m1" { lang = "en", source = "decrypted secret", status = TranslationDone, text = "x", copy = TranslationCopyIdle }
-                            , seenMsgids = Dict.singleton "bob" [ "m1" ]
+                            , seenMsgids = Dict.singleton "bob" (SeenMessageIds.remember "m1" SeenMessageIds.empty)
                             , notifyOnOpen = Set.singleton 3
                             , peerKeyChanges = Set.singleton "bob"
                             , groupInstalledEpochs = Dict.singleton "#c" 4
@@ -655,7 +656,7 @@ seenMsgidLedger =
                     m =
                         feedAll roomWithRow [ "@msgid=" ++ String.repeat 600 "q" ++ " :bob!u@h PRIVMSG #c :long id" ]
                 in
-                Expect.equal False (List.any (\ids -> List.any (\id -> String.length id > 512) ids) (Dict.values m.seenMsgids))
+                Expect.equal False (List.any (\ids -> List.any (\id -> String.length id > 512) (SeenMessageIds.toList ids)) (Dict.values m.seenMsgids))
         ]
 
 

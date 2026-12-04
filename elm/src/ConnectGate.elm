@@ -48,6 +48,7 @@ type alias Gate =
     , room : String
     , error : Maybe String
     , pending : Maybe String
+    , submitOnConnect : Bool
     }
 
 
@@ -58,6 +59,7 @@ arm =
     , room = ""
     , error = Nothing
     , pending = Nothing
+    , submitOnConnect = False
     }
 
 
@@ -94,7 +96,7 @@ bodyCopy mode =
             "Pick the name people will see. You can keep it with an account later."
 
         SignIn ->
-            "Use the account name and password you already have on Onyx."
+            "Use the account name and password you already have on this server."
 
         Register ->
             "Choose the name to keep. Your password goes into a private form in the next step."

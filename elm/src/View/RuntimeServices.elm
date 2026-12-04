@@ -8,8 +8,8 @@ import Json.Decode
 import RuntimeDomain
 
 
-view : Maybe RuntimeDomain.ResultView -> Maybe RuntimeDomain.SessionRecoveryView -> Maybe RuntimeDomain.WebAuthnView -> Maybe { action : String, phase : String, outcome : String, reason : Maybe String, targetAccount : Maybe String, requiresLogin : Bool } -> Bool -> Maybe String -> String -> Int -> Maybe String -> Maybe String -> String -> Bool -> Bool -> Bool -> Bool -> List String -> Html Msg
-view result recoveryView webAuthnView accountStatus busy activeTarget draftText draftRevision accountName configuredNetwork backupRoomInput accountProven mediaActive muted deafened serverNotices =
+view : Maybe RuntimeDomain.ResultView -> Maybe RuntimeDomain.SessionRecoveryView -> Maybe RuntimeDomain.WebAuthnView -> Maybe { action : String, phase : String, outcome : String, reason : Maybe String, targetAccount : Maybe String, requiresLogin : Bool } -> Bool -> Bool -> Maybe String -> String -> Int -> Maybe String -> Maybe String -> String -> Bool -> Bool -> Bool -> Bool -> List String -> List String -> Html Msg
+view result recoveryView webAuthnView accountStatus busy canCreateAttachment activeTarget draftText draftRevision accountName configuredNetwork backupRoomInput accountProven mediaActive muted deafened serverNotices eventSubscriptions =
     Html.aside
         [ class "onyx-advanced"
         , Html.Attributes.id "advanced-panel"
@@ -34,6 +34,7 @@ view result recoveryView webAuthnView accountStatus busy activeTarget draftText 
             ]
         , p [ class "onyx-advanced-lede" ] [ text "Local services and recovery: attachments, devices, room encryption, backups, and notification registration for this browser." ]
         , serverMessages serverNotices
+        , eventSubscriptionsView eventSubscriptions
         , section [ class "runtime-services", Html.Attributes.attribute "aria-label" "Local service controls" ]
         [ h2 [] [ text "Local services" ]
         , p [] [ text "Inspect attachment, message delivery, update, and notification state. Results are scoped to this connection." ]
@@ -41,7 +42,8 @@ view result recoveryView webAuthnView accountStatus busy activeTarget draftText 
         , sessionRecoveryStatus recoveryView
         , webAuthnStatus webAuthnView
         , div [ class "runtime-services-actions" ]
-            [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionIntents), Html.Attributes.disabled busy ] [ text "List saved attachments" ]
+            [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionCredentials), Html.Attributes.disabled (busy || not accountProven) ] [ text "List saved attachments" ]
+            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionIntents), Html.Attributes.disabled busy ] [ text "List browser attachment intents" ]
             , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListContinuations), Html.Attributes.disabled busy ] [ text "List account sign-in continuations" ]
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check authenticator status" ]
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-enroll" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Set up an authenticator" ]
@@ -50,6 +52,13 @@ view result recoveryView webAuthnView accountStatus busy activeTarget draftText 
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-generate" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Generate recovery codes" ]
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" accountName)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Register a passkey in this browser" ]
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" accountName)), Html.Attributes.disabled (busy || accountName == Nothing) ] [ text "Sign in with a passkey" ]
+            , if accountProven then
+                button
+                    [ type_ "button", onClick App.SessionNewAttachmentRequested, Html.Attributes.disabled (busy || not canCreateAttachment) ]
+                    [ text "Create a new attachment" ]
+
+              else
+                text ""
             , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewSessionAttachment), Html.Attributes.disabled busy ] [ text "Start a fresh attachment" ]
             , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewTabIntent), Html.Attributes.disabled busy ] [ text "Create a separate attachment intent for this tab" ]
             , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberSession True)), Html.Attributes.disabled busy ] [ text "Remember future attachment credentials on this device" ]
@@ -226,11 +235,24 @@ sessionRecoveryStatus maybeView =
 resultItem : RuntimeDomain.ResultView -> RuntimeDomain.SafeItem -> Html Msg
 resultItem result item =
     li []
-        ([ text (item.label ++ " — " ++ item.state ++ " ") ]
+        ([ text
+            (if result.domain == "group" && List.member item.state [ "group-device", "group-current-device" ] then
+                item.label
+
+             else
+                item.label ++ " — " ++ item.state ++ " "
+            )
+         ]
             ++ (if result.domain == "session" && item.state == "restorable" then
-                    [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RetrySession item.ref False)) ] [ text "Restore this saved attachment" ]
-                    , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.ForgetSession item.ref)) ] [ text "Forget this attachment" ]
-                    ]
+                    (if getExtra 0 item.extra == "local-logical" then
+                        [ p [] [ text "This legacy credential can start a new attachment from saved session state." ]
+                        , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RetrySession item.ref True)) ] [ text "Continue with a new attachment" ]
+                        ]
+
+                     else
+                        [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RetrySession item.ref False)) ] [ text "Restore this saved attachment" ] ]
+                    )
+                        ++ [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.ForgetSession item.ref)) ] [ text "Forget this attachment" ] ]
                 else if result.domain == "tab-intent" && item.state == "restore-required" then
                     [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RestoreSessionIntent item.ref)) ] [ text "Restore this attachment" ] ]
                 else if result.domain == "tab-intent" && item.state /= "retired" then
@@ -383,33 +405,42 @@ resultItem result item =
                                 Nothing -> []
                         _ -> []
                 else if result.domain == "group" && item.state == "author-plan" then
-                    case item.extra of
-                        revision :: _ ->
-                            [ p [] [ text "This update changes the room key. The runtime requires a recoverable encrypted backup and current membership confirmation." ]
-                            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupAuthorCommit item.ref revision)) ] [ text "Confirm key update and backup" ]
-                            ]
-                        _ -> []
+                    [ p [] [ text "This update changes the room key. Confirm the update and create an encrypted backup." ]
+                    , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupAuthorCommit item.ref)) ] [ text "Confirm key update and backup" ]
+                    ]
+                else if result.domain == "group" && item.state == "group-current-device" then
+                    [ p [] [ text "This is the device you are using." ] ]
+
                 else if result.domain == "group" && item.state == "group-device" then
                     case item.extra of
-                        account :: device :: trust :: epoch :: commitHash :: _ ->
-                            case String.toInt epoch of
-                                Just expectedEpoch ->
-                                    [ p [] [ text (deviceTrustLabel trust) ]
-                                    , if trust == "untrusted" then
-                                        -- Explicit trust only; never automatic. Requires independent security review.
-                                        button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupTrustPreview item.ref account device)) ] [ text "Review device fingerprint" ]
+                        account :: device :: trust :: headBinding ->
+                            [ p [] [ text (deviceTrustLabel trust) ]
+                            , if trust == "untrusted" then
+                                button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupTrustPreview item.ref account device)) ] [ text "Review device fingerprint" ]
 
-                                      else
-                                        text ""
-                                    , node "details" [ class "runtime-services-device-removal" ]
-                                        [ node "summary" [] [ text "Remove this device from the room" ]
-                                        , p [] [ text ("This rotates the room key from epoch " ++ epoch ++ " so the device cannot read new messages. It cannot erase what the device already received. You cannot remove the device you are using now.") ]
-                                        , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupRemoveDevice item.ref account device expectedEpoch commitHash)) ] [ text "Remove device and rotate room key" ]
-                                        ]
-                                    ]
+                              else
+                                text ""
+                            ]
+                                ++ (case headBinding of
+                                        epoch :: commitHash :: [] ->
+                                            case String.toInt epoch of
+                                                Just expectedEpoch ->
+                                                    [ node "details" [ class "runtime-services-device-removal" ]
+                                                        [ node "summary" [] [ text "Remove this device from the room" ]
+                                                        , p [] [ text ("This rotates the room key from epoch " ++ epoch ++ " so the device cannot read new messages. It cannot erase what the device already received.") ]
+                                                        , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupRemoveDevice item.ref account device expectedEpoch commitHash)) ] [ text "Remove device and rotate room key" ]
+                                                        ]
+                                                    ]
 
-                                Nothing -> []
-                        _ -> []
+                                                Nothing ->
+                                                    []
+
+                                        _ ->
+                                            []
+                                   )
+
+                        _ ->
+                            []
                 else if result.domain == "group" && String.startsWith "device-trust-preview:" item.state then
                     [ p [] [ text ("Signer key fingerprint " ++ String.dropLeft 21 item.state ++ ". Compare it with the device owner through another channel before trusting. Trusting lets this device receive future room keys.") ]
                     , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupTrustConfirm item.ref)) ] [ text "Trust this device" ]
@@ -455,6 +486,19 @@ deviceTrustLabel trust =
 
 {-| Notices the server addressed to us (connect banners, service
 replies): shown here instead of filing a direct message. -}
+{- Tracked Event Spine subscriptions (806-810/825 folds in App). -}
+eventSubscriptionsView : List String -> Html Msg
+eventSubscriptionsView subscriptions =
+    if List.isEmpty subscriptions then
+        text ""
+
+    else
+        Html.details [ class "onyx-advanced-server" ]
+            [ Html.summary [] [ text ("Event subscriptions (" ++ String.fromInt (List.length subscriptions) ++ ")") ]
+            , ul [ class "onyx-advanced-server-list" ] (List.map (\line -> li [] [ text line ]) subscriptions)
+            ]
+
+
 serverMessages : List String -> Html Msg
 serverMessages notices =
     if List.isEmpty notices then

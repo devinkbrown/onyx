@@ -1,4 +1,4 @@
-import { IDBFactory, IDBIndex, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory, IDBIndex, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { makeLocalPhysicalEpoch, makeNetworkId, makeRequestId, type ConversationId, type OwnerSnapshot, type RequestContext } from './contracts';
 import type { LocalNamespaceTicket } from './local-workspace-owner';
@@ -55,7 +55,7 @@ describe('owned storage retention policy', () => {
     storage.dispose();
   });
 
-  it('resolves and prunes once per target while enforcing both count and expiry limits', async () => {
+  it('updates retention and prunes in the message transaction while enforcing count and expiry', async () => {
     const owner: OwnerSnapshot = {
       networkId: makeNetworkId('network-batch-prune')!, accountId: 'alice' as NonNullable<OwnerSnapshot['accountId']>,
       accountGeneration: 4 as OwnerSnapshot['accountGeneration'], connectionGeneration: 8 as OwnerSnapshot['connectionGeneration'],
@@ -67,6 +67,8 @@ describe('owned storage retention policy', () => {
       ownerKey: 'retention-owner-batch-prune', workspaceEpoch: 10,
       conversationScheme: { name: 'ascii', revision: 'irc-casemapping-v1:ascii' }, access: 'read-write', ref: Symbol('batch-prune-ticket'),
     };
+    let nowMs = 100_000;
+    let revision = 'policy-batch-prune';
     const indexedDB = new IDBFactory();
     const storage = createOwnedStorage({
       indexedDB, ownerSnapshot: () => owner, isCurrent: () => true,
@@ -74,26 +76,29 @@ describe('owned storage retention policy', () => {
       canonicalConversationKey: (_owner, conversation) => conversation.toLowerCase(),
       projectForPersistence: async ({ candidate }) => {
         const { wireBodyRef: _ref, ...row } = candidate;
-        return { kind: 'persistable', row, policyRevision: 'policy-batch-prune' };
+        return { kind: 'persistable', row, policyRevision: revision };
       },
-      currentPolicyRevision: () => 'policy-batch-prune',
-      retentionObservation: () => ({ keep: 400, ephemeralSeconds: 60, complete: true, revision: 'policy-batch-prune' }),
-      now: () => 100_000,
+      currentPolicyRevision: () => revision,
+      retentionObservation: () => ({ keep: 400, ephemeralSeconds: 60, complete: true, revision }),
+      now: () => nowMs,
     });
     await storage.open();
     const row = (conversationId: ConversationId, messageId: string, atMs = 100_000): OwnedMessageInput => ({
       messageId: messageId as OwnedMessageInput['messageId'], conversationId, from: 'Alice', body: messageId, atMs,
       serverTime: null, rowType: 'msg', deleted: false, redacted: false, replyTo: null, privacy: 'plain', wireBodyRef: null,
     });
+    const openCursor = IDBIndex.prototype.openCursor;
     const pruneCursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
     const metaGet = vi.spyOn(IDBObjectStore.prototype, 'get');
+    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction');
     try {
       const room = '#room' as ConversationId;
       const hundredRows = Array.from({ length: 100 }, (_, index) => row(room, `batch-${index}`));
       const batchResult = await storage.put({ ...request, rows: hundredRows });
       expect(batchResult.status).toBe('ready');
       expect(pruneCursor).toHaveBeenCalledTimes(1);
-      expect(metaGet.mock.contexts.filter((context) => (context as IDBObjectStore).name === 'vault_meta')).toHaveLength(3);
+      expect(metaGet.mock.contexts.filter((context) => (context as IDBObjectStore).name === 'vault_meta')).toHaveLength(1);
+      expect(transactions.mock.calls).toEqual([[['messages_owned', 'vault_meta'], 'readwrite']]);
       pruneCursor.mockClear();
       metaGet.mockClear();
 
@@ -132,9 +137,25 @@ describe('owned storage retention policy', () => {
       expect(roomRows.rows.some((entry) => entry.messageId === 'late-expired')).toBe(false);
       const otherRows = await storage.get({ ...request, requestId: makeRequestId('70112233445566778899aabbccddeeff')!, conversationId: other, limit: 10 });
       expect(otherRows.rows.map((entry) => entry.messageId)).toEqual(['other-fresh']);
+
+      // A change after reading metadata must abort both the row write and
+      // the proposed expiry floor, even if the clock subsequently rolls back.
+      nowMs = 200_000;
+      pruneCursor.mockImplementationOnce(function (this: IDBIndex, ...args) {
+        revision = 'policy-changed';
+        return openCursor.apply(this, args);
+      });
+      const raced = await storage.put({ ...request, rows: [row(other, 'raced', nowMs)] });
+      expect(raced.status).not.toBe('ready');
+      expect(raced.affected).toBe(0);
+      revision = 'policy-batch-prune';
+      nowMs = 100_000;
+      const afterAbort = await storage.get({ ...request, conversationId: other, limit: 10 });
+      expect(afterAbort.rows.map((entry) => entry.messageId)).toEqual(['other-fresh']);
     } finally {
       pruneCursor.mockRestore();
       metaGet.mockRestore();
+      transactions.mockRestore();
       storage.dispose();
     }
   });

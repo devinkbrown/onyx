@@ -2,6 +2,7 @@ import { createCredentialOwner, type CredentialMetadata } from './credential-own
 import { createSessionRecoveryController, type RecoveryEvent } from './session-recovery-controller';
 import { createPrivatePasskeyManagement, type PasskeyResult, type WebAuthnOperationLease } from './private-passkey-management';
 import { validateClientLine } from './client-line-validator';
+import { planChatDispatch } from './chat-dispatch-plan';
 import { createAuthenticatedFacts } from './authenticated-facts';
 import { createTabIntentOwner, type TabIntentAuthorityLost, type TabIntentResult } from './tab-intent-owner';
 import { createOperatorImport } from './operator-import';
@@ -51,8 +52,8 @@ import {
 } from './contracts';
 import { createTransportOwner } from './transport-owner';
 import { createPublicIngressBatcher, type PublicIngressFrame } from './public-ingress-batcher';
-import { formatIRCLine, formatTaggedLine, normalizeCase, parseIRCMessage } from '../../src/lib/irc/parser';
-import { buildMultilineLines, parseMultilineLimits, planMultilineBatches } from '../../src/lib/irc/multiline';
+import { formatIRCLine, normalizeCase, parseIRCMessage } from '../../src/lib/irc/parser';
+import { parseMultilineLimits } from '../../src/lib/irc/multiline';
 import { isWebhookCreationReply, parseWebhookCreationReply } from './private-webhook-reply';
 import { parsePrivateWebAuthnReply } from './private-webauthn-reply';
 import { GROUP_ENVELOPE_PREFIX, MAX_GROUP_ENVELOPE_WIRE_BYTES, parseGroupEnvelope } from '../../src/lib/e2ee/groupEnvelope';
@@ -69,7 +70,7 @@ const RUNTIME_CAPS = new Set([
 ]);
 
 const DOMAIN_PAYLOAD_KEYS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
-  session: { 'new-attachment': [], resume: ['credentialRef','acceptLegacyNewAttachment'], retry: ['credentialRef','acceptLegacyNewAttachment'], forget: ['credentialRef'], remember: ['enabled'],
+  session: { list: [], 'new-attachment': [], resume: ['credentialRef','acceptLegacyNewAttachment'], retry: ['credentialRef','acceptLegacyNewAttachment'], forget: ['credentialRef'], remember: ['enabled'],
     'local-list':[],'local-drop':['rowRef','confirm'],'mesh-list':[],'mesh-next':['scanRef'],'mesh-revoke':['groupRef','confirm'],'mesh-reconcile':['revokeRef'],'mesh-dismiss':['revokeRef'] },
   'account-community': {'autojoin-list':[],'autojoin-add':['channel'],'autojoin-remove':['channel','confirm'],'group-list':[],'group-add':['nick'],'group-remove':['nick','confirm'],'group-primary':['nick','confirm']},
   'account-security': {begin:['action','formRef','account','confirm'],present:['presentationRef','action','selection'],
@@ -80,12 +81,12 @@ const DOMAIN_PAYLOAD_KEYS: Readonly<Record<string, Readonly<Record<string, reado
   draft: { load: ['conversationId'], save: ['conversationId','text','revision'], discard: ['conversationId','revision'], recover: ['draftRef'], 'recovery-list':[] },
   journal: { queue: ['clientIntentId','conversationId','intent','text','replyTo','messageKind','audiencePrefix'], list: [], retry: ['entryRef','confirmDuplicateRisk'], cancel: ['entryRef'], reconcile: ['entryRef'] },
   scheduled:{create:['inputRef','operationId','clientIntentId','conversationId','dueAtMs','messageKind','replyTo','audiencePrefix'],edit:['inputRef','scheduleRef','expectedRevision','dueAtMs','messageKind','replyTo','audiencePrefix'],list:[],cancel:['scheduleRef','expectedRevision'],dispatch:['scheduleRef','expectedRevision'],reconcile:['scheduleRef','expectedRevision']},
-  anchor: { viewed: ['conversationId','messageId','timestamp'], load: ['conversationId'] },
+  anchor: { viewed: ['conversationId','messageId','timestamp'], load: ['conversationId'], recent: [] },
   settings: { preview: ['inputRef'], apply: ['previewRef','enabledOptIns'], export: ['outputRef'] },
   storage: { export: ['selectionRef','outputRef'], clear: ['selectionRef','confirm'] },
   eviction: { preview: ['conversationIds'], apply: ['planRef','confirm'] },
   group: { 'directory-refresh':['conversationId'],'trust-preview':['conversationId','accountId','deviceId'],'trust-confirm':['previewRef','confirm'],
-    'author-plan':['conversationId','expectedEpoch','expectedCommitHash','excludeDevice'],'author-commit':['planRef','confirmMembershipRevision','confirmBackupEnabled'],
+    'author-plan':['conversationId','expectedEpoch','expectedCommitHash','excludeDevice'],'author-commit':['planRef','confirmBackupEnabled'],
     enroll:['conversationId','confirm'],'welcome-request':['conversationId','expectedEpoch','expectedCommitHash'],'remove-device':['conversationId','accountId','deviceId','expectedEpoch','expectedCommitHash','confirm'],
     'backup-export':['conversationId','epoch','commitHashHex','outputRef','passwordRef'],'backup-import':['conversationId','inputRef','passwordRef','configuredNetworkId'],
     'backup-approve':['previewRef','confirmHistoryOnly','confirmFingerprint'],'backup-cancel':['previewRef'],cancel:['operationRef'],
@@ -973,12 +974,13 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       credentials.learnServerPrefix(learnedPrefix,currentOwner);
     },
     endpoint: () => endpointId,
-    ...(config.mediaReady ? { mediaReady: config.mediaReady } : {}),
+    mediaReady: config.mediaReady ?? (() => true),
     beforeIngressLine: beforePublicIngressLine,
     beforeSend: beforePublicIngressSend,
     consumePrivateLine: (line, prefix, owner) => credentials.consumePrivateLine(line, prefix, owner),
     onPublicLine: (line, owner, parsed) => {
       let publishLine = true;
+      let publicationOwner = owner;
       let capabilityResolution: { roundRef: string; names: string[]; result: 'ack' | 'nak' | 'del'; owner: OwnerSnapshot } | null = null;
       if (parsed.command === 'CAP' && owner.connectionGeneration === connectionGeneration && owner.physicalRef === physicalRef) {
         const source = parsed.prefix;
@@ -1094,6 +1096,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
             && !!currentNick
             && normalizeCase(stagedProof.recipient, caseMapping ?? 'ascii') === normalizeCase(currentNick, caseMapping ?? 'ascii')) {
             applyProvenAccount(stagedProof.account);
+            // Keep the welcome that completed proof on this socket's new account owner.
+            const proven = snapshot();
+            if (proven.physicalRef === owner.physicalRef && proven.connectionGeneration === owner.connectionGeneration) publicationOwner = proven;
           }
           facts?.onRegistered({ owner: snapshot() });
           if (accountId === null) initializeDefaultWorkspace(snapshot());
@@ -1160,7 +1165,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           }
         }
       }
-      if (publishLine) publishPublicIngressLine(line, owner, Date.now(), parsed);
+      if (publishLine) publishPublicIngressLine(line, publicationOwner, Date.now(), parsed);
       if (capabilityResolution) config.onCapabilityResolution?.({ roundRef: capabilityResolution.roundRef, names: capabilityResolution.names, result: capabilityResolution.result, ownerRef: capabilityResolution.owner.ownerRef, accountGeneration: Number(capabilityResolution.owner.accountGeneration), connectionGeneration: Number(capabilityResolution.owner.connectionGeneration) });
     },
     onBinary: () => {},
@@ -1228,7 +1233,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   let acquireRuntimeActivationLease:(input:ActivationLeaseRequest)=>Promise<(()=>void)|null>=async()=>null;
   const workerClientRef=randomRef();
   const workerLifecycle=platform?createWorkerLifecycle({ownerSnapshot:snapshot,isCurrent,platform,currentClientRef:workerClientRef,
-    acquireActivationLease:input=>acquireRuntimeActivationLease(input)}):null;
+    acquireActivationLease:input=>acquireRuntimeActivationLease(input),
+    onActivationCommitted:target=>reloadAfterWorkerActivation(target)}):null;
   const pushLifecycle=platform?createPushLifecycle({ownerSnapshot:snapshot,isCurrent,platform,indexedDB:typeof indexedDB==='undefined'?null:indexedDB,
     crypto:typeof crypto==='undefined'?null:crypto}):null;
   const notificationBindingRefs = new Map<string,{readonly networkId:NetworkId;readonly accountId:AccountId}>();
@@ -1365,10 +1371,24 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   // clientActivationState), ask the waiting worker to activate through the
   // same safety protocol, then reload once onto the new build.
   let autoUpdateRunning=false;let autoUpdateReloaded=false;
+  let autoUpdateDeferredForDraft = false;
+  let autoUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+  const reloadAfterWorkerActivation = (targetBuildId: string): void => {
+    if (disposed || autoUpdateReloaded || !buildCompatibility || targetBuildId === buildCompatibility.buildId
+        || !clientActivationState(snapshot())?.canActivate) return;
+    autoUpdateReloaded = true;
+    try { globalThis.location?.reload(); } catch { /* navigation unavailable */ }
+  };
   const autoUpdateShell=async():Promise<void>=>{
     if(disposed||autoUpdateRunning||autoUpdateReloaded||!workerLifecycle||!buildCompatibility)return;
     if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;
-    const owner=snapshot();const local=clientActivationState(owner);if(!local?.canActivate)return;
+    const owner=snapshot();const local=clientActivationState(owner);
+    if(!local?.canActivate){
+      const safety=safetyFor(owner);
+      if(safety?.hasUnsavedDraft||safety?.composing)autoUpdateDeferredForDraft=true;
+      return;
+    }
+    autoUpdateDeferredForDraft=false;
     const requestId=makeRequestId(randomRef());if(!requestId)return;
     autoUpdateRunning=true;
     try{
@@ -1379,15 +1399,27 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const target=workerLifecycle.waitingTarget();if(!target)return;
       if(!clientActivationState(snapshot())?.canActivate)return;
       const result=await workerLifecycle.requestActivation({...req,targetBuildId:target,action:'when-safe'});
-      if(disposed||result.status!=='ready'||!clientActivationState(snapshot())?.canActivate)return;
-      autoUpdateReloaded=true;
-      try{globalThis.location?.reload();}catch{/* navigation unavailable */}
+      if(result.status==='ready')reloadAfterWorkerActivation(target);
     }catch{/* best effort; the manual control remains available */}
     finally{autoUpdateRunning=false;}
   };
+  const scheduleAutoUpdate = (delay: number): void => {
+    if (!workerLifecycle || !buildCompatibility || disposed || autoUpdateReloaded || typeof document === 'undefined') return;
+    if (autoUpdateTimer !== null) clearTimeout(autoUpdateTimer);
+    autoUpdateTimer = setTimeout(() => {
+      autoUpdateTimer = null;
+      void autoUpdateShell();
+    }, delay);
+  };
   if(workerLifecycle&&buildCompatibility&&typeof document!=='undefined'&&typeof setTimeout==='function'){
-    setTimeout(()=>{void autoUpdateShell();},8000);
-    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void autoUpdateShell();});
+    const initialUpdate = setTimeout(() => { void autoUpdateShell(); }, 8000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void autoUpdateShell(); };
+    document.addEventListener('visibilitychange', onVisible);
+    disposeListeners.add(() => {
+      clearTimeout(initialUpdate);
+      if (autoUpdateTimer !== null) clearTimeout(autoUpdateTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+    });
   }
   const workerTargets=new Map<string,{readonly ownerRef:string;readonly buildId:string}>();
   const workerActivations=new Map<string,{readonly ownerRef:string;readonly requestId:RequestId;readonly buildId:string}>();
@@ -1972,7 +2004,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   let activePreviewRef:string|null=null;
   const mediaElements=new Map<string,HTMLVideoElement>();
   const mediaPreviewRefs=new Map<string,import('./media-engine').PreviewRef>();
-  const groupPlanRefs=new Map<string,{readonly ownerRef:string;readonly planRef:string;readonly requestId:RequestId}>();
+  const groupPlanRefs=new Map<string,{readonly ownerRef:string;readonly requestId:RequestId;readonly membershipRevision:string}>();
   const storageSelections=new Map<string,{readonly ownerRef:string;readonly targets:readonly string[]}>();
   const mediaRetirementListeners=new Set<(signal:import('./caption-producer').CaptionRetirementSignal)=>void>();
   const captionLocalConsents=new Set<string>();
@@ -1996,7 +2028,14 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   });
   const mediaContext=(context:MediaIdentityContext)=>({owner:context.owner,conversationId:context.conversationId,requestId:context.requestId,callRef:context.callRef as import('./contracts').MediaCallRef});
   const scopedMediaIdentity:MediaIdentityAdapter={
-    getPublicIdentity:context=>privateCrypto.privateIdentity.getMediaPublicIdentity(mediaContext(context)),
+    getPublicIdentity: async context => {
+      const scope = mediaContext(context);
+      const identity = await privateCrypto.privateIdentity.getMediaPublicIdentity(scope);
+      if (!identity || !facts || !activeMediaRequest || activeMediaRequest.requestId !== context.requestId) return null;
+      const enrolled = await facts.enrollMediaIdentity(scope.owner, identity.deviceId, identity.signingPublicRaw,
+        canonicalHandshake => privateCrypto.privateIdentity.signMediaHandshake({ ...scope, canonicalHandshake }));
+      return enrolled && activeMediaRequest?.requestId === context.requestId ? identity : null;
+    },
     signHandshake:(context,canonicalHandshake)=>privateCrypto.privateIdentity.signMediaHandshake({...mediaContext(context),canonicalHandshake}),
     signFrame:(context,canonicalFrame)=>privateCrypto.privateIdentity.signMediaFrame({...mediaContext(context),frame:canonicalFrame}),
     verifyPeerBinding:(context,input)=>privateCrypto.privateIdentity.verifyMediaPeerBinding({...mediaContext(context),...input}),
@@ -2211,26 +2250,24 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   let scheduledCustody: ReturnType<typeof createScheduledCustody> | null = null;
   let memorySend: ReturnType<typeof createMemorySendOwner> | null = null;
   const pendingAcceptanceProofs=new Map<symbol,import('./send-acceptance-registry').SendAcceptanceProofReady>();
-  // Tell the UI a send was proven accepted by the server (its echo matched), so
-  // the row's "queued" state clears. Without this the UI only ever saw the
-  // initial transport-admitted result and kept every sent message queued.
-  const sendAcceptedListeners=new Set<(event:{readonly clientIntentId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number})=>void>();
-  const announceSendAccepted=(proof:import('./send-acceptance-registry').SendAcceptanceProofReady):void=>{
-    const owner=proof.context.owner;if(!isCurrent(owner))return;
-    const event={clientIntentId:proof.clientIntentId,ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration)};
-    for(const listener of [...sendAcceptedListeners]){try{listener(event);}catch{/* observer failures do not affect delivery state */}}
+  type SendOutcomeEvent={readonly clientIntentId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number;readonly outcome:'server-accepted'|'server-rejected'|'admitted-unconfirmed'};
+  const sendOutcomeListeners=new Set<(event:SendOutcomeEvent)=>void>();
+  const announceSendOutcome=(owner:OwnerSnapshot,clientIntentId:string,outcome:SendOutcomeEvent['outcome']):void=>{
+    if(!isCurrent(owner))return;
+    const event={clientIntentId,ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration),outcome};
+    for(const listener of [...sendOutcomeListeners]){try{listener(event);}catch{/* observer failures do not affect delivery state */}}
   };
   const flushAcceptanceProofs=(recordId?:string):void=>{
     for(const [proofRef,proof] of pendingAcceptanceProofs){
       if(recordId&&proof.recordId!==recordId)continue;
       if(!isCurrent(proof.context.owner)){pendingAcceptanceProofs.delete(proofRef);continue;}
       if(proof.storageKind==='memory'){
-        void memorySend?.reconcileAccepted({context:proof.context,recordId:proof.recordId,proofRef}).then(result=>{
-          if(result.status==='server-accepted'){acceptance.acceptanceProofCommitted(proofRef);pendingAcceptanceProofs.delete(proofRef);announceSendAccepted(proof);}
+        void memorySend?.reconcileSendOutcome({context:proof.context,recordId:proof.recordId,proofRef},proof.outcome).then(result=>{
+          if(result.status===proof.outcome&&pendingAcceptanceProofs.delete(proofRef)){acceptance.acceptanceProofCommitted(proofRef);announceSendOutcome(proof.context.owner,proof.clientIntentId,proof.outcome);}
         });
       }else if(journal){
-        void journal.reconcileAccepted({...proof.context,recordId:proof.recordId,proofRef}).then(result=>{
-          if(result==='server-accepted'){acceptance.acceptanceProofCommitted(proofRef);pendingAcceptanceProofs.delete(proofRef);announceSendAccepted(proof);}
+        void journal.reconcileSendOutcome({...proof.context,recordId:proof.recordId,proofRef},proof.outcome).then(result=>{
+          if(result===proof.outcome&&pendingAcceptanceProofs.delete(proofRef)){acceptance.acceptanceProofCommitted(proofRef);announceSendOutcome(proof.context.owner,proof.clientIntentId,proof.outcome);}
         });
       }
     }
@@ -2334,19 +2371,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const tags:Record<string,string>={};
       if(replyTo)tags['+draft/reply']=replyTo;
       if(requiredRoom)tags['+onyx/e2ee']='mls';
-      let rawLines:string[];
-      if(isMemo){
-        rawLines=[formatIRCLine('MEMO','SEND',row.target,text)];
-      }else if(text.includes('\n')&&hasNegotiatedMultiline()){
-        const batches=planMultilineBatches(text,negotiatedMultilineLimits());
-        if(!batches)return {kind:'review-needed' as const,reason:'policy-changed' as const};
-        rawLines=buildMultilineLines(wireTarget,batches,undefined,tags).lines;
-      }else if(text.includes('\n')){
-        const parts=text.split('\n').filter(part=>part.trim().length>0);
-        if(parts.length===0)return {kind:'review-needed' as const,reason:'policy-changed' as const};
-        rawLines=parts.map(part=>formatTaggedLine(tags,'PRIVMSG',wireTarget,part));
-      }else rawLines=[formatTaggedLine(tags,'PRIVMSG',wireTarget,text)];
-      const lines=rawLines.map(line=>line.endsWith('\r\n')?line.slice(0,-2):line);
+      const dispatch=isMemo
+        ?{lines:[formatIRCLine('MEMO','SEND',row.target,text)],semanticShape:'memo' as const}
+        :planChatDispatch(wireTarget,text,tags,hasNegotiatedMultiline()?negotiatedMultilineLimits():null);
+      if(!dispatch)return {kind:'review-needed' as const,reason:'policy-changed' as const};
+      const lines=dispatch.lines.map(line=>line.endsWith('\r\n')?line.slice(0,-2):line);
       const lineValidations=lines.map(validateClientLine);
       if(lines.length===0||lines.length>1024||lineValidations.some(result=>!result.valid)
         ||lineValidations.reduce((sum,result)=>sum+(result.valid?result.byteLength:0),0)>256*1024)return {kind:'review-needed' as const,reason:'policy-changed' as const};
@@ -2355,9 +2384,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(!recordId||!row.claimNonce)return {kind:'review-needed' as const,reason:'policy-changed' as const};
       const prepared=await acceptance.prepareAttempt({context:ticketRequest,ticket,recordId,clientIntentId:row.clientIntentId,
         semanticCommitment:row.payload.payloadCommitment,storageKind:'durable',claimNonce:row.claimNonce,operation:row.operation,
-        baseTarget:row.target,baseTargetKey:row.targetKey,wireTarget,lines,semanticShape:isMemo?'memo':text.includes('\n')&&hasNegotiatedMultiline()?'multiline-batch-group':text.includes('\n')?'independent-message-lines':'single-message'});
+        baseTarget:row.target,baseTargetKey:row.targetKey,wireTarget,lines,semanticShape:dispatch.semanticShape});
       if(!prepared||!isNamespaceCurrent(ticket,ticketRequest))return {kind:'review-needed' as const,reason:'policy-changed' as const};
-      return {kind:'ready' as const,lines:prepared.lines,validationReceipt:prepared.validationReceipt};
+      return {kind:'ready' as const,...prepared};
     },
     validatePreparedDispatch:(row,request,ticket,prepared)=>{
       const isMemo=row.operation==='memo-send';const conversationId=makeConversationId(row.target);
@@ -2377,8 +2406,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       try{return isNamespaceCurrent(ticket,request)?await run():null;}finally{release();if(physicalSendGroupTails.get(key)===queued)physicalSendGroupTails.delete(key);}
     },
     memoCorrelationClear:(request,ticket)=>acceptance.memoCorrelationClear(request,ticket),
-    verifyAcceptanceProof:(proofRef,request,row)=>acceptance.verifyAcceptanceProof(proofRef,request,row),
+    verifyAcceptanceProof:(proofRef,request,row,outcome)=>acceptance.verifyAcceptanceProof(proofRef,request,row,outcome),
     observeAcceptanceAdmission:input=>{acceptance.observeAdmission(input);if(input.kind==='transport-admitted'||input.kind==='unknown')flushAcceptanceProofs(input.recordId);},
+    onUnconfirmedAdmission:(context,clientIntentId)=>announceSendOutcome(context.owner,clientIntentId,'admitted-unconfirmed'),
     acceptanceProofCommitted:proofRef=>acceptance.acceptanceProofCommitted(proofRef),
     measureIdb:event=>metrics.recordIdb(event.kind,event.durationMs),
   });
@@ -2514,13 +2544,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const tags:Record<string,string>={};if(intent.replyTo)tags['+draft/reply']=intent.replyTo;
       const body=intent.messageKind==='action'?`\u0001ACTION ${text}\u0001`:text;
       const wireTarget=intent.audiencePrefix?`${intent.audiencePrefix}${intent.conversationId}`:intent.conversationId;
-      let rawLines:string[];
-      if(text.includes('\n')){
-        if(hasNegotiatedMultiline()){const batches=planMultilineBatches(body,negotiatedMultilineLimits());if(!batches)return null;rawLines=buildMultilineLines(wireTarget,batches,undefined,tags).lines;}
-        else if(intent.messageKind==='message')rawLines=text.split('\n').filter(part=>part.trim().length>0).map(part=>formatTaggedLine(tags,'PRIVMSG',wireTarget,part));
-        else return null;
-      }else rawLines=[formatTaggedLine(tags,'PRIVMSG',wireTarget,body)];
-      const lines=rawLines.map(line=>line.endsWith('\r\n')?line.slice(0,-2):line);
+      const dispatch=planChatDispatch(wireTarget,body,tags,hasNegotiatedMultiline()?negotiatedMultilineLimits():null);
+      if(!dispatch)return null;
+      const lines=dispatch.lines.map(line=>line.endsWith('\r\n')?line.slice(0,-2):line);
       const lineValidations=lines.map(validateClientLine);
       if(!lines.length||lines.length>1024||lineValidations.some(result=>!result.valid)
         ||lineValidations.reduce((sum,result)=>sum+(result.valid?result.byteLength:0),0)>256*1024)return null;
@@ -2528,7 +2554,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',commitmentInput));commitmentInput.fill(0);
       const semanticCommitment=Array.from(digest,value=>value.toString(16).padStart(2,'0')).join('');digest.fill(0);
       const receipt=await acceptance.prepareAttempt({context,ticket,recordId,clientIntentId:intent.clientIntentId,semanticCommitment,storageKind:'memory',claimNonce,
-        operation:'privmsg',baseTarget:intent.conversationId,baseTargetKey:targetKey,wireTarget,lines,semanticShape:text.includes('\n')&&hasNegotiatedMultiline()?'multiline-batch-group':text.includes('\n')?'independent-message-lines':'single-message'});
+        operation:'privmsg',baseTarget:intent.conversationId,baseTargetKey:targetKey,wireTarget,lines,semanticShape:dispatch.semanticShape});
       if(!receipt||!isNamespaceCurrent(ticket,context))return null;
       const validationReceipt=Symbol('memory-send-plan');
       memoryPlanReceipts.set(validationReceipt,{receipt,context,ticket,recordId,claimNonce,intent,policy: {
@@ -2536,11 +2562,12 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         policyRevision:policyValue.revision,mappingRevision:scheme.revision,policyGeneration:(facts?.policySnapshot(context.owner,intent.conversationId).policyGeneration??Number(context.owner.accountGeneration)),
           channelMembership:membership?'joined':'not-applicable',canSend:true},semanticCommitment,baseTarget:intent.conversationId,baseTargetKey:targetKey,wireTarget});
       while(memoryPlanReceipts.size>64)memoryPlanReceipts.delete(memoryPlanReceipts.keys().next().value as symbol);
-      return {lines:receipt.lines,validationReceipt,planHash:receipt.planHash};
+      return {...receipt,validationReceipt};
     },
     validatePreparedPlan:input=>{
       const saved=memoryPlanReceipts.get(input.plan.validationReceipt);if(!saved)return false;
       return saved.recordId===input.recordId&&saved.intent.clientIntentId===input.intent.clientIntentId
+        &&saved.receipt.serverOutcomeUnavailable===input.plan.serverOutcomeUnavailable
         &&saved.context.requestId===input.context.requestId&&saved.context.owner.ownerRef===input.context.owner.ownerRef
         &&isNamespaceCurrent(saved.ticket,input.context)&&saved.policy.policyRevision===input.policy.policyRevision
         &&acceptance.validateMemoryPreparedPlan({context:input.context,ticket:saved.ticket,recordId:input.recordId,clientIntentId:input.intent.clientIntentId,
@@ -2556,10 +2583,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(kind==='transport-admitted'||kind==='unknown')flushAcceptanceProofs(input.recordId);
       return admissions;
     },
-    verifyAcceptanceProof:(proofRef,context,recordId,clientIntentId)=>acceptance.verifyMemoryAcceptanceProof(proofRef,context,recordId,clientIntentId),
+    verifyAcceptanceProof:(proofRef,context,recordId,clientIntentId,outcome)=>acceptance.verifyMemoryAcceptanceProof(proofRef,context,recordId,clientIntentId,outcome),
     onObservation:()=>{},now:Date.now});
   const markerProofs = new Map<symbol, { readonly owner: OwnerSnapshot; readonly requestId: RequestId; readonly conversationId: ConversationId; readonly proof: import('./read-anchor-store').AcceptedMarkerProof; readonly expiresAt: number }>();
   type PendingMarker = { readonly owner: OwnerSnapshot; readonly requestId: RequestId; readonly conversationId: ConversationId; readonly targetKey: string; readonly mappingRevision: string; readonly expectedTimestamp: string | null; readonly expiresAt: number };
+  type MarkerReservation = { readonly key: string; readonly request: PendingMarker; readonly superseded: PendingMarker | undefined };
   const pendingMarkerRequests = new Map<string, PendingMarker>();
   const markerRequestKey = (owner: OwnerSnapshot, targetKey: string) => JSON.stringify([owner.physicalRef, owner.connectionGeneration, owner.accountGeneration, targetKey]);
   const anchors=createReadAnchorStore({...(typeof indexedDB!=='undefined'?{indexedDB}:{}),namespaceForRequest,isNamespaceCurrent,
@@ -2584,6 +2612,10 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const mappingRevision=facts?.conversationKeyScheme(owner)?.revision??null;
     if(!ticket||!targetKey||targetKey!==request.targetKey||mappingRevision!==request.mappingRevision)return true;
     const marker=rawMarker.startsWith('timestamp=')?rawMarker.slice('timestamp='.length):rawMarker;
+    if (rawMarker === '*' && request.expectedTimestamp === null) {
+      pendingMarkerRequests.delete(markerRequestKey(owner, request.targetKey));
+      return false;
+    }
     const timestamp=makeReadMarkerTimestamp(marker);
     if(!timestamp||request.expectedTimestamp!==null&&timestamp<request.expectedTimestamp)return true;
     pendingMarkerRequests.delete(markerRequestKey(owner,request.targetKey));
@@ -2598,19 +2630,28 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     });
     return true;
   });
-  const reserveMarkerRequest=(line:string,owner:OwnerSnapshot,requestId:RequestId):{key:string;request:PendingMarker}|null=>{
+  const reserveMarkerRequest=(line:string,owner:OwnerSnapshot,requestId:RequestId):MarkerReservation|null=>{
     if(!negotiatedCapabilities.has('draft/read-marker'))return null;
     let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return null;}
     if(parsed.command!=='MARKREAD')return null;
     const rawTarget=parsed.params[0];const conversationId=rawTarget&&makeConversationId(rawTarget);if(!conversationId)return null;
     const context={schemaVersion:1 as const,requestId,owner};const ticket=namespaceForRequest(context);const targetKey=ticket?canonicalForTicket(owner,conversationId,ticket):null;
     const mappingRevision=facts?.conversationKeyScheme(owner)?.revision??null;if(!ticket||!targetKey||!mappingRevision)return null;
-    const key=markerRequestKey(owner,targetKey);if(pendingMarkerRequests.has(key))return null;
+    const key = markerRequestKey(owner, targetKey);
+    const now = Date.now();
+    const pending = pendingMarkerRequests.get(key);
     const token=parsed.params[1];const expectedTimestamp=token?.startsWith('timestamp=')?makeReadMarkerTimestamp(token.slice('timestamp='.length)):null;
     if(token!==undefined&&token!=='*'&&expectedTimestamp===null)return null;
-    const request:PendingMarker={owner,requestId,conversationId,targetKey,mappingRevision,expectedTimestamp,expiresAt:Date.now()+15_000};
+    const superseded = pending && pending.expiresAt > now ? pending : undefined;
+    // Server read positions only advance. A reply at or above the newest
+    // requested timestamp confirms that position even if replies overlap.
+    if (superseded && (expectedTimestamp === null
+      || superseded.expectedTimestamp !== null && expectedTimestamp <= superseded.expectedTimestamp)) return null;
+    const request:PendingMarker={owner,requestId,conversationId,targetKey,mappingRevision,expectedTimestamp,expiresAt:now+15_000};
+    // Refresh insertion order when replacing a request in the bounded map.
+    if (pending) pendingMarkerRequests.delete(key);
     pendingMarkerRequests.set(key,request);while(pendingMarkerRequests.size>64)pendingMarkerRequests.delete(pendingMarkerRequests.keys().next().value as string);
-    return {key,request};
+    return {key,request,superseded};
   };
   const installId=(()=>{try{const key='onyx:elm-installation-id';const old=storage?.getItem(key);if(old&&/^[A-Za-z0-9_-]{22,128}$/u.test(old))return old;const next=randomRef();storage?.setItem(key,next);return next;}catch{return randomRef();}})();
   const settings=createSettingsStore({...(typeof indexedDB!=='undefined'?{indexedDB}:{}),ownerSnapshot:snapshot,isCurrent,namespaceForRequest,isNamespaceCurrent,
@@ -2718,9 +2759,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const body=new TextEncoder().encode(input.text);
       const result=await memorySend!.submit({context:request,intent:{operation:'privmsg',clientIntentId,conversationId,targetKey,
         messageKind,replyTo:input.replyTo as import('./contracts').MessageId|null,audiencePrefix,body}});body.fill(0);
-      const status:RuntimeDomainResult['status']=result.status==='server-accepted'?'accepted':result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'unknown':result.status==='stale-owner'?'cancelled':'blocked';
-      const state:import('./contracts').JournalPublicEntry['state']=result.status==='server-accepted'?'server-accepted':result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'delivery-unknown':result.status==='stale-owner'?'cancelled':'held';
-      const entryRef=randomRef();return {...base,status,completionScope:result.status==='server-accepted'?'server':result.status==='transport-admitted'?'transport':'local',reason:result.reason,
+      const status:RuntimeDomainResult['status']=result.status==='server-accepted'?'accepted':result.status==='server-rejected'?'failed':result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'unknown':result.status==='stale-owner'?'cancelled':'blocked';
+      const state:import('./contracts').JournalPublicEntry['state']=result.status==='server-accepted'||result.status==='server-rejected'?result.status:result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'delivery-unknown':result.status==='stale-owner'?'cancelled':'held';
+      const entryRef=randomRef();return {...base,status,completionScope:result.status==='server-accepted'||result.status==='server-rejected'?'server':result.status==='transport-admitted'||result.reason==='server-outcome-unavailable'?'transport':'local',reason:status==='unknown'?'send-unknown':result.reason,
         view:{kind:'journal',entries:[{entryRef,clientIntentId,conversationId,intent:'chat',durability:'volatile',state,createdAtMs:Date.now()}],entryRef}};
     }
     let queued;
@@ -2731,30 +2772,33 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }else queued=await journal.queueMessage({...request,clientIntentId,operation:'privmsg',conversationId,body:input.text,replyTo:input.replyTo,messageKind,audiencePrefix});
     let status:RuntimeDomainResult['status']=queued.status==='queued'||queued.status==='existing'?'accepted':queued.status==='memory-only'?'held':queued.status==='stale-owner'?'cancelled':'blocked';
     let reason:string|null=status==='accepted'?null:queued.status;
+    let unconfirmed=false;
     if(input.flushAfterQueue!==false&&(queued.status==='queued'||queued.status==='existing')&&queued.recordId&&transport.isOpen()){
       // Scope immediate admission to this exact durable row. An owner-wide
       // flush can report another row's transport result and must not settle
       // this request's composer/draft state.
       const attempted=await journal.retryQueued(request,queued.recordId);
       if(attempted.status==='transport-admitted')status='transport-admitted';
-      else if(attempted.status==='delivery-unknown')status='unknown';
+      else if(attempted.status==='delivery-unknown'||attempted.status==='admitted-unconfirmed')status='unknown';
       else if(attempted.status==='stale-owner')status='cancelled';
       else if(attempted.status==='blocked')status='held';
+      unconfirmed=attempted.status==='admitted-unconfirmed';
       if(status==='transport-admitted')reason=null;
+      else if(status==='unknown')reason='send-unknown';
       else if(attempted.status!=='idle'&&attempted.status!=='unavailable')reason=attempted.status;
     }
     const entryRef=queued.recordId?randomRef():null;if(entryRef&&queued.recordId)journalEntryRefs.set(entryRef,{ownerRef:input.owner.ownerRef,recordId:queued.recordId});
     const entry=entryRef?{entryRef,clientIntentId,conversationId,intent:input.intent,durability:'durable' as const,state:(status==='transport-admitted'?'transport-admitted':status==='unknown'?'delivery-unknown':status==='accepted'?'queued':'held') as import('./contracts').JournalPublicEntry['state'],createdAtMs:Date.now()}:null;
     const view:DomainView={kind:'journal',entries:entry?[entry]:[],entryRef};
-    return {...base,status,completionScope:status==='transport-admitted'?'transport':'local',reason,view};
+    return {...base,status,completionScope:status==='transport-admitted'||unconfirmed?'transport':'local',reason,view};
   };
   const flushOutgoing = async (input:{readonly owner:OwnerSnapshot;readonly requestId:string}):Promise<RuntimeDomainResult>=>{
     const request=runtimeRequest(input.owner,input.requestId);const base={schemaVersion:1 as const,requestId:request?.requestId??makeRequestId(randomRef())!,ownerRef:input.owner.ownerRef,
       accountGeneration:Number(input.owner.accountGeneration),connectionGeneration:Number(input.owner.connectionGeneration),domain:'journal',action:'flush'};
     if(!request||!isCurrent(input.owner))return {...base,status:'cancelled',completionScope:'local',reason:'stale-owner',view:null};
     const result=await journal.flush(request);
-    const status:RuntimeDomainResult['status']=result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'unknown':result.status==='idle'?'accepted':result.status==='stale-owner'?'cancelled':'blocked';
-    return {...base,status,completionScope:status==='transport-admitted'?'transport':'local',reason:status==='accepted'||status==='transport-admitted'?null:result.status,
+    const status:RuntimeDomainResult['status']=result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'||result.status==='admitted-unconfirmed'?'unknown':result.status==='idle'?'accepted':result.status==='stale-owner'?'cancelled':'blocked';
+    return {...base,status,completionScope:status==='transport-admitted'||result.status==='admitted-unconfirmed'?'transport':'local',reason:status==='accepted'||status==='transport-admitted'?null:status==='unknown'?'send-unknown':result.status,
       view:{kind:'journal',entries:[],entryRef:null}};
   };
 
@@ -2942,7 +2986,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     acceptance.retireOwner(expected);memorySend?.retireOwner(expected);privateCrypto.retireOwner(expected);
     privateCrypto.groupProviders.authoring.retireOwner(expected);
     const intent=activeTabIntentRef;activeTabIntentRef=null;if(intent)void tabIntents.retire(intent);
-    retireMediaOwner(expected,expected,true,!closeTransport&&nextNetwork===undefined&&nextEndpoint===undefined);retireRecoveryIssuanceForOwner(expected);credentials.retire(expected);identity.retire(expected);saslContexts.clear();
+    const reconnecting = !closeTransport && nextNetwork === undefined && nextEndpoint === undefined;
+    retireMediaOwner(expected,expected,true,reconnecting);retireRecoveryIssuanceForOwner(expected);
+    if (reconnecting) credentials.detach(expected);
+    else { credentials.clearDetached(); credentials.retire(expected); }
+    identity.retire(expected);saslContexts.clear();
     workerTargets.clear();workerActivations.clear();pushConsentRefs.clear();pendingWebhookCreates.clear();
     for(const [ref,fact] of freshGenesisProofs)if(fact.owner.ownerRef===expected.ownerRef)freshGenesisProofs.delete(ref);
     for(const [ref,fact] of freshGenesisReservations)if(fact.owner.ownerRef===expected.ownerRef)freshGenesisReservations.delete(ref);
@@ -3329,7 +3377,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(['cancel','dispatch','reconcile'].includes(raw.action)&&(typeof p.scheduleRef!=='string'||!/^[A-Za-z0-9_-]{1,96}$/u.test(p.scheduleRef)
         ||!Number.isSafeInteger(p.expectedRevision)||Number(p.expectedRevision)<0))return null;
     }
-    if(raw.domain==='anchor'){
+    if(raw.domain==='anchor'&&raw.action!=='recent'){
       const p=raw.payload;
       if(typeof p.conversationId!=='string'||!makeConversationId(p.conversationId))return null;
       if(raw.action==='viewed'&&(!(p.messageId===null||typeof p.messageId==='string'&&p.messageId.length<=512)
@@ -3353,6 +3401,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }
     if (raw.domain === 'workspace' && raw.action === 'remember' && (raw.payload.confirm !== true || typeof raw.payload.enabled !== 'boolean')) return null;
     if (raw.domain === 'group') {
+      if (raw.action === 'author-commit' && (raw.payload.confirmBackupEnabled !== true || typeof raw.payload.planRef !== 'string' || !/^[0-9a-f]{64}$/u.test(raw.payload.planRef))) return null;
       if (raw.action === 'bootstrap-preview' && (typeof raw.payload.conversationId !== 'string' || raw.payload.conversationId.length < 1 || raw.payload.conversationId.length > 512)) return null;
       if (raw.action === 'bootstrap-approve' && (raw.payload.confirm !== true || typeof raw.payload.previewRef !== 'string' || !/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.previewRef))) return null;
       if (raw.action === 'bootstrap-cancel' && (typeof raw.payload.previewRef !== 'string' || !/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.previewRef))) return null;
@@ -3958,11 +4007,16 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         if(command.action==='directory-refresh'&&room){
           const membership=facts?.roomMembershipFacts(owner,room);
           if(!membership?.joined||!membership.complete)return domainResult(command,{status:'blocked',reason:'membership-incomplete',view:{kind:'group',phase:'directory-incomplete',conversationId:room,epoch:null,currentCommitHashHex:null,plan:null,devices:[],operationRef:null,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'}});
-          const accounts=membership.memberAccounts;const devices:import('./contracts').PublicDeviceMetadata[]=[];
-          for(const accountId of accounts){const directory=await facts?.authenticatedDirectory(owner,accountId);if(!directory||!isCurrent(owner))continue;
-            for(const item of directory.snapshot.devices){const trusted=!item.legacy&&await privateCrypto.isTrustedDevicePinned(owner,accountId,item.deviceId);
-              if(!isCurrent(owner))return domainResult(command,{status:'cancelled',reason:'owner-retired'});
-              devices.push({accountId,deviceId:item.deviceId,trusted:trusted?'trusted':item.legacy?'unknown':'untrusted',current:accountId===owner.accountId});}
+          const devices: import('./contracts').PublicDeviceMetadata[] = [];
+          for (const accountId of membership.memberAccounts) {
+            const directory = await facts?.authenticatedDirectory(owner, accountId);
+            if (!directory || !isCurrent(owner)) continue;
+            for (const item of directory.snapshot.devices) {
+              const current = !item.legacy && privateCrypto.isCurrentGroupDevice(owner, accountId, item.deviceId);
+              const trusted = current || (!item.legacy && await privateCrypto.isTrustedDevicePinned(owner, accountId, item.deviceId));
+              if (!isCurrent(owner)) return domainResult(command, { status: 'cancelled', reason: 'owner-retired' });
+              devices.push({ accountId, deviceId: item.deviceId, trusted: trusted ? 'trusted' : item.legacy ? 'unknown' : 'untrusted', current });
+            }
           }
           // Removal needs the verified head so the rotation cannot race a newer epoch.
           // Before any epoch exists, a still-valid fresh-create proof (our own
@@ -3977,12 +4031,13 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           const expectedCommitHash=new Uint8Array(hash.match(/../gu)!.map(byte=>Number.parseInt(byte,16)));
           const plan=await privateCrypto.groupProviders.authoring.plan({...requestContext,conversationId:room,explicitUserIntent:true,expectedEpoch:p.expectedEpoch as number,expectedCommitHash,...(p.excludeDevice ? {excludeDevice:p.excludeDevice as {accountId:AccountId;deviceId:string}} : {})});expectedCommitHash.fill(0);
           if(!plan)return domainResult(command,{status:'blocked',reason:'group-plan-unavailable',view:{kind:'group',phase:'blocked',conversationId:room,epoch:null,currentCommitHashHex:null,plan:null,devices:[],operationRef:null,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'}});
-          const publicPlan={planRef:plan.planRef,conversationId:room,priorEpoch:plan.priorEpoch,nextEpoch:plan.nextEpoch,membershipRevision:plan.membershipRevision,recipientCount:plan.recipientCount,backupRequired:true};
-          groupPlanRefs.set(plan.planRef,{ownerRef:owner.ownerRef,planRef:plan.planRef,requestId:command.requestId});
+          const publicPlan={planRef:plan.planRef,conversationId:room,priorEpoch:plan.priorEpoch,nextEpoch:plan.nextEpoch,recipientCount:plan.recipientCount,backupRequired:true};
+          // Keep the full membership revision in the runtime. Its size grows with the room.
+          groupPlanRefs.set(plan.planRef,{ownerRef:owner.ownerRef,requestId:command.requestId,membershipRevision:plan.membershipRevision});
           while(groupPlanRefs.size>64)groupPlanRefs.delete(groupPlanRefs.keys().next().value as string);
           return domainResult(command,{status:'accepted',view:{kind:'group',phase:'planned',conversationId:room,epoch:plan.priorEpoch,currentCommitHashHex:hash,plan:publicPlan,devices:[],operationRef:null,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'}});}
         if(command.action==='author-commit'){const planRef=p.planRef as string;const plan=groupPlanRefs.get(planRef);if(!plan||plan.ownerRef!==owner.ownerRef)return domainResult(command,{status:'blocked',reason:'plan-unavailable'});
-          const result=await privateCrypto.groupProviders.authoring.commit({...requestContext,planRef,confirmMembershipRevision:p.confirmMembershipRevision as string,confirmBackupEnabled:true});
+          const result=await privateCrypto.groupProviders.authoring.commit({...requestContext,planRef,confirmMembershipRevision:plan.membershipRevision,confirmBackupEnabled:true});
           groupPlanRefs.delete(planRef);
           return domainResult(command,{status:result.phase==='local-installed'?'accepted':result.phase==='transport-admitted'||result.phase==='recipient-delivery-unknown'?'unknown':'blocked',scope:result.phase==='local-installed'?'server':'transport',reason:result.reason,view:{kind:'group',phase:result.phase,conversationId:result.room,epoch:result.epoch,currentCommitHashHex:null,plan:null,devices:[],operationRef:planRef,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'}});}
         if(command.action==='enroll'&&room){const result=await privateCrypto.groupProviders.recovery.enroll({...requestContext,conversationId:room,explicitUserIntent:true});return domainResult(command,{status:result.phase==='verified'?'accepted':result.phase==='blocked'?'blocked':'failed',reason:result.reason,view:{kind:'group',phase:result.phase,conversationId:room,epoch:result.epoch,currentCommitHashHex:null,plan:null,devices:[],operationRef:null,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'}});}
@@ -4111,7 +4166,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
             let entryRef=[...journalEntryRefs].find(([,saved])=>saved.ownerRef===owner.ownerRef&&saved.recordId===item.recordId)?.[0];
             if(!entryRef){entryRef=randomRef();journalEntryRefs.set(entryRef,{ownerRef:owner.ownerRef,recordId:item.recordId});}
             const state:import('./contracts').JournalPublicEntry['state']=item.state==='queued'?'queued':item.state==='queued-held'?'held':item.state==='dispatching'?'dispatching'
-              :item.state==='transport-admitted'?'transport-admitted':item.state==='server-accepted'?'server-accepted':item.state==='delivery-unknown'?'delivery-unknown':item.state==='discarded'?'cancelled':'review-required';
+              :item.state==='transport-admitted'?'transport-admitted':item.state==='server-accepted'||item.state==='server-rejected'?item.state:item.state==='delivery-unknown'?'delivery-unknown':item.state==='discarded'?'cancelled':'review-required';
             return {entryRef,clientIntentId:item.clientIntentId as RequestId,conversationId:(item.conversationId??item.target) as ConversationId,intent:item.intent,durability:'durable',state,createdAtMs:item.queuedAt};
           });
           const view:DomainView={kind:'journal',entries,entryRef:null};
@@ -4126,7 +4181,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           if(command.action==='retry'){
             if(row.state!=='queued'&&row.state!=='queued-held')return domainResult(command,{status:'blocked',reason:'explicit-replacement-required'});
             const result=await journal.retryQueued(context,row.recordId);
-            return domainResult(command,{status:result.status==='transport-admitted'?'transport-admitted':result.status==='delivery-unknown'?'unknown':result.status==='stale-owner'?'cancelled':'blocked',scope:result.status==='transport-admitted'?'transport':'local',reason:result.status,view:null});
+            const unknown=result.status==='delivery-unknown'||result.status==='admitted-unconfirmed';
+            return domainResult(command,{status:result.status==='transport-admitted'?'transport-admitted':unknown?'unknown':result.status==='stale-owner'?'cancelled':'blocked',scope:result.status==='transport-admitted'||result.status==='admitted-unconfirmed'?'transport':'local',reason:unknown?'send-unknown':result.status,view:null});
           }
           if(command.action==='cancel'){
             const result=await journal.discardReviewed({...context,recordId:row.recordId,confirmDiscard:true});
@@ -4168,6 +4224,15 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         return domainResult(command,{status:mappedStatus,scope,reason,view});
       }
       if(command.domain==='anchor'){
+        if(command.action==='recent'&&owner.accountId===null)return domainResult(command,{status:'blocked',reason:'permission-required'});
+        await workspaceInitializations.get(workspaceInitializationKey(owner));
+        if(!isCurrent(owner))return domainResult(command,{status:'cancelled',reason:'stale-owner',view:null});
+        if(command.action==='recent'){
+          const conversationId=await anchors.latestViewedConversation(requestContext);
+          if(!isCurrent(owner))return domainResult(command,{status:'cancelled',reason:'stale-owner',view:null});
+          const view:DomainView|null=conversationId?{kind:'anchor',conversationId,acceptedTimestamp:null,viewedCandidate:null}:null;
+          return domainResult(command,{status:'accepted',scope:'local',view});
+        }
         const p=command.payload as {conversationId:ConversationId;messageId:string|null;timestamp:string|null};
         if(command.action==='load'){
           const conversationId=(command.payload as {conversationId:ConversationId}).conversationId;
@@ -4177,7 +4242,6 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           return domainResult(command,{status:'accepted',scope:'local',view});
         }
         const timestamp=p.timestamp;
-        if(timestamp===null)return domainResult(command,{status:'blocked',reason:'invalid-timestamp'});
         const saved=await anchors.persistViewedCandidate({...requestContext,conversationId:p.conversationId,anchor:{messageId:p.messageId as never,timestamp:timestamp as never,viewportRef:null,firstUnreadRef:null}});
         return domainResult(command,{status:saved==='local-saved'?'accepted':'blocked',scope:'local',reason:saved==='local-saved'?null:saved,view:null});
       }
@@ -4610,8 +4674,10 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const VAULT_PUT_MAX_BYTES=32*1024*1024;
   const VAULT_PUT_MAX_WAITERS=2_048;
   const VAULT_PUT_MAX_REFERENCES=2_000_000;
-  // Keep persistence batches below the owned-storage row cap and bound synchronous version/waiter settlement per turn.
-  const VAULT_PUT_DRAIN_ROWS=64;
+  // Each batch revalidates and prunes its target. Combine more small rows while
+  // bounding the bytes prepared and committed together for large messages.
+  const VAULT_PUT_DRAIN_ROWS=128;
+  const VAULT_PUT_DRAIN_BYTES=128*1024;
   const sameRawVaultDescriptor=(left:RawVaultDescriptor|null,right:RawVaultDescriptor|null):boolean=>left!==null&&right!==null
     &&left.id===right.id&&left.wireMessageId===right.wireMessageId&&left.target===right.target&&left.from===right.from&&left.body===right.body
     &&Object.is(left.at,right.at)&&left.rowType===right.rowType&&left.kind===right.kind&&left.deleted===right.deleted&&left.redacted===right.redacted
@@ -4676,7 +4742,14 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           for(const version of batch)if(!version.terminal)pump.activeByIdentity.set(version.identity,version);
         while(batch.length>0){
           if(!vaultPutPumpCurrent(pump)){stopVaultPutPump(pump,'stale');return;}
-          const chunk=batch.splice(0,VAULT_PUT_DRAIN_ROWS).filter(version=>!version.terminal);
+          let chunkRows=0;
+          let chunkBytes=0;
+          for(const version of batch){
+            if(chunkRows>=VAULT_PUT_DRAIN_ROWS || (chunkRows>0 && chunkBytes+version.bytes>VAULT_PUT_DRAIN_BYTES))break;
+            chunkRows+=1;
+            chunkBytes+=version.bytes;
+          }
+          const chunk=batch.splice(0,chunkRows).filter(version=>!version.terminal);
           pump.active=[...chunk,...batch];
           pump.activeByIdentity.clear();
           for(const version of pump.active)if(!version.terminal)pump.activeByIdentity.set(version.identity,version);
@@ -4950,9 +5023,15 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         ||typeof input.hasUnsavedDraft!=='boolean'||typeof input.composing!=='boolean'||typeof input.pendingAuthoring!=='boolean')return false;
       const owner=snapshot();
       if(input.ownerRef!==owner.ownerRef||input.accountGeneration!==Number(owner.accountGeneration)||input.connectionGeneration!==Number(owner.connectionGeneration)||!isCurrent(owner))return false;
+      const previousSafety = safetyFor(owner);
       clientSafetyState={ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration),
         hasUnsavedDraft:input.hasUnsavedDraft,composing:input.composing,pendingAuthoring:input.pendingAuthoring};
       const safe=clientActivationState(owner);if(safe)workerLifecycle?.reportClientState(safe);
+      if ((previousSafety?.hasUnsavedDraft || previousSafety?.composing || previousSafety?.pendingAuthoring)
+          && !input.hasUnsavedDraft && !input.composing && !input.pendingAuthoring
+          && (autoUpdateDeferredForDraft || workerLifecycle?.hasWaitingWorker())) {
+        scheduleAutoUpdate(250);
+      }
       if(activationBarrier&&!runtimeQuiescent(owner)){
         const active=[...workerActivations.values()].find(value=>value.ownerRef===owner.ownerRef);
         if(active&&workerLifecycle)void workerLifecycle.requestActivation({schemaVersion:1,requestId:active.requestId,owner,targetBuildId:active.buildId,action:'cancel'});
@@ -5017,8 +5096,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       mediaElements.set(elementRef,element);while(mediaElements.size>8)mediaElements.delete(mediaElements.keys().next().value as string);return true;
     },
     retirePrivateMediaElement(elementRef:string):void{const element=mediaElements.get(elementRef);if(element?.srcObject)element.srcObject=null;mediaElements.delete(elementRef);},
-    subscribeSendAccepted(listener:(event:{readonly clientIntentId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number})=>void):()=>void{
-      if(disposed)return()=>{};sendAcceptedListeners.add(listener);return()=>{sendAcceptedListeners.delete(listener);};
+    subscribeSendOutcome(listener:(event:SendOutcomeEvent)=>void):()=>void{
+      if(disposed)return()=>{};sendOutcomeListeners.add(listener);return()=>{sendOutcomeListeners.delete(listener);};
     },
     subscribeDomainObservations(listener: (event: RuntimeDomainObservation) => void): () => void {
       if (disposed) return () => {};
@@ -5040,6 +5119,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const previous = snapshot();
       flushPublicIngress(previous);
       if (!isCurrent(previous)) return { kind: 'blocked', reason: 'owner-changed' };
+      if (target.networkId !== networkId || target.endpointId !== endpointId) credentials.clearDetached();
       integrationFallbackTicket=null;pendingIntegrationFallback=null;
       const controlledRecovery=recoveryTransfer!==null&&sameOwnerSnapshot(recoveryTransfer.fromOwner,previous)
         &&recoveryTransfer.targetNetwork===target.networkId&&recoveryTransfer.targetEndpoint===target.endpointId&&recoveryTransfer.targetUrl===url;
@@ -5129,7 +5209,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       } catch { return {kind:'blocked',reason:'policy'}; }
       const requestId: RequestId | null = makeRequestId(randomRef());
       if (!requestId) return { kind: 'blocked', reason: 'invalid-intent' };
-      const owner=snapshot();let webhookKey:string|null=null;let createOperationRef:string|null=null;let markerReservation:{key:string;request:PendingMarker}|null=null;
+      const owner=snapshot();let webhookKey:string|null=null;let createOperationRef:string|null=null;let markerReservation:MarkerReservation|null=null;
       try{
         const parsed=parseIRCMessage(line);
         if(parsed.command==='MARKREAD'&&negotiatedCapabilities.has('draft/read-marker')){
@@ -5150,7 +5230,12 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         }
       }catch{/* non-parseable lines continue through normal bounded transport validation */}
       const admission=transport.sendLine({ line, owner, requestId });
-      if(markerReservation&&admission.kind!=='transport-admitted')pendingMarkerRequests.delete(markerReservation.key);
+      if (markerReservation && admission.kind !== 'transport-admitted'
+        && pendingMarkerRequests.get(markerReservation.key) === markerReservation.request) {
+        const prior = markerReservation.superseded;
+        if (prior && prior.expiresAt > Date.now()) pendingMarkerRequests.set(markerReservation.key, prior);
+        else pendingMarkerRequests.delete(markerReservation.key);
+      }
       if(webhookKey&&admission.kind==='blocked')pendingWebhookCreates.delete(webhookKey);
       if(createOperationRef)facts?.observeCreateAdmission(createOperationRef,admission);
       return admission;

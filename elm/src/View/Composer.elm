@@ -24,6 +24,7 @@ import Json.Decode as Decode
 import FirstHour
 import Outbox
 import Schedule
+import Upload
 
 
 composer : Model -> Html Msg
@@ -271,13 +272,31 @@ retainedDraftBanner model =
 
         Just origin ->
             let
+                drafts =
+                    case model.activeChannel of
+                        Just target ->
+                            Dict.insert (App.ircCaseKey model target) model.composer model.composerDrafts
+
+                        Nothing ->
+                            model.composerDrafts
+
+                count =
+                    Dict.values drafts |> List.filter (not << String.isEmpty) |> List.length
+
+                scope =
+                    if count == 1 then
+                        "1 retained draft"
+
+                    else
+                        String.fromInt count ++ " retained drafts"
+
                 copy =
                     case origin.accountId of
                         Just account ->
-                            "This unsent draft is retained from account " ++ account ++ ". It stays only in this tab until that account reconnects on the same network."
+                            "Retained drafts from account " ++ account ++ " stay in this tab until that account reconnects on the same network."
 
                         Nothing ->
-                            "This unsent draft is from an earlier guest connection. It stays only in this tab until you authorize it for this guest session."
+                            "Drafts from an earlier guest connection stay in this tab until you approve using them in this guest session."
 
                 reauthorize =
                     case ( origin.accountId, model.runtimeOwnerStamp ) of
@@ -285,7 +304,7 @@ retainedDraftBanner model =
                             if stamp.networkId == origin.networkId
                                 && stamp.accountId == Nothing
                                 && stamp.connectionGeneration > origin.connectionGeneration then
-                                [ button [ type_ "button", onClick RetiredDraftReauthorize ] [ text "Use draft in this guest session" ] ]
+                                [ button [ type_ "button", onClick RetiredDraftReauthorize ] [ text "Use retained drafts in this guest session" ] ]
 
                             else
                                 []
@@ -293,12 +312,21 @@ retainedDraftBanner model =
                         _ ->
                             []
             in
-            div [ class "onyx-retained-draft", attribute "role" "status", attribute "aria-live" "polite" ]
-                ([ p [] [ text copy ]
-                 , button [ type_ "button", onClick RetiredDraftDiscard ] [ text "Clear retained draft" ]
-                 ]
-                    ++ reauthorize
-                )
+            div [ class "onyx-retained-draft", attribute "role" "group", attribute "aria-label" "Retained drafts" ]
+                [ p [ attribute "role" "status" ] [ text copy ]
+                , if model.retiredDraftDiscardArmed then
+                    div [ class "onyx-retained-draft-actions" ]
+                        [ p [ Attr.id "retained-draft-scope" ] [ text ("Clear " ++ scope ++ " across conversations in this tab? This cannot be undone.") ]
+                        , button [ Attr.id "retained-draft-cancel", type_ "button", attribute "aria-describedby" "retained-draft-scope", onClick (RetiredDraftDiscardArm False) ] [ text "Keep drafts" ]
+                        , button [ type_ "button", onClick RetiredDraftDiscard ] [ text ("Clear " ++ scope) ]
+                        ]
+
+                  else
+                    div [ class "onyx-retained-draft-actions" ]
+                        (button [ Attr.id "retained-draft-clear", type_ "button", onClick (RetiredDraftDiscardArm True) ] [ text "Review clearing retained drafts" ]
+                            :: reauthorize
+                        )
+                ]
 
 
 menuKey : String -> List String -> Int -> (Int -> Msg) -> (String -> Msg) -> Msg -> Decode.Decoder ( Msg, Bool )
@@ -521,26 +549,19 @@ copy). -}
 attachments : Model -> Html Msg
 attachments model =
     let
-        protected =
-            case model.activeChannel of
-                Just target ->
-                    App.dmDesignated model target
-
-                Nothing ->
-                    False
+        privacyError =
+            model.activeChannel |> Maybe.andThen (App.attachmentPrivacyError model)
 
         hint =
-            if protected then
-                App.dmAttachmentBlocked
-
-            else
-                "Attach files (up to 5, 25 MB each)"
+            Maybe.withDefault
+                ("Attach files (up to " ++ String.fromInt Upload.maxAttachmentFiles ++ ", " ++ Upload.maxAttachmentSizeLabel ++ " each)")
+                privacyError
     in
     div [ class "onyx-attachments" ]
         ([ button
             [ type_ "button"
             , class "onyx-attach-open"
-            , disabled (protected || model.retiredDraftOwner /= Nothing)
+            , disabled (privacyError /= Nothing || model.retiredDraftOwner /= Nothing)
             , title
                 (if model.retiredDraftOwner /= Nothing then
                     "Clear or reauthorize the retained draft before attaching files."

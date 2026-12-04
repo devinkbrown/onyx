@@ -11,7 +11,7 @@ require("./ports.js");
 const { wire } = globalThis.OnyxPorts;
 const stub = () => ({ subscribe() {}, send() {} });
 
-function harness({ followState = false } = {}) {
+function harness({ followState = false, observeResize = false } = {}) {
   const dom = new JSDOM("<!DOCTYPE html><html><body></body></html>", { pretendToBeVisual: true });
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -19,6 +19,15 @@ function harness({ followState = false } = {}) {
   let receive;
   const followStates = [];
   const observers = [];
+  const resizedElements = new Set();
+  let notifyResize;
+  if (observeResize) {
+    dom.window.ResizeObserver = class {
+      constructor(callback) { notifyResize = callback; }
+      observe(node) { resizedElements.add(node); }
+      disconnect() { resizedElements.clear(); }
+    };
+  }
   const MutationObserver = dom.window.MutationObserver;
   dom.window.MutationObserver = class extends MutationObserver {
     constructor(callback) {
@@ -63,6 +72,8 @@ function harness({ followState = false } = {}) {
   return {
     dom,
     followStates,
+    resizedElements,
+    notifyReaderResize() { notifyResize(); },
     send(request) { receive(request); },
     frame() {
       const pending = frames;
@@ -179,6 +190,29 @@ test("row ids are compared as complete data values, including selector punctuati
   } finally { h.cleanup(); }
 });
 
+test("search scrolls to the active match without moving focus", () => {
+  const h = harness();
+  try {
+    const transcript = pane(h, { scroll: 40 });
+    const input = h.dom.window.document.createElement("input");
+    h.dom.window.document.body.prepend(input);
+    input.focus();
+
+    const match = row(h, transcript, "match", 180);
+    match.node.classList.add("onyx-message-search-current");
+    h.send({ target: "#room", mode: "search", rowId: "match" });
+    h.settle();
+    assert.equal(transcript.scrollTop, 108);
+    assert.equal(h.dom.window.document.activeElement, input);
+    assert.deepEqual(match.focusOptions, []);
+
+    h.send({ target: "#room", mode: "search", rowId: "match" });
+    match.node.classList.remove("onyx-message-search-current");
+    h.settle();
+    assert.equal(transcript.scrollTop, 108);
+  } finally { h.cleanup(); }
+});
+
 test("earlier reveals the first stable message row after the new window renders", () => {
   const h = harness();
   try {
@@ -209,6 +243,23 @@ test("a superseded reveal cannot move focus while the latest request scrolls", (
     assert.equal(transcript.scrollTop, 620);
     assert.deepEqual(obsolete.focusOptions, []);
     assert.equal(h.dom.window.document.activeElement, h.dom.window.document.body);
+  } finally { h.cleanup(); }
+});
+
+test("an unread reveal focuses the divider with room above it", () => {
+  const h = harness();
+  try {
+    const transcript = pane(h, { scroll: -180 });
+    transcript.getBoundingClientRect = () => ({ top: 100, bottom: 340 });
+    const divider = h.dom.window.document.createElement("div");
+    divider.className = "onyx-unread-divider";
+    divider.tabIndex = -1;
+    divider.getBoundingClientRect = () => ({ top: 20, bottom: 36 });
+    transcript.appendChild(divider);
+    h.send({ target: "#room", mode: "unread", rowId: "" });
+    h.settle();
+    assert.equal(transcript.scrollTop, -320);
+    assert.equal(h.dom.window.document.activeElement, divider);
   } finally { h.cleanup(); }
 });
 
@@ -363,6 +414,51 @@ test("several mutation batches coalesce to one latest-layout follow frame", asyn
   } finally { h.cleanup(); }
 });
 
+test("divider geometry is read once per mutation burst even when reading earlier", async () => {
+  const h = harness();
+  try {
+    const transcript = pane(h);
+    transcript.getBoundingClientRect = () => ({ top: 100, bottom: 280 });
+    await renderMutations(h);
+    readerScroll(h, transcript, 200);
+    const divider = h.dom.window.document.createElement("li");
+    divider.className = "onyx-unread-divider";
+    let reads = 0;
+    divider.getBoundingClientRect = () => {
+      reads += 1;
+      return { top: 150, bottom: 170 };
+    };
+    transcript.appendChild(divider);
+    await Promise.resolve();
+    row(h, transcript, "another-delivery", 300);
+    await Promise.resolve();
+    assert.equal(reads, 0);
+    assert.equal(h.queued, 1);
+    h.frame();
+    assert.equal(reads, 1);
+    assert.equal(transcript.hasAttribute("data-unread-visible"), true);
+    assert.equal(transcript.scrollTop, 200);
+  } finally { h.cleanup(); }
+});
+
+test("a latest reveal on a pane already at its tail still updates divider visibility", async () => {
+  const h = harness();
+  try {
+    const transcript = pane(h);
+    transcript.getBoundingClientRect = () => ({ top: 100, bottom: 280 });
+    await renderMutations(h);
+    const divider = h.dom.window.document.createElement("li");
+    divider.className = "onyx-unread-divider";
+    divider.getBoundingClientRect = () => ({ top: 150, bottom: 170 });
+    transcript.appendChild(divider);
+    await Promise.resolve();
+    h.send({ target: "#room", mode: "latest", rowId: "" });
+    h.frame();
+    h.frame();
+    assert.equal(transcript.hasAttribute("data-unread-visible"), true);
+  } finally { h.cleanup(); }
+});
+
 test("appended messages keep a reader near the reversed mobile tail at zero", async () => {
   const h = harness();
   try {
@@ -374,6 +470,41 @@ test("appended messages keep a reader near the reversed mobile tail at zero", as
     row(h, transcript, "newest", 320);
     await renderMutations(h);
     assert.equal(transcript.scrollTop, 0);
+  } finally { h.cleanup(); }
+});
+
+test("reversed tail appends skip scroll geometry until the reader or viewport moves", async () => {
+  const h = harness();
+  try {
+    const transcript = pane(h, { direction: "column-reverse", scroll: -170 });
+    await renderMutations(h);
+    assert.equal(transcript.scrollTop, 0);
+
+    let styleReads = 0;
+    const getComputedStyle = h.dom.window.getComputedStyle.bind(h.dom.window);
+    h.dom.window.getComputedStyle = (node) => {
+      if (node === transcript) styleReads += 1;
+      return getComputedStyle(node);
+    };
+
+    row(h, transcript, "first", 320);
+    await renderMutations(h);
+    row(h, transcript, "second", 350);
+    await renderMutations(h);
+    assert.equal(styleReads, 0);
+    assert.equal(transcript.scrollTop, 0);
+
+    readerScroll(h, transcript, -20);
+    row(h, transcript, "third", 380);
+    await renderMutations(h);
+    assert.equal(styleReads, 2);
+    assert.equal(transcript.scrollTop, 0);
+
+    transcript.style.flexDirection = "column";
+    h.dom.window.dispatchEvent(new h.dom.window.Event("resize"));
+    h.frame();
+    assert.equal(styleReads, 3);
+    assert.equal(transcript.scrollTop, 620);
   } finally { h.cleanup(); }
 });
 
@@ -408,6 +539,69 @@ for (const [direction, readingPosition] of [["column", 200], ["column-reverse", 
     } finally { h.cleanup(); }
   });
 }
+
+test("a reversed pane keeps the visible message in place after a burst", async () => {
+  const h = harness({ followState: true, observeResize: true });
+  try {
+    const transcript = pane(h, { direction: "column-reverse" });
+    transcript.getBoundingClientRect = () => ({ top: 100, bottom: 280 });
+    const thread = h.dom.window.document.createElement("ul");
+    thread.className = "onyx-thread";
+    transcript.appendChild(thread);
+    let shift = 0;
+    function message(id, offset) {
+      const { node } = row(h, thread, id, 0);
+      node.getBoundingClientRect = () => {
+        const top = offset + shift - transcript.scrollTop;
+        return { top, bottom: top + 40 };
+      };
+      return node;
+    }
+
+    message("above", -140);
+    const first = message("first-visible", -90);
+    const second = message("second-visible", -50);
+    await renderMutations(h);
+    assert.equal(h.resizedElements.size, 0);
+    readerScroll(h, transcript, -180);
+    assert.deepEqual(h.resizedElements, new Set([thread, transcript]));
+    assert.equal(first.getBoundingClientRect().top, 90);
+    assert.equal(transcript.style.overflowAnchor, "none");
+
+    shift = -100;
+    message("incoming", 30);
+    await renderMutations(h);
+    assert.equal(first.getBoundingClientRect().top, 90);
+    assert.equal(transcript.scrollTop, -280);
+
+    // A delayed scroll event from the bridge and a reveal for another
+    // conversation leave the saved offsets intact.
+    readerScroll(h, transcript, -280);
+    h.send({ target: "#other-room", mode: "latest", rowId: "" });
+    h.settle();
+    // The second visible message survives when the first retires.
+    shift = -150;
+    first.remove();
+    await renderMutations(h);
+    assert.equal(second.getBoundingClientRect().top, 130);
+    assert.deepEqual(h.followStates, [
+      { target: "#room", following: true },
+      { target: "#room", following: false },
+    ]);
+
+    // Layout can change without a DOM insert or removal.
+    shift = -175;
+    h.notifyReaderResize();
+    h.frame();
+    assert.equal(second.getBoundingClientRect().top, 130);
+
+    h.send({ target: "#room", mode: "latest", rowId: "" });
+    h.settle();
+    assert.equal(transcript.scrollTop, 0);
+    assert.equal(h.resizedElements.size, 0);
+    assert.deepEqual(h.followStates.at(-1), { target: "#room", following: true });
+  } finally { h.cleanup(); }
+});
 
 test("resize follows the tail while preserving a reader's deliberate earlier position", async () => {
   const h = harness();

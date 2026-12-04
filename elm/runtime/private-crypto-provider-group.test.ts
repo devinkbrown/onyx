@@ -48,12 +48,13 @@ describe('private crypto provider group authoring wiring', () => {
     } finally { provider.dispose(); }
   });
 
-  it('keeps re-deriving a reserved fresh-create genesis head so the confirmed commit passes its head check', async () => {
+  it.each([false, true])('validates and reuses a reserved genesis proof (backup enabled: %s)', async (canBackUp) => {
     const enrolled: { current: { deviceId: string; signer: Uint8Array; wrap: Uint8Array } | null } = { current: null };
     let directory: GroupDeviceDirectorySnapshot | null = null;
     const proofRef = Symbol('fresh-create-proof'); const reservation = Symbol('fresh-create-reservation');
     let consumed = false;
-    const provider = createPrivateCryptoProvider(baseDeps({
+    const sent: string[] = [];
+    const deps = baseDeps({
       ensureRegisteredDevice: async (_owner, deviceId, signer, wrap) => { enrolled.current = { deviceId, signer: signer.slice(), wrap: wrap.slice() }; return true; },
       directoryRevision: (_owner, target) => target === room ? 'directory-v1' : null,
       authenticatedDirectory: async (_owner, accountId) => directory && accountId === owner.accountId
@@ -63,16 +64,28 @@ describe('private crypto provider group authoring wiring', () => {
         membershipGeneration: 1, complete: true, memberCount: 1, memberAccounts: [owner.accountId!], members: [], ownModes: ['q'],
         sourceRevision: 'membership-v1', joined: true, mappingRevision } : null,
       authorizeGroupAuthor: () => true,
+      authorizeRemoteGroupAuthor: () => true,
+      readBackupPassword: async () => canBackUp ? new TextEncoder().encode('test room backup password') : null,
       // Bootstrap semantics: the unreserved fact is offered once; planning consumes it.
       freshGenesisFact: async () => consumed || !enrolled.current ? null : {
         kind: 'new-room-genesis', epoch: 0, commitHash: new Uint8Array(32), membershipRevision: 'fresh:op', mappingRevision,
         accountId: owner.accountId!, deviceId: enrolled.current.deviceId, proofRef } satisfies FreshGenesisFact,
       reserveFreshCreateProof: async (_owner, _conversation, ref) => { if (ref !== proofRef || consumed) return null; consumed = true; return reservation; },
       validateFreshCreateReservation: async (_owner, _conversation, ref) => ref === reservation,
-    }));
+    });
+    const provider = createPrivateCryptoProvider({
+      ...deps,
+      transport: {
+        ...deps.transport,
+        sendLine: ({ line }) => { sent.push(line); return { kind: 'transport-admitted' }; },
+      },
+    });
     try {
       expect(await provider.ensureEnrolledIdentity(owner)).toBe(true);
       const local = enrolled.current!;
+      expect(provider.isCurrentGroupDevice(owner, owner.accountId!, local.deviceId)).toBe(true);
+      expect(provider.isCurrentGroupDevice(owner, owner.accountId!, 'another-device')).toBe(false);
+      expect(provider.isCurrentGroupDevice(owner, 'bob' as AccountId, local.deviceId)).toBe(false);
       const entry = { signerPub: local.signer, encryptionPub: local.wrap };
       const record = { account: 'alice', deviceId: local.deviceId, algorithm: 'onyx-ogc1-v1', publicKey: encodeGroupDeviceDirectoryEntry(entry)!,
         directoryKey: toB64url(local.signer), trusted: true, legacy: false, entry };
@@ -80,10 +93,21 @@ describe('private crypto provider group authoring wiring', () => {
       const plan = await provider.groupProviders.authoring.plan({ ...context('planRequest'), conversationId: room, explicitUserIntent: true, expectedEpoch: 0, expectedCommitHash: new Uint8Array(32) });
       expect(plan).toMatchObject({ priorEpoch: 0, nextEpoch: 1 });
       expect(consumed).toBe(true);
-      // Without a backup password the commit stops at the backup gate — after
-      // the genesis head, reservation and author checks have all passed.
       const result = await provider.groupProviders.authoring.commit({ ...context('planRequest'), planRef: plan!.planRef, confirmMembershipRevision: plan!.membershipRevision, confirmBackupEnabled: true });
-      expect(result).toMatchObject({ phase: 'failed', reason: 'backup-required' });
+      if (!canBackUp) {
+        expect(result).toMatchObject({ phase: 'failed', reason: 'backup-required' });
+        expect(sent).toEqual([]);
+        return;
+      }
+
+      expect(result.phase).toBe('recipient-delivery-unknown');
+      expect(sent).toHaveLength(2);
+      const commit = sent[0]!.replace(/^E2EEGROUP (\S+) commit /u, ':server E2EE.COMMIT $1 alice ');
+      const welcome = sent[1]!.replace(/^E2EEGROUP (\S+) welcome /u, ':server E2EE.WELCOME $1 alice ');
+      await expect(provider.ingestGroupControl({ context: context('commitEcho'), line: commit })).resolves.toMatchObject({ status: 'queued' });
+      await expect(provider.ingestGroupControl({ context: context('welcomeEcho'), line: welcome })).resolves.toMatchObject({ status: 'applied', epoch: 1 });
+      expect(provider.groupProviders.currentAcceptedHead(owner, room)).toMatchObject({ epoch: 1 });
+      expect(provider.previewBootstrap({ context: context('preview'), conversationId: room })).toBeNull();
     } finally { provider.dispose(); }
   });
 

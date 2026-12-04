@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBrowserRuntime } from './bootstrap';
+import * as provider from './private-crypto-provider';
+import { makeConversationId } from './contracts';
+import type { CommitPlanIntent, GroupMembershipIntent } from './group-authoring';
 
 /** Minimal Onyx Server stand-in using the real wire order observed in the local lab. */
 class GroupFixtureSocket {
@@ -95,6 +98,44 @@ describe('browser runtime group journey wiring', () => {
     expect(runtime.ownerSnapshot().accountId).toBe('founderacct');
     await runtime.issueCredentialBundle();
     await vi.waitFor(() => expect(socket.sent.map(line => line.trim())).toContain('SESSION TOKEN'));
+  });
+
+  it('uses the confirmed plan reference once and keeps the full membership revision private', async () => {
+    const planRef = 'a'.repeat(64);
+    const membershipRevision = 'account:directory:revision|'.repeat(15);
+    const plan = vi.fn(async (request: GroupMembershipIntent) => ({
+      schemaVersion: 1 as const, requestId: request.requestId, owner: request.owner, planRef,
+      conversationId: request.conversationId, room: '#group', priorEpoch: 2, nextEpoch: 3,
+      membershipRevision, mappingRevision: 'rfc1459', recipientCount: 3, backupRequired: true as const,
+    }));
+    const commit = vi.fn(async (_request: CommitPlanIntent) => ({
+      phase: 'local-installed' as const, reason: null, room: makeConversationId('#group'), epoch: 3,
+      recipientCount: 3, deliveryUnknown: false,
+    }));
+    const createProvider = provider.createPrivateCryptoProvider;
+    vi.spyOn(provider, 'createPrivateCryptoProvider').mockImplementation(deps => {
+      const real = createProvider(deps);
+      return { ...real, groupProviders: { ...real.groupProviders, authoring: { ...real.groupProviders.authoring, plan, commit } } };
+    });
+
+    const { runtime, socket } = start();
+    socket.server(':fixture.test 900 founder FixtureDisplay founderacct :You are now logged in');
+    const planned = await runtime.dispatchDomain(command(runtime, 'largeRoomAuthorPlanRequest', 'author-plan', {
+      conversationId: '#group', expectedEpoch: 2, expectedCommitHash: 'b'.repeat(64), excludeDevice: null,
+    }));
+    expect(planned).toMatchObject({ status: 'accepted', view: { plan: { planRef, recipientCount: 3 } } });
+    expect(JSON.stringify(planned)).not.toContain(membershipRevision);
+
+    const confirm = (id: string, ref: string, backup: boolean) =>
+      runtime.dispatchDomain(command(runtime, id, 'author-commit', { planRef: ref, confirmBackupEnabled: backup }));
+    await expect(confirm('unconfirmedBackupRequest0', planRef, false)).resolves.toMatchObject({ reason: 'invalid-command' });
+    await expect(confirm('invalidRotationRefRequest', 'unbound', true)).resolves.toMatchObject({ reason: 'invalid-command' });
+    expect(commit).not.toHaveBeenCalled();
+
+    await expect(confirm('confirmedRoomKeyRequest00', planRef, true)).resolves.toMatchObject({ status: 'accepted' });
+    expect(commit).toHaveBeenCalledWith(expect.objectContaining({ planRef, confirmMembershipRevision: membershipRevision, confirmBackupEnabled: true }));
+    await expect(confirm('replayedRoomKeyRequest000', planRef, true)).resolves.toMatchObject({ reason: 'plan-unavailable' });
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 
   it('offers epoch 0 / zero hash for a fresh-create genesis once the founder-only room requires encryption (fix E)', async () => {

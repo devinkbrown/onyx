@@ -36,10 +36,11 @@ export function resolveDirRequest(root, rawUrl) {
   try { decoded = decodeURIComponent(pathname); } catch { return { status: 400 }; }
   if (decoded.includes('\0')) return { status: 400 };
   if (decoded === '/') return { status: 200, file: index };
-  const file = path.resolve(base, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
+  let file = path.resolve(base, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
   if (file !== base && !file.startsWith(base + path.sep)) return { status: 403 };
   try {
-    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) return { status: 200, file: index, pathname: decoded };
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { status: 200, file: index, pathname: decoded };
   } catch { return { status: 200, file: index, pathname: decoded }; }
   return { status: 200, file, pathname: decoded };
 }

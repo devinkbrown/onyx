@@ -124,6 +124,8 @@ test('AUD-KEY-3 message rows and the message menu are keyboard operable', async 
   await page.locator('#client-rooms button[title="#root"]').click();
   await expect(page.getByText('Voice call at six, I will set it up.', { exact: true })).toBeVisible();
   const trigger = page.locator('.onyx-msg-menu-trigger').nth(3);
+  const originalTrigger = await trigger.elementHandle();
+  expect(originalTrigger).not.toBeNull();
   await trigger.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " onyx-message ")][1]').scrollIntoViewIfNeeded();
   await trigger.focus();
   const before = await focused(page);
@@ -139,5 +141,7 @@ test('AUD-KEY-3 message rows and the message menu are keyboard operable', async 
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect.soft(trigger, 'Escape returns focus to the trigger').toBeFocused();
+  expect(await originalTrigger?.evaluate(element => element === document.activeElement)).toBe(true);
+  await originalTrigger?.dispose();
   expect(wire.sent.length).toBeGreaterThan(0);
 });

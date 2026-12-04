@@ -378,6 +378,24 @@ userModeAccess mode =
         'H' ->
             Just SelfOnly
 
+        'G' ->
+            Just SelfOnly
+
+        'Z' ->
+            Just SelfOnly
+
+        'I' ->
+            Just SelfOnly
+
+        'V' ->
+            Just SelfOnly
+
+        'W' ->
+            Just SelfOnly
+
+        'T' ->
+            Just SelfOnly
+
         'P' ->
             Just SelfAndOper
 

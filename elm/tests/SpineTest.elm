@@ -48,6 +48,10 @@ suite =
                         , \_ -> Expect.equal (Just "EVENT DEL KILL\r\n") (okLine (EventUnsubscribe "KILL"))
                         , \_ -> Expect.equal Nothing (okLine (EventSubscribe "nope"))
                         , \_ -> Expect.equal (Just "EVENT LIST\r\n") (okLine EventList)
+                        , \_ -> Expect.equal (Just "EVENT SEVERITY warn\r\n") (okLine (EventSeverity "warning"))
+                        , \_ -> Expect.equal (Just "EVENT SEVERITY\r\n") (okLine (EventSeverity ""))
+                        , \_ -> Expect.equal Nothing (okLine (EventSeverity "loud"))
+                        , \_ -> Expect.equal (Just "EVENT CLEAR\r\n") (okLine EventClear)
                         ]
                         ()
             , test "MEDIA subscribes with the membership mask" <|
@@ -157,11 +161,33 @@ suite =
                     Expect.equal
                         (EventAsWebAuthn { params = [ "WEBAUTHN", "REGISTER", "challenge" ] })
                         (foldEventLine (Wire.parseIrcMessage ":s EVENT me WEBAUTHN REGISTER challenge"))
-            , test "category bodies and other planes are ignored" <|
+            , test "category bodies surface as oper notices" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Expect.equal EventIgnored (foldEventLine (Wire.parseIrcMessage ":s EVENT me CONNECT alice!u@h"))
+                        [ \_ ->
+                            Expect.equal
+                                (EventAsOper { category = "CONNECT", severity = Nothing, body = "CONNECT alice!u@h" })
+                                (foldEventLine (Wire.parseIrcMessage ":s EVENT me CONNECT alice!u@h"))
+                        , \_ ->
+                            Expect.equal
+                                (EventAsOper { category = "KILL", severity = Just "warn", body = "troll was killed" })
+                                (foldEventLine (Wire.parseIrcMessage "@onyx_server.io/category=KILL;onyx_server.io/severity=warn :s EVENT me troll was killed"))
+                        , \_ -> Expect.equal EventIgnored (foldEventLine (Wire.parseIrcMessage ":s EVENT me SOMETHING else"))
                         , \_ -> Expect.equal EventIgnored (foldEventLine (Wire.parseIrcMessage ":s PRIVMSG #c :hi"))
+                        ]
+                        ()
+            , test "EVENT numerics render subscription lines" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            Expect.equal
+                                (Just "Event subscription: MEDIA *")
+                                (foldEventNumeric (Wire.parseIrcMessage ":s 809 me MEDIA *"))
+                        , \_ ->
+                            Expect.equal
+                                (Just "Already subscribed to event: MEDIA")
+                                (foldEventNumeric (Wire.parseIrcMessage ":s 821 me MEDIA"))
+                        , \_ -> Expect.equal Nothing (foldEventNumeric (Wire.parseIrcMessage ":s 001 me hi"))
                         ]
                         ()
             , test "WALLOPS renders into the server log" <|

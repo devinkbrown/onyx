@@ -20,11 +20,12 @@ import App exposing (Model, Msg(..))
 import Dict
 import Html exposing (Html, button, div, form, input, li, p, section, small, span, strong, text, ul)
 import Html.Attributes exposing (attribute, class, disabled, id, maxlength, placeholder, title, type_, value)
-import Html.Events exposing (on, onClick, onInput, onSubmit)
+import Html.Events exposing (custom, onClick, onInput, onSubmit, preventDefaultOn)
 import Json.Decode as Decode
 import Provenance exposing (Scope(..))
 import SavedSearches
 import Search
+import Set
 
 
 inputId : String
@@ -57,20 +58,33 @@ provenanceBadge scope subject extraClass =
         [ text (Provenance.labelFor scope) ]
 
 
-{-| Input keys: Enter steps forward, Shift+Enter steps back, Escape
-closes (mirroring the panel handlers; IME-composed keys stay out —
-Elm has no keyCode, so the `key` read is the whole guard). -}
+{-| Some browsers report the key that confirms an IME candidate with
+`isComposing` already false. Keep the composition key-code guard too. -}
+searchShortcut : Decode.Decoder Msg -> Decode.Decoder Msg
+searchShortcut shortcut =
+    Decode.map3 (\composing keyCode handled -> composing || keyCode == 229 || handled)
+        (Decode.oneOf [ Decode.field "isComposing" Decode.bool, Decode.succeed False ])
+        (Decode.oneOf [ Decode.field "keyCode" Decode.int, Decode.succeed 0 ])
+        (Decode.oneOf [ Decode.field "defaultPrevented" Decode.bool, Decode.succeed False ])
+        |> Decode.andThen
+            (\skip ->
+                if skip then
+                    Decode.fail "key already in use"
+
+                else
+                    shortcut
+            )
+
+
+{-| Enter steps through matches. Ctrl/Cmd+Enter searches the archive. -}
 searchKey : Decode.Decoder Msg
 searchKey =
     Decode.map5
         (\key shift ctrl meta alt ->
-            if key == "Escape" && not shift && not ctrl && not meta then
-                Just SearchClose
-
-            else if key == "Enter" && (ctrl || meta) && not shift && not alt then
+            if key == "Enter" && (ctrl || meta) && not shift && not alt then
                 Just SearchRunServer
 
-            else if key == "Enter" && not ctrl && not meta then
+            else if key == "Enter" && not ctrl && not meta && not alt then
                 if shift then
                     Just SearchPrevious
 
@@ -94,6 +108,7 @@ searchKey =
                     Nothing ->
                         Decode.fail "unclaimed key"
             )
+        |> searchShortcut
 
 
 {-| The open panel (rendered by the shell above the thread). -}
@@ -144,7 +159,12 @@ panel model =
             else
                 Search.countLabel count position
     in
-    div [ class "onyx-message-search", attribute "role" "search", attribute "aria-label" "Message search", on "keydown" panelKey ]
+    div
+        [ class "onyx-message-search"
+        , attribute "role" "search"
+        , attribute "aria-label" "Message search"
+        , custom "keydown" (Decode.map (\msg -> { message = msg, stopPropagation = True, preventDefault = True }) panelKey)
+        ]
         [ div [ class "onyx-message-search__surface" ]
             [ div [ class "onyx-message-search__query-field" ]
                 [ input
@@ -160,28 +180,11 @@ panel model =
                     , placeholder placeholderText
                     , disabled (not hasConversation && not historyOn)
                     , onInput (\next -> SearchQuery { query = next })
-                    , on "keydown" searchKey
+                    , preventDefaultOn "keydown" (Decode.map (\msg -> ( msg, True )) searchKey)
                     ]
                     []
                 , span [ class "onyx-message-search__count", attribute "aria-hidden" "true" ]
                     [ text countText ]
-                ]
-            , button
-                [ type_ "button"
-                , class "onyx-message-search__button onyx-message-search__button--close"
-                , attribute "aria-label" "Close search"
-                , attribute "aria-keyshortcuts" "Escape"
-                , title "Close search"
-                , onClick SearchClose
-                ]
-                [ text "×" ]
-            ]
-        , div [ class "onyx-message-search__body" ]
-            [ div [ class "onyx-message-search__target", attribute "data-testid" "message-search-target" ]
-                [ span [ class "onyx-message-search__target-kicker" ] [ text "Searching in" ]
-                , text " "
-                , strong [] [ text target ]
-                , provenanceBadge Device "Visible message search" "onyx-message-search__provenance"
                 ]
             , div [ class "onyx-message-search__controls", attribute "role" "group", attribute "aria-label" "Search result navigation" ]
                 [ button
@@ -202,6 +205,24 @@ panel model =
                     , onClick SearchNext
                     ]
                     [ text "↓" ]
+                ]
+            , button
+                [ id "onyx-message-search-close"
+                , type_ "button"
+                , class "onyx-message-search__button onyx-message-search__button--close"
+                , attribute "aria-label" "Close search"
+                , attribute "aria-keyshortcuts" "Escape"
+                , title "Close search"
+                , onClick (SearchClose { restoreFocus = True })
+                ]
+                [ text "×" ]
+            ]
+        , div [ class "onyx-message-search__body" ]
+            [ div [ class "onyx-message-search__target", attribute "data-testid" "message-search-target" ]
+                [ span [ class "onyx-message-search__target-kicker" ] [ text "Searching in" ]
+                , text " "
+                , strong [] [ text target ]
+                , provenanceBadge Device "Visible message search" "onyx-message-search__provenance"
                 ]
             , if not hasConversation && not historyOn then
                 div [ class "onyx-message-search__history-off", attribute "role" "status", attribute "data-testid" "history-off" ]
@@ -430,18 +451,32 @@ serverResults model =
             text ""
 
         hits ->
-            ul [ class "onyx-message-search__server-list", attribute "role" "list", attribute "aria-label" "Archived message results" ]
-                (List.map (serverRow model) hits)
+            let
+                loading =
+                    Maybe.map (\target -> Set.member (App.ircCaseKey model target) model.historyLoading) model.activeChannel
+                        |> Maybe.withDefault False
+            in
+            div []
+                [ p [ class "onyx-message-search__status", attribute "role" "status" ]
+                    [ text (if loading then "Loading conversation history…" else "") ]
+                , ul [ class "onyx-message-search__server-list", attribute "role" "list", attribute "aria-label" "Archived message results" ]
+                    (List.map (serverRow model loading) hits)
+                ]
 
 
-serverRow : Model -> App.VaultHit -> Html Msg
-serverRow model hit =
+serverRow : Model -> Bool -> App.VaultHit -> Html Msg
+serverRow model loading hit =
     li []
         [ button
             [ type_ "button"
             , class "onyx-message-search__server-row"
             , title "Open archived context and jump to this message"
-            , onClick (ServerOpenResult { target = hit.target })
+            , attribute "aria-disabled" (busyFlag loading)
+            , if loading then
+                class ""
+
+              else
+                onClick (ServerOpenResult { messageId = hit.id })
             ]
             [ if hit.at <= 0 then
                 text ""
@@ -466,19 +501,19 @@ serverBlockedNotice model query =
             [ text "Encrypted DM search stays on this device. Loaded decrypted lines are searched here; query text and ciphertext history are not sent to server search." ]
 
 
-{-| Panel-level Escape (the input handler covers keys typed inside
-the field; this covers the buttons and saved rows). -}
+{-| Escape closes from anywhere in the panel, including the saved-search name. -}
 panelKey : Decode.Decoder Msg
 panelKey =
     Decode.field "key" Decode.string
         |> Decode.andThen
             (\key ->
                 if key == "Escape" then
-                    Decode.succeed SearchClose
+                    Decode.succeed (SearchClose { restoreFocus = True })
 
                 else
                     Decode.fail "unclaimed key"
             )
+        |> searchShortcut
 
 
 {-| Saved searches: save-current row plus run/delete rows

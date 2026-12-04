@@ -65,7 +65,7 @@ suite =
                     |> List.map (\model -> \_ -> render model |> Query.find [ Selector.id "onyx-main" ] |> Query.has [ Selector.tag "main", Selector.attribute (Attr.tabindex -1) ])
                     |> (\checks -> Expect.all checks ())
         , test "shell skip link points to the main" <|
-            \_ -> render roomModel |> Query.find [ Selector.class "site-skip" ] |> Query.has [ Selector.attribute (Attr.href "#onyx-main"), Selector.text "Skip to content" ]
+            \_ -> render roomModel |> Query.find [ Selector.class "site-skip" ] |> Query.has [ Selector.attribute (Attr.href "#onyx-main"), Selector.attribute (Attr.target "_self"), Selector.text "Skip to content" ]
         , test "same-page fragment click focuses the target once, via UrlChanged" <|
             \_ -> withUrl "https://example.com/about/#site-main" <|
                 \url ->

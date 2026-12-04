@@ -39,6 +39,8 @@
 #   ONYX_DEPLOY_ASSET_GRACE_DAYS  Retained live /assets/ files that no kept build's
 #                   runtime-build.json lists are deleted once older than this many
 #                   days (default 30). Skipped while any kept build lacks one.
+#   ONYX_DEPLOY_LEGACY_ONLY  Publish exactly one allowlisted legacy route (such as
+#                   onyxOS) without rebuilding or changing the main Elm site.
 #   ONYX_CLIENT     Which client to ship: `elm` (default; tools/build-elm-site.mjs,
 #                   requires `elm` 0.19.1 on PATH) or legacy `solid` (Vite build;
 #                   its sources were removed, so it now fails closed). Either way
@@ -676,6 +678,30 @@ verify_live_out() {
   return 0
 }
 
+verify_elm_shell_assets() {
+  node - "$1" <<'NODE'
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const root = process.argv[2];
+const envelope = readFileSync(join(root, 'runtime-build.json'), 'utf8');
+const worker = readFileSync(join(root, 'sw.js'), 'utf8');
+if (/const BUILD_ENVELOPE = (\{.*?\});\n/su.exec(worker)?.[1] !== envelope) {
+  throw new Error('The staged service worker and runtime-build.json disagree');
+}
+const assets = JSON.parse(envelope).buildCompatibility.shellAssets;
+if (!Array.isArray(assets) || assets.length === 0) throw new Error('Empty staged shell asset list');
+for (const asset of assets) {
+  const path = asset.path;
+  if (!path.startsWith('/') || path.split('/').includes('..')) throw new Error('Invalid staged shell asset path');
+  const file = join(root, path.endsWith('/') ? `${path}index.html` : path);
+  const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
+  if (hash !== asset.sha256) throw new Error(`Staged shell asset hash mismatch: ${path}`);
+}
+console.log(`==> verified ${assets.length} staged shell assets`);
+NODE
+}
+
 # Sync staged → live with active-client asset compatibility retention.
 # Phase 1: rsync root --archive --delete, excluding top-level /assets/
 #          (never --delete-excluded — preserves prior live/assets/).
@@ -872,7 +898,7 @@ print_would_sync() {
 # ---------------------------------------------------------------------------
 
 deploy_main() {
-  local live_out live_parent version git_short dirty_flag web_user
+  local live_out live_parent version git_short dirty_flag web_user legacy_only allowed entry
   local spa_fp_before spa_fp_after
 
   validate_dry_run "${DRY_RUN}" || exit 1
@@ -899,42 +925,83 @@ deploy_main() {
   assert_no_spa_owned_in_landing_dist "${LANDING}/dist" || exit 1
 
   client="${ONYX_CLIENT:-elm}"
-  if [[ "${client}" == "elm" ]]; then
-    build_elm_site || exit 1
-  elif [[ "${client}" == "solid" ]]; then
-    echo "==> building static export -> dist/"
-    NODE_OPTIONS="--disable-warning=DEP0205" pnpm build
-
-  test -f dist/index.html || { echo "FAIL: dist/index.html missing — build broken, NOT deploying"; exit 1; }
-  test -f dist/sw.js      || { echo "FAIL: dist/sw.js missing"; exit 1; }
-
-  # Guard: Vite root must still be the Solid Landing after build.
-  verify_public_title dist/index.html \
-    || { echo "FAIL: dist/index.html missing authoritative public title — refusing deploy"; exit 1; }
-
-  # SPA route entrypoints. solid-router is client-routed but the build emits only
-  # dist/index.html; hard loads need materialised documents with route metadata.
-  echo "==> materialising route-correct SPA entrypoints"
-  node tools/materialize-route-entrypoints.mjs dist
-
-  test -f dist/app/index.html \
-    || { echo "FAIL: dist/app/index.html missing after materialise"; exit 1; }
-  test -f dist/download/index.html \
-    || { echo "FAIL: dist/download/index.html missing after materialise"; exit 1; }
-  test -f dist/404.html \
-    || { echo "FAIL: dist/404.html missing after materialise"; exit 1; }
-  test ! -e dist/404/index.html \
-    || { echo "FAIL: materialiser must emit flat dist/404.html, never dist/404/index.html"; exit 1; }
+  legacy_only="${ONYX_DEPLOY_LEGACY_ONLY:-}"
+  if [[ -n "${legacy_only}" ]]; then
+    allowed=0
+    for entry in "${LEGACY_SUPPORT_ALLOWLIST[@]}"; do
+      [[ "${entry}" == "${legacy_only}" ]] && allowed=1
+    done
+    for entry in "${SPA_OWNED_BLOCKLIST[@]}"; do
+      [[ "${entry}" == "${legacy_only}" ]] && allowed=0
+    done
+    if [[ "${allowed}" != "1" || "${legacy_only}" == */* ]]; then
+      echo "FAIL: ONYX_DEPLOY_LEGACY_ONLY must name one allowlisted legacy route (got: ${legacy_only})" >&2
+      exit 1
+    fi
+    if [[ "${client}" != "elm" ]]; then
+      echo "FAIL: route-only deployment requires the existing Elm site output (ONYX_CLIENT=elm)" >&2
+      exit 1
+    fi
+    if [[ "${ONYX_STAGE_RELEASE_DOWNLOADS:-0}" == "1" \
+       || "${ONYX_PUBLISH_RELEASE_DOWNLOADS:-0}" == "1" \
+       || "${ONYX_STAGE_BSD_DOWNLOADS:-0}" == "1" \
+       || "${ONYX_PUBLISH_BSD_DOWNLOADS:-0}" == "1" ]]; then
+      echo "FAIL: release download staging cannot be combined with route-only deployment" >&2
+      exit 1
+    fi
+    if [[ ! -d "${LANDING}/dist/${legacy_only}" || -L "${LANDING}/dist/${legacy_only}" ]]; then
+      echo "FAIL: allowlisted source route missing or unsafe: ${LANDING}/dist/${legacy_only}" >&2
+      exit 1
+    fi
+    if [[ ! -d "${live_out}" || -L "${live_out}" || ! -f "${live_out}/index.html" ]]; then
+      echo "FAIL: route-only deployment requires an existing live site: ${live_out}" >&2
+      exit 1
+    fi
+    echo "==> route-only deployment of /${legacy_only}/; copying existing live tree as the staging baseline"
+    rm -rf "${ROOT}/dist"
+    mkdir -p "${ROOT}/dist"
+    cp -a "${live_out}/." "${ROOT}/dist/"
   else
-    echo "FAIL: ONYX_CLIENT must be solid or elm (got: ${client})" >&2
-    exit 1
+    if [[ "${client}" == "elm" ]]; then
+      build_elm_site || exit 1
+    elif [[ "${client}" == "solid" ]]; then
+      echo "==> building static export -> dist/"
+      NODE_OPTIONS="--disable-warning=DEP0205" pnpm build
+    else
+      echo "FAIL: ONYX_CLIENT must be solid or elm (got: ${client})" >&2
+      exit 1
+    fi
+
+    test -f dist/index.html || { echo "FAIL: dist/index.html missing — build broken, NOT deploying"; exit 1; }
+    test -f dist/sw.js      || { echo "FAIL: dist/sw.js missing"; exit 1; }
+
+    # Guard: Vite root must still be the Solid Landing after build.
+    verify_public_title dist/index.html \
+      || { echo "FAIL: dist/index.html missing authoritative public title — refusing deploy"; exit 1; }
+
+    # The Elm builder has already materialised and hashed its route documents.
+    if [[ "${client}" == "solid" ]]; then
+      echo "==> materialising legacy SPA route entrypoints"
+      node tools/materialize-route-entrypoints.mjs dist
+    fi
+
+    test -f dist/app/index.html \
+      || { echo "FAIL: dist/app/index.html missing after materialise"; exit 1; }
+    test -f dist/download/index.html \
+      || { echo "FAIL: dist/download/index.html missing after materialise"; exit 1; }
+    test -f dist/404.html \
+      || { echo "FAIL: dist/404.html missing after materialise"; exit 1; }
+    test ! -e dist/404/index.html \
+      || { echo "FAIL: materialiser must emit flat dist/404.html, never dist/404/index.html"; exit 1; }
   fi
 
   # Optional: stage site-local public release artifacts (never the default).
   # Six public lanes: windows + linux + macos-x86_64 + macos-arm64 + freebsd + openbsd.
   # macOS DMGs must be Darwin-built first (never fabricated here); stage only copies.
   # Binaries are not committed; operators must produce them via desktop:release:*.
-  if [[ "${ONYX_STAGE_RELEASE_DOWNLOADS:-0}" == "1" \
+  if [[ -n "${legacy_only}" ]]; then
+    echo "==> route-only mode: skipping release download staging"
+  elif [[ "${ONYX_STAGE_RELEASE_DOWNLOADS:-0}" == "1" \
      || "${ONYX_PUBLISH_RELEASE_DOWNLOADS:-0}" == "1" \
      || "${ONYX_STAGE_BSD_DOWNLOADS:-0}" == "1" \
      || "${ONYX_PUBLISH_BSD_DOWNLOADS:-0}" == "1" ]]; then
@@ -979,12 +1046,19 @@ deploy_main() {
 
   echo "==> staging allowlisted legacy support into dist/ (never root/SPA-owned)"
   local entry
-  for entry in "${LEGACY_SUPPORT_ALLOWLIST[@]}"; do
-    stage_legacy_entry "${LANDING}/dist" "${ROOT}/dist" "${entry}" || {
+  if [[ -n "${legacy_only}" ]]; then
+    stage_legacy_entry "${LANDING}/dist" "${ROOT}/dist" "${legacy_only}" || {
       rm -f "${spa_fp_before}" "${spa_fp_after}"
       exit 1
     }
-  done
+  else
+    for entry in "${LEGACY_SUPPORT_ALLOWLIST[@]}"; do
+      stage_legacy_entry "${LANDING}/dist" "${ROOT}/dist" "${entry}" || {
+        rm -f "${spa_fp_before}" "${spa_fp_after}"
+        exit 1
+      }
+    done
+  fi
 
   fingerprint_spa_owned "${ROOT}/dist" >"${spa_fp_after}" \
     || { rm -f "${spa_fp_before}" "${spa_fp_after}"; exit 1; }
@@ -1002,6 +1076,10 @@ deploy_main() {
   echo "==> normalising static asset permissions on staged dist/"
   find dist -type d -exec chmod 0755 {} +
   find dist -type f -exec chmod 0644 {} +
+
+  if [[ "${client}" == "elm" ]]; then
+    verify_elm_shell_assets "${ROOT}/dist" || exit 1
+  fi
 
   if [[ "${DRY_RUN}" == "1" ]]; then
     print_would_sync "${ROOT}/dist" "${live_out}"
@@ -1024,10 +1102,16 @@ deploy_main() {
   # Retention runs only after a verified cutover. Failures here never undo it.
   prune_deploy_backups "${live_out}" "${ONYX_DEPLOY_KEEP_SNAPSHOTS:-10}" \
     || echo "WARN: deploy snapshot pruning failed; live release is unaffected" >&2
-  prune_live_assets "${live_out}" "${ONYX_DEPLOY_ASSET_GRACE_DAYS:-30}" \
-    || echo "WARN: live asset pruning failed; live release is unaffected" >&2
+  if [[ -z "${legacy_only}" ]]; then
+    prune_live_assets "${live_out}" "${ONYX_DEPLOY_ASSET_GRACE_DAYS:-30}" \
+      || echo "WARN: live asset pruning failed; live release is unaffected" >&2
+  fi
 
-  echo "==> deployed onyx-shell-${version}"
+  if [[ -n "${legacy_only}" ]]; then
+    echo "==> deployed /${legacy_only}/ only; main SPA paths preserved"
+  else
+    echo "==> deployed onyx-shell-${version}"
+  fi
   echo "==> live root: ${live_out}"
   echo "==> public:    https://eshmaki.me (nginx must root at the live out above)"
 }

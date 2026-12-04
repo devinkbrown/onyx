@@ -278,7 +278,14 @@ suite =
                         |> Expect.equal [ SearchDelete { id = "s1" } ]
             ]
         , describe "panel view"
-            [ test "topbar trigger opens the panel" <|
+            [ test "skipping to the composer leaves search and keeps the draft" <|
+                \_ ->
+                    let
+                        ( next, out ) =
+                            update ThreadSkipToComposer { channelModel | searchOpen = True, composer = "unsent" }
+                    in
+                    Expect.equal ( False, "unsent", [ FocusElement "onyx-composer-input" ] ) ( next.searchOpen, next.composer, out )
+            , test "topbar trigger opens the panel" <|
                 \_ ->
                     query channelModel
                         |> Query.find
@@ -312,11 +319,13 @@ suite =
                         [ \q -> q |> Query.has [ Selector.text "1 of 2" ]
                         , \q ->
                             q
+                                |> Query.find [ Selector.class "onyx-message-search__surface" ]
                                 |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Next match") ]
                                 |> Event.simulate Event.click
                                 |> Event.expect SearchNext
                         , \q ->
                             q
+                                |> Query.find [ Selector.class "onyx-message-search__surface" ]
                                 |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Previous match") ]
                                 |> Event.simulate Event.click
                                 |> Event.expect SearchPrevious
@@ -336,7 +345,16 @@ suite =
                     query open
                         |> Query.findAll [ Selector.class "onyx-message-search-current" ]
                         |> Query.count (Expect.equal 1)
-            , test "input keys step and close" <|
+            , test "a matching system event is highlighted too" <|
+                \_ ->
+                    let
+                        open =
+                            Tuple.first (update (SearchQuery { query = "alice" }) { channelModel | searchOpen = True })
+                    in
+                    query open
+                        |> Query.findAll [ Selector.class "onyx-system", Selector.class "onyx-message-search-current" ]
+                        |> Query.count (Expect.equal 1)
+            , test "input Enter steps through matches and panel Escape closes" <|
                 \_ ->
                     let
                         open =
@@ -365,9 +383,9 @@ suite =
                                 |> Event.expect SearchPrevious
                         , \q ->
                             q
-                                |> Query.find [ Selector.class "onyx-message-search__input" ]
+                                |> Query.find [ Selector.attribute (Attr.attribute "role" "search") ]
                                 |> Event.simulate (key "Escape" False)
-                                |> Event.expect SearchClose
+                                |> Event.expect (SearchClose { restoreFocus = True })
                         ]
                         (query open)
             , test "saved rows run and delete" <|
@@ -509,7 +527,7 @@ suite =
                             q
                                 |> Query.find [ Selector.attribute (Attr.attribute "title" "Open archived context and jump to this message") ]
                                 |> Event.simulate Event.click
-                                |> Event.expect (ServerOpenResult { target = "#c" })
+                                |> Event.expect (ServerOpenResult { messageId = "n9" })
                         , \q ->
                             q
                                 |> Query.find

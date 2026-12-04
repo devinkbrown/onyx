@@ -12,9 +12,27 @@ export function safeFile(root, pathname) {
   return file;
 }
 
-export async function serve({ root, key, cert, port = 0 }) {
+export async function serve({ root, key, cert, port = 0, websocketPorts = [] }) {
   const base = resolve(root);
-  const responseHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+  if (!websocketPorts.every((value) => Number.isInteger(value) && value > 0 && value < 65536)) {
+    throw new Error('invalid_websocket_port');
+  }
+  const targets = websocketPorts.map((value) => `wss://127.0.0.1:${value}`);
+  const responseHeaders = {
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "media-src 'self' blob:",
+      "worker-src 'self' blob:",
+      "form-action 'self'",
+      "base-uri 'none'",
+      ['connect-src', "'self'", ...targets].join(' '),
+    ].join('; '),
+  };
   const server = createServer({ key, cert }, async (request, response) => {
     try {
       const file = safeFile(base, request.url || '/');

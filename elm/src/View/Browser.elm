@@ -108,7 +108,15 @@ browser model =
                             )
                         ]
                     ]
-                , p [ class "chb-status", attribute "role" "status" ] [ text status ]
+                , p [ class "chb-status", attribute "role" "status" ]
+                    [ text
+                        (if model.channelListTruncated && not model.channelListLoading then
+                            status ++ " The server returned part of the directory."
+
+                         else
+                            status
+                        )
+                    ]
                 , browserBody model offline rows
                 , admission model
                 ]

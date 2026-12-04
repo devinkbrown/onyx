@@ -253,6 +253,7 @@
 .onyx-message:focus-within { background: color-mix(in srgb, var(--onyx-text) 4%, transparent); }
 .onyx-mention { background: color-mix(in srgb, var(--onyx-accent) 9%, transparent); box-shadow: inset 2px 0 0 var(--onyx-accent); }
 .onyx-mention:hover, .onyx-mention:focus-within { background: color-mix(in srgb, var(--onyx-accent) 13%, transparent); }
+.onyx-message-search-current { outline: 2px solid var(--onyx-accent); outline-offset: -2px; }
 .onyx-whisper { box-shadow: inset 2px 0 0 var(--onyx-accent); padding-left: 8px; border-left: 0; }
 
 .onyx-message > .onyx-row-avatar { float: left; display: inline-flex; margin: 2px 0 0 4px; }
@@ -291,10 +292,9 @@
   border-radius: 8px;
   background: var(--onyx-panel);
   color: var(--onyx-dim);
-  font-size: 16px;
-  line-height: 1;
   cursor: pointer;
 }
+.onyx-msg-menu-trigger > .onyx-icon { width: 16px; height: 16px; }
 /* Pointer devices only: on touch the trigger stays visible but quiet (app.css). */
 @media (hover: hover) {
   .onyx-shell .onyx-message:not(:hover):not(:focus):not(:focus-within) .onyx-msg-menu-trigger:not([aria-expanded="true"]) { opacity: 0; }
@@ -333,28 +333,27 @@
 .onyx-unread-divider:focus { outline: none; }
 
 .onyx-unread-jump-wrap {
-  position: sticky;
-  top: 6px;
-  z-index: 3;
   display: flex;
-  justify-content: center;
-  height: 0;
-  overflow: visible;
+  flex: none;
+  justify-content: flex-end;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--onyx-line);
+  background: var(--onyx-panel);
 }
 .onyx-shell .onyx-unread-jump {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 36px;
-  padding: 6px 14px 6px 10px;
-  border: 1px solid var(--onyx-accent);
-  border-radius: 999px;
-  background: var(--onyx-accent);
-  color: var(--onyx-accent-ink);
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--onyx-accent);
   font-size: 13px;
   font-weight: 700;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
 }
+.onyx-shell .onyx-unread-jump:hover { background: var(--onyx-panel-2); }
 .onyx-unread-jump .onyx-icon { width: 16px; height: 16px; }
 
 .onyx-earlier { padding: 8px 0 4px; }
@@ -503,12 +502,14 @@
    row cues and divider lines become borders. */
 @media (forced-colors: active) {
   .onyx-mention { border-left: 3px solid Highlight; }
+  .onyx-message-search-current { outline-color: Highlight; }
   .onyx-whisper { border-left: 3px dashed CanvasText; }
   .onyx-unread-divider::after { height: 0; background: none; border-top: 1px solid Highlight; }
   .onyx-day-divider::before, .onyx-day-divider::after { height: 0; background: none; border-top: 1px solid CanvasText; }
   .boost-pill { border: 1px solid ButtonText; }
   .onyx-shell .boost-pill[aria-pressed="true"] { border: 2px solid Highlight; }
   .onyx-shell .shell-msg-media-open { border: 1px solid ButtonText; }
+  .onyx-msg-menu-trigger > .onyx-icon { background: ButtonText; forced-color-adjust: none; }
 }
 
 /* ── Composer: one row (input + send), tools beside or behind + ────── */
@@ -520,6 +521,10 @@
   padding: 10px 16px max(10px, env(safe-area-inset-bottom));
 }
 .onyx-composer > div, .onyx-composer > p, .onyx-composer > span, .onyx-composer > ul, .onyx-composer > form { order: 0; flex: 1 1 100%; min-width: 0; }
+.onyx-retained-draft { display: grid; gap: 8px; }
+.onyx-retained-draft p { margin: 0; overflow-wrap: anywhere; }
+.onyx-retained-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.onyx-retained-draft-actions p { flex-basis: 100%; }
 .onyx-composer > .onyx-reading-bar { order: -1; }
 .onyx-shell .onyx-composer-target { display: none; }
 .onyx-composer > .onyx-composer-tools-toggle { display: none; }
@@ -708,6 +713,8 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
   .onyx-room-bar { gap: 6px; min-height: 52px; padding: 4px 6px 4px 14px; }
   .onyx-room-glyph, .onyx-room-avatar, .onyx-shell .onyx-room-name { display: none; }
   .onyx-shell .onyx-room-summary { min-height: 44px; font-size: 13.5px; }
+  .onyx-room-topic--empty,
+  .onyx-room-summary:has(.onyx-room-topic--empty) .onyx-room-sep { display: none; }
   .onyx-shell .onyx-room-tools .onyx-convo-tool { width: 44px; height: 44px; }
   .onyx-shell .onyx-room-tools .onyx-room-more-toggle { display: inline-grid; }
   .onyx-room-more { display: none; }
@@ -841,7 +848,6 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
 .onyx-shell .onyx-composer > .onyx-composer-tools-toggle { display: none; }
 .onyx-room-people .onyx-facepile { padding: 0; }
 .onyx-room-people .onyx-facepile-face .onyx-avatar { background: var(--onyx-panel-2); box-shadow: 0 0 0 2px var(--onyx-panel); }
-.onyx-unread-jump-wrap { justify-content: flex-end; padding-right: 8px; }
 .onyx-room-details .shell-topic-actions { justify-content: flex-start; width: 100%; }
 .onyx-room-details .shell-topic-actions > button { margin: 0; }
 @media (max-width: 47.99rem) {
@@ -862,7 +868,7 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
 .onyx-row-notes { line-height: 1.3; }
 
 /* The jump pill is redundant while the unread divider itself is visible. */
-.onyx-thread-pane[data-unread-visible] .onyx-unread-jump-wrap { display: none; }
+.onyx-unread-jump-wrap:has(+ .onyx-thread-pane[data-unread-visible]):not(:focus-within) { display: none; }
 
 /* Room header call button (start/join, leave). */
 .onyx-icon[data-icon="call"] { --onyx-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4.5h3l1.5 4-2 1.5a11 11 0 0 0 4.5 4.5l1.5-2 4 1.5v3c0 1-1 1.5-2 1.5C10 18.5 5.5 14 5.5 6.5c0-1 0.5-2 1.5-2Z'/%3E%3C/svg%3E"); }

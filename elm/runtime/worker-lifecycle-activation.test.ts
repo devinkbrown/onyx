@@ -51,6 +51,7 @@ class FakeContainer {
   }
   removeEventListener(type: string, listener: (event: MessageEvent) => void): void { this.listeners.get(type)?.delete(listener); }
   async register(): Promise<ServiceWorkerRegistration> { return this.registration; }
+  async getRegistration(): Promise<ServiceWorkerRegistration> { return this.registration; }
   dispatch(type: string, event: Partial<MessageEvent>): void {
     for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event as MessageEvent);
   }
@@ -78,14 +79,16 @@ afterEach(() => { while (disposers.length) disposers.pop()!(); });
 
 function lifecycle(container: FakeContainer) {
   const leases = { acquired: 0, released: 0 };
+  const activatedBuilds: string[] = [];
   const service = createWorkerLifecycle({
     ownerSnapshot: () => owner, isCurrent: () => true, currentClientRef: 'client-1', timeoutMs: 250,
     platform: { serviceWorker: container as unknown as ServiceWorkerContainer, build } as never,
     acquireActivationLease: async () => { leases.acquired += 1; let done = false; return () => { if (!done) { done = true; leases.released += 1; } }; },
+    onActivationCommitted: buildId => { activatedBuilds.push(buildId); },
   });
   disposers.push(() => service.dispose());
   service.reportClientState(idle);
-  return { service, leases };
+  return { service, leases, activatedBuilds };
 }
 const req = (id: string) => ({ schemaVersion: 1 as const, requestId: id as RequestId, owner });
 
@@ -100,15 +103,18 @@ describe('worker lifecycle activation lease', () => {
     expect(leases).toEqual({ acquired: 1, released: 1 });
   });
 
-  it('releases a non-requesting tab when its controller changes to the leased worker', async () => {
+  it('recognizes a peer activation before local registration and reports the leased takeover once', async () => {
     const container = new FakeContainer();
-    const { service, leases } = lifecycle(container);
-    await service.register(req('register-000000002'));
+    const { leases, activatedBuilds } = lifecycle(container);
     const reply = await container.stateRequest(container.worker, 'other-tab-request', NEW_BUILD);
     expect(reply.lease).not.toBeNull();
     expect(leases).toEqual({ acquired: 1, released: 0 });
+    container.dispatch('controllerchange', {});
+    expect(activatedBuilds).toEqual([]);
     container.activate(container.worker);
     expect(leases.released).toBe(1);
+    container.dispatch('controllerchange', {});
+    expect(activatedBuilds).toEqual([NEW_BUILD]);
   });
 
   it('releases on the activated worker\'s job-less ready broadcast', async () => {
@@ -118,6 +124,17 @@ describe('worker lifecycle activation lease', () => {
     await container.stateRequest(container.worker, 'other-tab-request', NEW_BUILD);
     container.dispatch('message', { data: { schemaVersion: 1, type: 'STATUS', status: 'ready', buildId: NEW_BUILD }, source: container.worker as unknown as ServiceWorker, ports: [] });
     expect(leases.released).toBe(1);
+  });
+
+  it('does not report a takeover when the requesting worker already controls the tab', async () => {
+    const container = new FakeContainer();
+    container.activate(container.worker);
+    const { activatedBuilds, leases } = lifecycle(container);
+    await container.stateRequest(container.worker, 'already-controlling', NEW_BUILD);
+    container.dispatch('message', { data: { schemaVersion: 1, type: 'STATUS', status: 'ready', buildId: NEW_BUILD },
+      source: container.worker as unknown as ServiceWorker, ports: [] });
+    expect(leases.released).toBe(1);
+    expect(activatedBuilds).toEqual([]);
   });
 
   it('releases the lease when it expires even if every STATUS is lost', async () => {

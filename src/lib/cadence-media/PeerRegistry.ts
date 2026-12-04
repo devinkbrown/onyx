@@ -351,6 +351,12 @@ export class PeerRegistry {
       pm.audCtx = new AudioContext({ sampleRate: this.sampleRate });
       void this.applySink(pm);
     }
+    // Autoplay policy (notably iOS) creates contexts suspended and can
+    // later move them to `interrupted`; without a resume the playout
+    // clock never advances and scheduled sources stay silent.
+    if (pm.audCtx.state === 'suspended' || (pm.audCtx.state as string) === 'interrupted') {
+      void pm.audCtx.resume().catch(() => {});
+    }
 
     let pcm: Int16Array;
     try {

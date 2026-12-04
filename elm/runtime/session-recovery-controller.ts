@@ -315,6 +315,11 @@ export function createSessionRecoveryController(deps: SessionRecoveryDependencie
         emitUnstarted(requestId, owner, ref, 'credential-unavailable');
         return Promise.resolve({ kind: 'blocked', reason: 'policy' });
       }
+      if (lease.credentialKind === 'local-logical' && request.acceptLegacyNewAttachment !== true) {
+        lease.release();
+        emitUnstarted(requestId, owner, ref, 'local-policy');
+        return Promise.resolve({ kind: 'blocked', reason: 'policy' });
+      }
       const item: Pending = { requestId, credentialRef: ref, acceptLegacyNewAttachment: request.acceptLegacyNewAttachment === true, lease, originalNetworkId: owner.networkId,
         originalAccountId: owner.accountId, visited: new Set([endpointId]),
         hopCount: 0, attempt, target: null, stage: 'admitting', timer: null, deferred: [] };

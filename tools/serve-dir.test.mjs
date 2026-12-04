@@ -30,8 +30,10 @@ beforeAll(async () => {
   parent = mkdtempSync(join(tmpdir(), 'onyx-serve-dir-'));
   root = join(parent, 'dist');
   mkdirSync(join(root, 'assets'), { recursive: true });
+  mkdirSync(join(root, 'invite'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><script>boot()</script><title>shell</title>');
   writeFileSync(join(root, 'assets', 'chunk.js'), 'chunk');
+  writeFileSync(join(root, 'invite', 'index.html'), '<!doctype html><title>invite document</title>');
   writeFileSync(join(parent, 'secret.txt'), 'outside the served root');
   server = createDirServer(root);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -67,5 +69,11 @@ describe('serve-dir (pnpm dev / preview / e2e server)', () => {
     const asset = await rawGet('/assets/chunk.js');
     expect(asset.body).toBe('chunk');
     expect(asset.headers['content-security-policy']).toBeUndefined();
+  });
+
+  it('serves the materialized route document for precache and invite navigation', async () => {
+    const precache = await rawGet('/invite/');
+    expect(precache.body).toBe('<!doctype html><title>invite document</title>');
+    expect((await rawGet('/invite/?join=%23room')).body).toBe(precache.body);
   });
 });

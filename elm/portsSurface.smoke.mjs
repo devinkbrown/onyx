@@ -39,6 +39,7 @@ const SENT = [
   "roomOpened", "groupWelcomeOpened", "groupControlVerified", "groupDirectoryDerived", "groupPublisherIdentity",
   "e2eeDeviceIdentity", "outboxQueueFailed", "outboxQueued", "outboxFlushed", "vaultExported",
   "deviceHistoryCopyRows", "vaultStored", "wsClosed",
+  "runtimeSendAccepted", "runtimeSendRejected", "runtimeSendUnconfirmed",
 ];
 
 function harness(runtime) {
@@ -50,6 +51,20 @@ function harness(runtime) {
   OnyxPorts.wire({ ports }, runtime ? { runtime } : undefined);
   return { handlers, sent };
 }
+
+test("send outcomes are routed to the matching owner-fenced Elm port", () => {
+  let sendOutcome;
+  const h = harness({ subscribeSendOutcome(listener) { sendOutcome = listener; } });
+  const event = { clientIntentId: "intent-1", ownerRef: "owner-1", accountGeneration: 2, connectionGeneration: 3 };
+  sendOutcome({ ...event, outcome: "server-rejected", unexpectedField: "private runtime data" });
+  sendOutcome({ ...event, outcome: "server-accepted" });
+  sendOutcome({ ...event, outcome: "admitted-unconfirmed" });
+  sendOutcome({ ...event, outcome: "server-rejected", connectionGeneration: "3" });
+  sendOutcome({ ...event, outcome: "invalid" });
+  assert.deepEqual(h.sent.runtimeSendRejected, [event]);
+  assert.deepEqual(h.sent.runtimeSendAccepted, [event]);
+  assert.deepEqual(h.sent.runtimeSendUnconfirmed, [event]);
+});
 
 for (const [label, runtime] of [["without a runtime", null], ["with the runtime", { ownerSnapshot: () => null, isPrivateRuntimeActive: () => true }]]) {
   test(`crypto-adjacent ports fail closed ${label}`, async () => {

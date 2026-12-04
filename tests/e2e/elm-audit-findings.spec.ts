@@ -3,7 +3,7 @@
 // the CORRECT behaviour, so it fails on 254190c2 and passes once fixed.
 // Tests tagged [guard] pass today and protect behaviour the fix pass must keep.
 import { expect, test, type Page } from '@playwright/test';
-import { audit, boot, collect, focused, isPhone, openComposerTray, openMessageMenu, openRoom, openRoomTool, openRooms, openRoot, sendMessage, settle, viewportWidth, waitLive } from './elm-audit-support';
+import { audit, boot, collect, isPhone, openComposerTray, openMessageMenu, openRoom, openRoomTool, openRooms, openRoot, sendMessage, settle, viewportWidth, waitLive } from './elm-audit-support';
 
 const box = (page: Page, selector: string) => page.locator(selector).first().evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; });
 const bg = (page: Page, selector: string) => page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor);
@@ -118,12 +118,13 @@ test('P0-6 the member profile opens as an overlay/sheet and does not squash the 
 
 // ---------------------------------------------------------------- P1
 
-test('P1-1 grouped (continuation) messages are compact and the actions trigger does not add a row', async ({ page }, info) => {
+test('P1-1 grouped (continuation) messages are compact and the actions trigger does not add a row', async ({ page }) => {
   await openRoot(page);
   const cont = page.locator('.onyx-continuation', { hasText: 'bring questions' });
   await cont.scrollIntoViewIfNeeded();
   const r = await cont.boundingBox();
-  expect(r!.height, 'continuation row height (16px text + small padding)').toBeLessThanOrEqual(isPhone(info) ? 36 : 30);
+  const compactActions = await page.evaluate(() => matchMedia('(hover: none)').matches);
+  expect(r!.height, 'continuation row height (16px text + small padding)').toBeLessThanOrEqual(compactActions ? 36 : 30);
   const head = page.locator('.onyx-message:not(.onyx-continuation)', { hasText: 'Voice call at six' }).first();
   await head.scrollIntoViewIfNeeded();
   const geom = await head.evaluate(el => {
@@ -158,6 +159,8 @@ test('P1-3 message author names open the profile card (tap/click and keyboard)',
 
 test('P1-4 the message menu is not clipped by the transcript and reads plainly', async ({ page }, info) => {
   await openRoot(page);
+  const icon = page.locator('.onyx-msg-menu-trigger > .onyx-icon[data-icon="more"]').first();
+  await expect(icon).toHaveCSS('mask-image', /^url\(/);
   await openMessageMenu(page, 3);
   const menu = page.getByRole('menu');
   const r = await menu.boundingBox();
@@ -244,6 +247,25 @@ test('P1-9 a failed sign-in at the gate shows an error and lets you try again', 
   await expect(page.getByTestId('connect-mode-guest'), 'other modes re-enabled').toBeEnabled();
 });
 
+test('custom server sign-in shows the configured address before the socket opens', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct() {
+        throw new Error('fixture socket unavailable');
+      },
+    });
+  });
+  await page.goto('/app/?ws=' + encodeURIComponent('wss://custom-chat.test/ws?fixture=hidden'));
+  await page.getByTestId('connect-mode-signin').click();
+  const gate = page.getByTestId('connect');
+  await expect(gate.getByLabel('Password', { exact: true })).toBeVisible();
+  await expect(gate.locator('.onyx-gate-body')).toContainText('on this server');
+  await expect(gate.getByTestId('custom-server-warning')).toHaveText(
+    'Custom server at custom-chat.test. Use only the password for that server.',
+  );
+  await expect(gate.getByTestId('connect-submit')).toBeDisabled();
+});
+
 test('P1-10 search shows its results in a readable list and does not flip the transcript into "reading earlier" mode', async ({ page }, info) => {
   await openRoot(page);
   await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -261,6 +283,303 @@ test('P1-10 search shows its results in a readable list and does not flip the tr
     const r = await matches.boundingBox();
     expect.soft(r!.height, 'result list is readable, not a clipped strip').toBeGreaterThan(isPhone(info) ? 80 : 60);
   }
+});
+
+test('message search shortcuts preserve the draft and respect text composition', async ({ page }) => {
+  await openRoot(page);
+  const composer = page.getByLabel('Message', { exact: true });
+  const trigger = page.getByRole('button', { name: 'Search', exact: true });
+  const search = page.getByRole('search', { name: 'Message search' });
+  const input = search.getByRole('searchbox');
+  const status = search.locator('#onyx-message-search-status');
+
+  await composer.fill('Unsent room message');
+  await page.keyboard.press('Control+f');
+  await expect(search).toBeVisible();
+  await expect(composer).toHaveValue('Unsent room message');
+  await expect(input).toBeFocused();
+  await input.fill('voice call at six');
+  await expect(status).toHaveText(/1 of 2/);
+
+  for (const key of ['Enter', 'Escape']) {
+    await input.dispatchEvent('keydown', { key, isComposing: true });
+    await input.dispatchEvent('keydown', { key, keyCode: 229 });
+    await expect(status).toHaveText(/1 of 2/);
+  }
+  const savedName = search.getByRole('textbox', { name: 'Saved search name' });
+  await savedName.fill('My search');
+  await savedName.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  await expect(savedName).toBeFocused();
+  await expect(search).toBeVisible();
+
+  await page.keyboard.press('Control+f');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('voice call at six');
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveText(/2 of 2/);
+  await page.keyboard.press('Shift+Enter');
+  await expect(status).toHaveText(/1 of 2/);
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(composer).toHaveValue('Unsent room message');
+
+  await page.keyboard.press('Enter');
+  await expect(input).toBeFocused();
+  await search.getByRole('button', { name: 'Close search' }).click();
+  await expect(trigger).toBeFocused();
+});
+
+test('retained draft clearing previews the full scope and requires confirmation', async ({ page }) => {
+  const wire = await openRoot(page);
+  const composer = page.getByLabel('Message', { exact: true });
+  await composer.fill('Unsent in root');
+  await openRoom(page, '#lounge');
+  await composer.fill('Unsent in lounge');
+
+  wire.close();
+  await expect(page.locator('.onyx-conn-live')).toHaveCount(0);
+  await openRoom(page, '#lounge');
+  await expect(composer).toHaveValue('Unsent in lounge');
+  const retained = page.getByRole('group', { name: 'Retained drafts' });
+  const review = retained.getByRole('button', { name: 'Review clearing retained drafts' });
+  const keep = retained.getByRole('button', { name: 'Keep drafts' });
+  const clear = retained.getByRole('button', { name: 'Clear 2 retained drafts' });
+  await review.click();
+  await expect(keep).toBeFocused();
+  await expect(keep).toHaveAccessibleDescription(/2 retained drafts across conversations/);
+  await keep.press('Enter');
+  await expect(review).toBeFocused();
+  await expect(composer).toHaveValue('Unsent in lounge');
+
+  await review.click();
+  await clear.click();
+  await expect(retained).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue('');
+  await openRoom(page, '#root');
+  await expect(composer).toHaveValue('');
+});
+
+test('a phone transcript keeps the same message in view through a live burst', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wire = await openRoot(page, { hugeRoot: true });
+  const pane = page.locator('.onyx-thread-pane');
+  const readingBar = page.locator('.onyx-reading-bar');
+  const stamp = Date.now();
+  let offered = 0;
+  async function appendBatch() {
+    const lines = Array.from({ length: 10 }, () => {
+      const id = ++offered;
+      return `@time=${new Date(stamp + id).toISOString()};msgid=reader-burst-${id} :nova!n@mock PRIVMSG #root :Reader burst message ${id}`;
+    });
+    wire.push(...lines);
+    await expect(page.locator('.onyx-body').getByText(`Reader burst message ${offered}`, { exact: true })).toHaveCount(1);
+  }
+  for (let batch = 0; batch < 5; batch += 1) await appendBatch();
+
+  await pane.evaluate(element => { element.scrollTop = -180; });
+  await expect(readingBar).toBeVisible();
+  const anchor = await pane.evaluate(async element => {
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const viewport = element.getBoundingClientRect();
+    const row = Array.from(element.querySelectorAll('.onyx-thread > [data-message-id]')).find(candidate => {
+      const bounds = candidate.getBoundingClientRect();
+      return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+    });
+    return row && {
+      id: row.getAttribute('data-message-id'),
+      offset: row.getBoundingClientRect().top - viewport.top,
+    };
+  });
+  if (!anchor) throw new Error('visible transcript message missing');
+
+  const expectAnchor = () => expect.poll(() => pane.evaluate((element, saved) => {
+    const row = Array.from(element.querySelectorAll('.onyx-thread > [data-message-id]'))
+      .find(candidate => candidate.getAttribute('data-message-id') === saved.id);
+    return row ? Math.abs(row.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.offset) : Infinity;
+  }, anchor)).toBeLessThanOrEqual(2);
+  for (let batch = 0; batch < 3; batch += 1) {
+    await appendBatch();
+    await expectAnchor();
+    await expect(readingBar).toBeVisible();
+  }
+
+  // A row can grow after rendering as its media finishes loading.
+  await pane.locator('.onyx-thread > [data-message-id]').last().evaluate(row => {
+    row.style.minHeight = `${row.getBoundingClientRect().height + 80}px`;
+  });
+  await expectAnchor();
+  await expect(readingBar).toBeVisible();
+
+  await readingBar.getByRole('button', { name: 'Back to latest', exact: true }).click();
+  await expect(readingBar).toHaveCount(0);
+  await expect.poll(() => pane.evaluate(element => element.scrollTop)).toBe(0);
+});
+
+test('the unread jump gets its own space on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openRoot(page);
+  const pane = page.getByRole('region', { name: 'Conversation', exact: true });
+  await pane.evaluate(element => { element.scrollTop = 0; });
+  const jump = page.getByRole('button', { name: 'Jump to new messages' });
+  await expect(jump).toBeVisible();
+  const jumpBounds = await jump.boundingBox();
+  const paneBounds = await pane.boundingBox();
+  if (!jumpBounds || !paneBounds) throw new Error('Missing unread jump or conversation bounds');
+  expect(jumpBounds.height).toBeGreaterThanOrEqual(44);
+  expect(jumpBounds.y + jumpBounds.height).toBeLessThanOrEqual(paneBounds.y);
+
+  await jump.click();
+  await expect(pane.getByRole('separator', { name: 'New messages' })).toBeInViewport();
+  await expect(jump).toBeHidden();
+});
+
+test('a picked picture uploads and opens inside the conversation', async ({ page, browserName }) => {
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPwmHHhPwAFjAKwdUX4BQAAAABJRU5ErkJggg==', 'base64');
+  let uploaded = false;
+  await page.route('**/upload', async route => {
+    const request = route.request();
+    expect(request.method()).toBe('POST');
+    expect(request.headers()['content-type']).toContain('multipart/form-data; boundary=');
+    if (browserName === 'chromium') expect(request.postDataBuffer()?.includes(picture)).toBe(true);
+    uploaded = true;
+    await route.fulfill({ json: { url: '/uploads/camera.png', name: 'camera.png', size: picture.length } });
+  });
+  await page.route('**/uploads/camera.png', route => route.fulfill({ contentType: 'image/png', body: picture }));
+  const wire = await openRoot(page, { labeledSends: true });
+  await openComposerTray(page);
+
+  const chosen = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  const chooser = await chosen;
+  expect(await chooser.element().evaluate(input => input.isConnected)).toBe(true);
+  await chooser.setFiles({ name: 'camera.png', mimeType: 'image/png', buffer: picture });
+  await expect(page.locator('.onyx-attach-row')).toContainText('camera.png');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => uploaded).toBe(true);
+  await expect.poll(() => wire.sent.some(line => line.includes('PRIVMSG #root') && line.includes('/uploads/camera.png'))).toBe(true);
+
+  const image = page.getByRole('button', { name: 'Open image camera.png', exact: true });
+  await expect(image).toHaveCount(1);
+  await image.scrollIntoViewIfNeeded();
+  await expect.poll(() => image.locator('img').evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1);
+  await image.click();
+  await expect(page.getByRole('dialog', { name: /image/i })).toBeVisible();
+});
+
+test('short phone search keeps the draft and makes transcript matches readable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openRoot(page);
+  const draft = page.locator('#onyx-composer-input');
+  await draft.fill('Unsent room message that wraps onto another line');
+  const trigger = page.getByRole('button', { name: 'Search', exact: true });
+  const panel = page.getByRole('search', { name: 'Message search' });
+  const input = panel.getByRole('searchbox');
+  const next = panel.getByRole('button', { name: 'Next match' });
+  const previous = panel.getByRole('button', { name: 'Previous match' });
+  const close = panel.getByRole('button', { name: 'Close search' });
+  const controls = [input, previous, next, close];
+  const match = page.locator('.onyx-message-search-current');
+  const matchBody = match.locator('.onyx-body');
+  const status = panel.locator('#onyx-message-search-status');
+  const visibleHeight = () => match.evaluate(row => {
+    const pane = row.closest('.onyx-thread-pane')!.getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    return Math.max(0, Math.min(bounds.bottom, pane.bottom) - Math.max(bounds.top, pane.top));
+  });
+
+  await trigger.click();
+  await input.fill('voice call at six');
+  await expect(status).toHaveText(/1 of 2/);
+  await expect.poll(visibleHeight).toBeGreaterThanOrEqual(100);
+  await expect(match).toHaveCSS('outline-style', 'solid');
+  await expect(matchBody).toBeInViewport({ ratio: 0.98 });
+  await expect(page.getByTestId('unread-jump')).toBeHidden();
+  for (const control of controls) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await expect(draft).toBeHidden();
+
+  await page.setViewportSize({ width: 568, height: 320 });
+  for (const control of controls) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+  }
+  await next.click();
+  await expect(status).toHaveText(/2 of 2/);
+  await expect(matchBody).toBeInViewport({ ratio: 0.98 });
+  const savedName = panel.getByRole('textbox', { name: 'Saved search name' });
+  await savedName.scrollIntoViewIfNeeded();
+  await expect(savedName).toBeInViewport({ ratio: 1 });
+  await savedName.fill('Call planning');
+  await expect(savedName).toHaveValue('Call planning');
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  await previous.click();
+  await expect(status).toHaveText(/1 of 2/);
+  await expect(matchBody).toBeInViewport({ ratio: 0.98 });
+  await expect(draft).toBeHidden();
+  await close.click();
+  await expect(trigger).toBeFocused();
+  await expect(draft).toBeVisible();
+  await expect(draft).toHaveValue('Unsent room message that wraps onto another line');
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await trigger.click();
+  await page.getByTestId('skip-to-composer').press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect(draft).toBeFocused();
+
+  await trigger.click();
+  await openMessageMenu(page, 3);
+  await page.getByRole('menuitem', { name: /^Reply to/ }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('Unsent room message that wraps onto another line');
+  await expect(page.locator('.shell-composer-context')).toBeVisible();
+});
+
+test('archived search opens the exact message when history returns its context', async ({ page }) => {
+  const wire = await openRoot(page, { archivedSearch: true });
+  const draft = page.getByLabel('Message', { exact: true });
+  await draft.fill('Unsent room message');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const panel = page.getByRole('search', { name: 'Message search' });
+  await panel.getByRole('searchbox').fill('garden');
+  await panel.getByRole('button', { name: 'Search full server history' }).click();
+  await expect.poll(() => wire.sent).toContain('SEARCH #root garden');
+  const stamp = '2026-06-08T18:26:41Z';
+  const hitBody = 'Archived garden planning';
+  wire.push(
+    ':onyx.test BATCH +search draft/chathistory #root',
+    '@batch=search;msgid=garden-hit;time=' + stamp + ' :mara!u@onyx.test PRIVMSG #root :' + hitBody,
+    ':onyx.test BATCH -search',
+  );
+  const hit = panel.getByRole('button', { name: /Archived garden planning/ });
+  const transcript = page.locator('.onyx-thread-pane');
+  const archived = transcript.getByRole('article', { name: /Archived garden planning/ });
+  const requests = () => wire.sent.filter(line => /^CHATHISTORY AROUND #root msgid=garden-hit \d+$/u.test(line)).length;
+  await expect(archived).toHaveCount(0);
+  await hit.click();
+  await expect.poll(requests).toBe(1);
+  await expect(panel.getByText('Loading conversation history…')).toBeVisible();
+  wire.push(':onyx.test BATCH +empty draft/chathistory #root', ':onyx.test BATCH -empty');
+  await expect(page.getByText('Could not open the archived message', { exact: true })).toBeVisible();
+  await expect(panel).toBeVisible();
+
+  await hit.click();
+  await expect.poll(requests).toBe(2);
+  wire.push(
+    ':onyx.test BATCH +around draft/chathistory #root',
+    '@batch=around;msgid=garden-neighbor;time=' + stamp + ' :sol!u@onyx.test PRIVMSG #root :Same-time neighboring message',
+    '@batch=around;msgid=garden-hit;time=' + stamp + ' :mara!u@onyx.test PRIVMSG #root :' + hitBody,
+    ':onyx.test BATCH -around',
+  );
+  await expect(panel).toHaveCount(0);
+  await expect(archived).toBeFocused();
+  await expect(page.getByText('Could not open the archived message', { exact: true })).toHaveCount(0);
+  await expect(transcript.getByText('Same-time neighboring message', { exact: true })).toBeVisible();
+  await expect(draft).toHaveValue('Unsent room message');
 });
 
 test('P1-11 every sheet is a modal dialog: aria-modal, Escape closes, focus returns to the opener', async ({ page }, info) => {
@@ -378,9 +697,9 @@ test('P1-21 opening a mention from the inbox lands focus on that message', async
   await expect(row).toBeVisible();
   await row.click();
   await expect(inbox).toBeHidden();
-  const f = await focused(page);
-  expect(f.path, 'focus on the message row').toContain('onyx-message');
-  expect(f.inViewport, 'message scrolled into view').toBeTruthy();
+  const mention = page.locator('.onyx-message', { hasText: 'kai: are you around for the call later?' });
+  await expect(mention, 'focus on the mentioned message row').toBeFocused();
+  await expect(mention, 'message scrolled into view').toBeInViewport();
 });
 
 test('P1-22 the channel topic is not rendered as a primary button in the composer', async ({ page }) => {
@@ -482,7 +801,9 @@ test('[guard] G-1 connect gate: guest join lands in the room; pins/media dialogs
   for (const [testid, name] of [['ribbon-pins', 'Pinned messages'], ['ribbon-room-media', 'Pictures, files, and links']] as const) {
     const tool = page.getByTestId(testid);
     if (!(await tool.isVisible())) await page.locator('#room-tools-more').click();
+    await expect(tool).toBeVisible();
     await tool.focus();
+    await expect(tool).toBeFocused();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name, exact: true });
     await expect(dialog).toBeVisible();
@@ -508,7 +829,10 @@ test('[guard] G-2 no horizontal overflow in the room on any project; nav buttons
 });
 
 test('[guard] G-3 day and new-message separators, mention rows and live regions are exposed to assistive tech', async ({ page }) => {
-  await openRoot(page);
+  const wire = await openRoot(page);
+  // Earlier fixture messages can all fall on the previous day near midnight.
+  wire.push(`@time=${new Date().toISOString()};msgid=a11y-today :mara!m@onyx.test PRIVMSG #root :One message from today`);
+  await expect(page.getByText('One message from today', { exact: true })).toBeVisible();
   await expect(page.getByRole('separator', { name: 'Today' })).toHaveCount(1);
   await expect(page.getByRole('separator', { name: 'New messages' })).toHaveCount(1);
   await expect(page.getByRole('article', { name: /trev \(mention\)/ })).toHaveCount(1);

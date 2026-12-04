@@ -1,6 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from '@playwright/test';
 
+test('a late server rejection settles a journal-managed chat send', async ({ page }) => {
+  test.setTimeout(75_000);
+  const body = 'A journal message awaiting a server decision';
+  const labels: string[] = [];
+  let receive: ((line: string) => void) | undefined;
+  await page.routeWebSocket('wss://delivery-ui.test/ws', socket => {
+    let nick = 'guest';
+    receive = line => socket.send(line);
+    socket.onMessage(message => {
+      const line = String(message).trim();
+      if (line.startsWith('NICK ')) nick = line.slice(5);
+      if (line.startsWith('CAP LS')) socket.send(':server CAP * LS :message-tags batch labeled-response echo-message standard-replies');
+      if (line.startsWith('CAP REQ :')) socket.send(`:server CAP * ACK :${line.slice(9)}`);
+      if (line === 'CAP END') {
+        socket.send(`:server 001 ${nick} :Welcome`);
+        socket.send(`:server 005 ${nick} CASEMAPPING=rfc1459 CHANTYPES=# PREFIX=(qaohv)~&@%+ :supported`);
+        socket.send(`:${nick}!u@h JOIN #delivery`);
+      }
+      if (line === 'MODE #delivery') socket.send(`:server 324 ${nick} #delivery +nt`);
+      if (line === 'PROP #delivery') socket.send(`:server 819 ${nick} #delivery :End of properties`);
+      if (line === 'NAMES #delivery') {
+        socket.send(`:server 353 ${nick} = #delivery :${nick} alice`);
+        socket.send(`:server 366 ${nick} #delivery :End of names`);
+        socket.send(':alice!u@h PRIVMSG #delivery :Ready for chat');
+      }
+      if (line.startsWith('PING ')) socket.send(`:server PONG server ${line.slice(5)}`);
+      const match = /^@label=([^; ]+)[^ ]* PRIVMSG #delivery /u.exec(line);
+      if (match?.[1]) labels.push(match[1]);
+    });
+  });
+  await page.goto('/app/?ws=wss%3A%2F%2Fdelivery-ui.test%2Fws&nick=guest');
+  await expect(page.locator('.onyx-conn-live')).toBeVisible({ timeout: 20_000 });
+  await page.locator('#client-rooms').getByRole('button', { name: /#delivery, 2 members/ }).click();
+  await expect(page.getByText('Ready for chat', { exact: true })).toBeVisible();
+  await page.getByLabel('Message', { exact: true }).fill(body);
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect.poll(() => labels.length).toBe(1);
+  const row = page.getByRole('article').filter({ hasText: body });
+  await expect(row).toContainText('queued');
+  // The runtime retains the clock it received at bootstrap. Wait past the
+  // response window on the live socket before sending the server decision.
+  await page.waitForTimeout(31_000);
+  receive!(`@label=${labels[0]} BATCH +decision labeled-response`);
+  receive!('@batch=decision FAIL PRIVMSG CANNOT_SEND #delivery :The room is moderated');
+  receive!('BATCH -decision');
+  await expect(page.getByText('Message not delivered', { exact: true })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(labels).toHaveLength(1);
+});
+
 for (const width of [320, 390, 768]) {
   test(`client fits ${width}px and mobile navigation keeps chat usable`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });

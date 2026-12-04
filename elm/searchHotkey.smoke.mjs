@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 require("./ports.js");
 const { wire } = globalThis.OnyxPorts;
 
-function harness({ modal = false, withPort = true } = {}) {
+function harness({ modal = false, withPort = true, shell = true } = {}) {
   const sent = [];
   const listeners = {};
   const stub = () => ({ subscribe() {}, send() {} });
@@ -43,9 +43,13 @@ function harness({ modal = false, withPort = true } = {}) {
   globalThis.window = {
     addEventListener(name, fn) { listeners[name] = fn; },
   };
-  globalThis.document = modal
-    ? { querySelector: () => ({}) }
-    : { querySelector: () => null };
+  globalThis.document = {
+    querySelector(selector) {
+      if (selector === ".onyx-shell" && shell) return {};
+      if (selector === '[role="dialog"][aria-modal="true"]' && modal) return {};
+      return null;
+    },
+  };
   wire(app);
   return { sent, listeners };
 }
@@ -122,6 +126,18 @@ test("plain f, shift/alt combos, and composing never fire", () => {
 
 test("a modal dialog owns the keyboard", () => {
   const h = harness({ modal: true });
+  try {
+    const e = key({ ctrlKey: true });
+    press(h, e);
+    assert.equal(e.prevented, false);
+    assert.deepEqual(h.sent, []);
+  } finally {
+    cleanup();
+  }
+});
+
+test("browser find stays available outside the chat shell", () => {
+  const h = harness({ shell: false });
   try {
     const e = key({ ctrlKey: true });
     press(h, e);

@@ -32,7 +32,7 @@ for (const width of [320, 390, 768, 1440]) {
 test('primary action is legible and public navigation stays keyboard reachable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/');
-  const contrast = await page.locator('.site-hero .site-cta-primary').evaluate(element => {
+  const contrast = await page.locator('.site-sheet-head .site-cta-primary').evaluate(element => {
     const style = getComputedStyle(element);
     const luminance = (color: string) => {
       const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(value => {
@@ -46,6 +46,7 @@ test('primary action is legible and public navigation stays keyboard reachable',
   });
   expect(contrast).toBeGreaterThanOrEqual(4.5);
   await page.goto('/about/');
+  await expect(page.locator('#site-main')).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -84,7 +85,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const page = await context.newPage();
     await page.goto('/');
     await expect(page.locator('#onyx-boot-splash')).toHaveCount(0);
-    for (const selector of ['.site-lede', '.site-note', '.site-fact-copy span', '.site-card p', '.site-checks li', '.site-trust-list span', '.site-foot-links a', '.site-hero .site-cta-primary']) {
+    for (const selector of ['.site-sheet-lede', '.site-sheet-note', '.site-sheet-p', '.site-sheet-stat-d', '.site-sheet-index-list a', '.site-foot-links a', '.site-sheet-head .site-cta-primary']) {
       const ratio = await page.locator(selector).first().evaluate(contrastOf);
       expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
     }
@@ -124,7 +125,7 @@ test('reduced motion disables transitions on public pages', async ({ browser }) 
   const context = await browser.newContext({ reducedMotion: 'reduce' });
   const page = await context.newPage();
   await page.goto('/');
-  const duration = await page.locator('.site-hero .site-cta-primary').evaluate(element => getComputedStyle(element).transitionDuration);
+  const duration = await page.locator('.site-sheet-head .site-cta-primary').evaluate(element => getComputedStyle(element).transitionDuration);
   expect(duration.split(',').every(value => parseFloat(value) === 0)).toBe(true);
   await context.close();
 });

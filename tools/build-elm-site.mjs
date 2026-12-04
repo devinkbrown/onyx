@@ -50,6 +50,9 @@ async function buildMediaRuntime(outDir) {
     fail('browser runtime bundle is missing its OnyxRuntime.createBrowserRuntime export bridge');
   }
   for (const name of ['opcodec_wasm.js', 'opcodec_wasm.wasm']) await copyFile(resolve(ROOT, 'public', name), resolve(stage, name));
+  // The page loads this as a classic script. The encode worker imports the
+  // same file as a module and needs the factory on its own global object.
+  await writeFile(resolve(stage, 'opcodec_wasm.js'), '\nglobalThis.createOpcodec = createOpcodec;\n', { flag: 'a' });
   const mediaRoot = resolve(stage, 'assets');
   const paths = [];
   const visit = async directory => {

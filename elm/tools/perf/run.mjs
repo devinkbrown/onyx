@@ -106,7 +106,7 @@ const [pnpmInfo, elmInfo, chromiumInfo] = await Promise.all([
   toolInfo('pnpm'), toolInfo(process.env.ELM_BIN ?? 'elm'), toolInfo(chromiumPath),
 ]);
 const runId = `${process.pid}-${randomUUID()}`;
-const measurementMethodologyVersion = suite === 'measure' ? 'elm-active-page-post-gc-v3' : null;
+const measurementMethodologyVersion = suite === 'measure' ? 'elm-replay-observed-cohorts-v4' : null;
 const runDir = `/tmp/onyx-elm-perf-${runId}`;
 const stage = `${runDir}/stage`;
 const resultLines = `${runDir}/results.jsonl`;

@@ -148,6 +148,8 @@ function uploadHarness() {
   const handlers = {};
   const done = [];
   const xhrs = [];
+  const mounted = [];
+  const picked = [];
   const stub = () => ({ subscribe() {}, send() {} });
   const ports = {
     wsConnect: stub(), wsSend: stub(), wsClose: stub(), vaultPut: stub(), vaultGet: stub(),
@@ -156,7 +158,7 @@ function uploadHarness() {
     roomSealRequest: stub(), roomOpenRequest: stub(), groupControlInstall: stub(), groupDirectoryDerive: stub(),
     guidesProgressRequest: stub(), guidesProgressStore: stub(), blocklistsSave: stub(), transcriptDownload: stub(),
     uploadPick: { subscribe(fn) { handlers.pick = fn; } },
-    uploadPicked: { send() {} },
+    uploadPicked: { send(value) { picked.push(value); } },
     uploadSend: { subscribe(fn) { handlers.send = fn; } },
     uploadProgress: { send() {} },
     uploadDone: { send(v) { done.push(v); } },
@@ -166,10 +168,17 @@ function uploadHarness() {
   globalThis.document = {
     querySelector: () => null,
     createElement() {
-      const picker = { click() { picker.files = files; picker.onchange(); } };
+      const picker = {
+        setAttribute() {},
+        click() {
+          assert.ok(mounted.includes(picker), "the picker belongs to the document before it opens");
+          if (!picker.defer) { picker.files = files; picker.onchange(); }
+        },
+        remove() { mounted.splice(mounted.indexOf(picker), 1); },
+      };
       return picker;
     },
-    body: { appendChild() {} },
+    body: { appendChild(picker) { mounted.push(picker); } },
   };
   globalThis.FormData = class { append() {} };
   globalThis.XMLHttpRequest = class {
@@ -179,7 +188,7 @@ function uploadHarness() {
     send(form) { this.sent = form; }
   };
   globalThis.OnyxPorts.wire({ ports });
-  return { handlers, done, xhrs, files };
+  return { handlers, done, xhrs, files, mounted, picked };
 }
 
 function uploadCleanup() {
@@ -187,6 +196,27 @@ function uploadCleanup() {
   delete globalThis.document;
   delete globalThis.XMLHttpRequest;
 }
+
+test("a canceled mounted picker stages nothing and can be reopened", () => {
+  const h = uploadHarness();
+  try {
+    const create = globalThis.document.createElement;
+    globalThis.document.createElement = () => Object.assign(create(), { defer: true });
+    h.handlers.pick({ key: "cancelled" });
+    assert.equal(h.mounted.length, 1);
+    h.mounted[0].oncancel();
+    assert.deepEqual(h.mounted, []);
+    assert.deepEqual(h.picked, []);
+
+    globalThis.document.createElement = create;
+    h.handlers.pick({ key: "reopened" });
+    assert.deepEqual(h.mounted, []);
+    assert.equal(h.picked.at(-1).key, "reopened");
+    assert.equal(h.picked.at(-1).files.length, 2);
+  } finally {
+    uploadCleanup();
+  }
+});
 
 test("XHR uploads carry a timeout that settles as a failure", async () => {
   const h = uploadHarness();

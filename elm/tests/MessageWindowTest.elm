@@ -8,8 +8,9 @@ and fail-closed hardening. Thread paging state lives in `App` /
 -}
 
 import Expect
+import Fuzz
 import MessageWindow exposing (..)
-import Test exposing (Test, describe, test)
+import Test exposing (Test, describe, fuzz3, test)
 
 
 plain : Float -> Float -> WindowInput
@@ -35,7 +36,26 @@ expectConserved w total capacity =
 suite : Test
 suite =
     describe "MessageWindow"
-        [ describe "computeMessageWindow"
+        [ fuzz3 (Fuzz.intRange 0 1100) (Fuzz.intRange 1 720) (Fuzz.intRange 0 1200) "newest-first window matches the chronological slice and predecessor" <|
+            \total size start ->
+                let
+                    chronological =
+                        List.range 1 total
+
+                    window =
+                        computeMessageWindow { total = toFloat total, windowSize = toFloat size, anchorIndex = Nothing, anchorContext = Nothing, pageStart = Just (toFloat start) }
+
+                    predecessor =
+                        if window.start > 0 then
+                            List.head (List.drop (window.start - 1) chronological)
+
+                        else
+                            Nothing
+                in
+                Expect.equal
+                    { rows = chronological |> List.drop window.start |> List.take window.rendered, predecessor = predecessor }
+                    (sliceNewest window (List.reverse chronological))
+        , describe "computeMessageWindow"
             [ test "renders the whole list when it is smaller than the window" <|
                 \_ ->
                     let

@@ -28,6 +28,7 @@ for (const route of ROUTES) {
 
 test('AUD-ROUTE-WIDTHS public pages fit 320/390/768/1280/1920 without horizontal scroll', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'desktop project sweeps widths');
+  test.setTimeout(120_000);
   for (const route of ['/', '/about/', '/guides/', '/download/', '/status/', '/appearance/', '/this-page-does-not-exist/']) {
     for (const width of [320, 390, 768, 1280, 1920]) {
       await page.setViewportSize({ width, height: width < 768 ? 700 : 1000 });

@@ -7,8 +7,8 @@ starts only the pinned binary from private `0700` node directories. Listeners
 bind to `127.0.0.1`. Elm is served over local HTTPS and connects to the daemon's
 WSS listener using the explicit `?ws=` endpoint. The Playwright context's
 self-signed certificate bypass is enabled only for this run and recorded in
-the run environment. HTTP and WebSocket routes block requests to every other
-origin.
+the run environment. The staged site restricts connections to the lab, and
+Chromium tests also filter requests through Playwright routes.
 
 Example:
 
@@ -39,6 +39,23 @@ diagnostics contain only bounded actor-role/node pairs, exact marker match
 counts, and fixed wait outcomes; they omit target text, marker text, and raw
 server descriptions.
 
+The history suite can run on stock Firefox over WebDriver BiDi. Set
+`ONYX_FIREFOX_EXECUTABLE=/path/to/firefox` for the runner to select it and
+record its version in the receipt. Firefox history uses native HTTPS and WSS,
+with the staged site's Content Security Policy restricting connections to its
+own origin and the lab's loopback WSS listener. A test-only recorder observes
+history requests and seeded replay rows. The browser checks normal pagination
+and a separate operator-only history policy. In that room live chat stays
+available after a labeled history refusal, and the history control can retry.
+
+With Firefox selected, the foundation suite checks native WSS registration,
+private sign-in and delivery. Select `--scenario exact` to exercise a saved
+exact attachment through a socket close, reconnect and sign-in.
+`--scenario logical` exercises a saved legacy credential and checks that
+the browser waits for **Continue with a new attachment** before sending
+the resume request. The native recorder retains counts for credential
+issuance and recovery.
+
 `--plan-only` checks CLI and receipt isolation policy and is explicitly
 recorded as a plan. It cannot establish browser or server behavior. Runtime
 results report binary-to-source binding independently: a protocol pass from an
@@ -61,7 +78,11 @@ Playwright child environment. Authentication frames are excluded from wire
 capture; credentials, message transcripts, and payloads are never written to
 the receipt or public logs. The authenticated canary is held at the browser
 WebSocket boundary while the lab checks only the matching owner and target
-metadata in the durable outbox, then the server echo is released and rendered.
+metadata in the durable outbox, then the server echo is released and rendered. The same browser profile
+starts a fresh app session, signs back in to the account, and opens the last
+viewed room from Home. The lab checks that JOIN is sent only on selection.
+The guest browser opens Browse rooms and verifies the LISTX request, the
+server row and end replies, and the visible directory entry.
 The same suite also checks that the server closes a connection after a client
 binary frame. A separate raw TLS actor checks PING/PONG, echo, and reconnect.
 Session logical runs exercise four attachments plus a fifth restore on the
@@ -79,9 +100,12 @@ nodes remains unproven and is not a substitute for the authenticated path.
 Exact runs separately exercise busy/detached credentials, local LIST/DROP
 snapshot safety, roster, and physical pings. History runs exercise LATEST,
 BEFORE, AROUND, AFTER, BETWEEN, TARGETS, overlap-safe message identities,
-unknown-selector rejection, and history-policy denial. Equal-time pagination
-gaps and cross-network endpoint-spoofing remain blocked when the isolated
-daemon cannot produce a deterministic trigger; neither is fabricated. A
+unknown-selector rejection, and history-policy denial. The equal-time case
+checks that replay contains two distinct message IDs at the same timestamp,
+then splits the cohort across a LATEST page boundary and checks continuation
+with BEFORE and the page's oldest message ID. If no tie is observed, the case
+remains blocked. If the tied peer is missing, the receipt records
+`history_equal_time_boundary_omitted`. A
 three-node logical `sessions` run uses a manually held B-C mesh edge and
 creates a disposable SASL account bound to the `netadmin` class in B's private
 config; the config defines that group with only the `mesh_admin` privilege.
@@ -98,9 +122,12 @@ assertions. The recovery case requests a
 portable session credential on A, checks C's actual retryable
 `ORIGIN_UNREACHABLE` response, restores B-C, and retries the same credential
 once. This case records only fixed scenario IDs and redacted diagnostics; it
-does not turn a missing response into a pass. The session/history browser specs
-separately establish Elm's real local WSS connection and are reported as
-browser bootstrap cases, not raw protocol evidence.
+does not turn a missing response into a pass. The session and history labs
+report Elm registration over local WSS separately. The history browser also
+joins the room seeded by the raw client and checks the latest page. The
+server filters some replay events from that page. Elm loads the older
+page using the oldest message ID and shows all 80 messages in order.
+An empty continuation verifies the end-of-history control state.
 
 Candidate 35's line3 logical receipt records a separate 15/15 raw TLS
 mesh-fault scenario: authenticated operator gate, secured link establishment,
@@ -121,16 +148,20 @@ finite source-code/reason enums such as `session_message_refused` and
 
 ## Group E2EE suite
 
-`--suite group` requires `--topology two --scenario logical`. The runner
-registers two synthetic accounts on node A and passes their credentials only in
-the private Playwright child environment. `tests/e2e/elm-local-group.spec.ts`
-drives two isolated browser contexts (founder and member), both attached to
-node A, through serial stages:
+`--suite group --scenario logical` supports both topologies. With
+`--topology two`, the founder and three other members attach to node A. With
+`--topology line3`, the founder attaches to A and one member to C, with
+B between them. The three-node browser fixture configures the two loopback
+endpoints under one lab network identity and checks each browser's registration
+against its expected server. The runner registers synthetic accounts on their
+assigned nodes and passes credentials only in the private Playwright child
+environment. `tests/e2e/elm-local-group.spec.ts` drives isolated browser
+contexts through these stages:
 
 1. `group-signin`: connection-dialog IDENTIFY for both accounts, then an
-   explicit tab intent (Local services, "Start a fresh attachment") and the
-   "Create a new attachment" session issuance. Server `E2EEGROUP` admission
-   requires a reusable session.
+   explicit "Create a new attachment" action in Advanced → Local services.
+   The runtime acquires the tab intent and requests a reusable credential.
+   Server `E2EEGROUP` admission requires a reusable session.
 2. `group-room-policy`: founder `/create #elm-group-lab` (an IRCX `CREATE`
    with the `0`+8hex OID reply) and `/prop … encryption-policy :required`.
 3. `group-enroll`: founder "Enroll this device for room encryption"
@@ -138,19 +169,33 @@ node A, through serial stages:
 4. `group-genesis`: while the founder is alone, it refreshes the directory,
    plans and confirms the fresh-room genesis (answering the private backup
    password prompt with a per-run random value), and the verified head must
-   reach epoch 1.
+   reach epoch 1. The directory identifies the browser's current device and
+   omits fingerprint review and device removal for that row.
 5. `group-author-ciphertext`: the founder's room `PRIVMSG` and its echo must not
    contain the plaintext, and the author's view must render it.
-6. `group-member-bootstrap`: the member joins and enrolls. The founder reviews
+6. `group-member-bootstrap`: the member joins and enrolls. In the line
+   topology, the founder checks a fresh roster reply for the remote member.
+   The founder waits for the device in the authenticated directory and reviews
    the member device's signer fingerprint ("Review device fingerprint", then
    "Trust this device"; there is no automatic trust) and rotates the room key.
    The member reviews and approves the checkpoint, and both heads advance.
 7. `group-encrypted-delivery`: a founder message is ciphertext on the wire and
    is rendered decrypted for the member. A member message is ciphertext on
    the wire and is rendered decrypted for the founder.
-8. `group-device-removal`: the founder removes the member device, and the
-   verified head must advance by one epoch. A later founder message reaches
-   the removed device only as ciphertext and is not rendered for it.
+8. `group-third-device-review` runs on node A. The third browser joins and
+   reviews peer devices before its first room key, then approves the
+   checkpoint. All three browsers install the rotated key and both members
+   decrypt the founder's next message.
+9. `group-fourth-device-review` runs on node A. The fourth browser reviews
+   the two other members' devices, and the founder and both members review
+   the fourth device. The newcomer then approves its first checkpoint. All
+   four browsers install the rotated key and the three recipients decrypt the
+   founder's next message.
+10. `group-device-removal`: the founder removes the first member's device and
+   advances the room key. The removed device receives ciphertext and cannot
+   render the next message. In the four-browser run each retained member
+   installs the new epoch, decrypts the message, and sends a reply that the
+   founder can decrypt.
 
 Every failure throws a fixed `group_stage:<code>`. The receipt records it as
 `group_<code>`, and stages after a failure are `blocked` with
@@ -163,6 +208,12 @@ relay and session-token frames are counted and never retained. Setting
 verbs, private-frame counts, and Local services status and item labels. No
 bodies or key material are written. `ONYX_ELM_LAB_GROUP_SCREENSHOTS=1` adds page
 screenshots to that directory. Diagnostics are never part of the receipt.
+
+Select stock Firefox with `ONYX_FIREFOX_EXECUTABLE=/path/to/firefox`. The
+Firefox observer uses the native WSS connection. It reports only public
+fixture frames used by assertions and counts for private command classes.
+In a cross-node run, the lab checks the founder's NAMES request and the
+server's end-of-list reply before checking for the remote member.
 
 Run focused checks from the repository root:
 

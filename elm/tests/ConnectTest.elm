@@ -173,6 +173,27 @@ guestPath =
                         update (WsLineReceived ":guest42!u@h NICK kai") asked
                 in
                 Expect.equal True (List.member "JOIN #lounge" (lines out))
+        , test "an invited guest gets one automatic name attempt and joins only after confirmation" <|
+            \_ ->
+                let
+                    entry =
+                        withGate (\g -> { g | name = "kai", room = "#lounge", submitOnConnect = True })
+                            { armed | connection = Registering, pendingDeepLinkJoin = Just "#lounge" }
+
+                    ( asked, registrationOut ) =
+                        update (WsLineReceived ":srv 001 guest42 :Welcome") entry
+
+                    ( accepted, confirmOut ) =
+                        update (WsLineReceived ":guest42!u@h NICK kai") asked
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (List.member "NICK kai" (lines registrationOut))
+                    , \_ -> Expect.equal False (List.member "JOIN #lounge" (lines registrationOut))
+                    , \_ -> Expect.equal (Just False) (Maybe.map .submitOnConnect asked.connectGate)
+                    , \_ -> Expect.equal [ "JOIN #lounge" ] (lines confirmOut)
+                    , \_ -> Expect.equal Nothing accepted.connectGate
+                    ]
+                    ()
         , test "a bad room refuses before any wire line" <|
             \_ ->
                 let
@@ -236,6 +257,60 @@ signInPath =
                         step ShellFocusSettled { asked | accountName = Just "alice" }
                 in
                 Expect.equal Nothing signed.connectGate
+        , test "private IDENTIFY proof reclaims the account nickname" <|
+            \_ ->
+                let
+                    asked =
+                        step ConnectGateSubmit (withGate (\g -> { g | mode = ConnectGate.SignIn, name = "alice" }) { armed | runtimeOwnerStamp = Just stamp })
+
+                    proven =
+                        { stamp | ownerRef = "account-owner", accountId = Just "alice", accountGeneration = 2 }
+
+                    ( signed, out ) =
+                        update (RuntimeOwnerStateReceived proven) asked
+
+                    confirmed =
+                        feed signed ":guest42!u@h NICK alice"
+
+                    ( reconnecting, reconnectOut ) =
+                        confirmed
+                            |> step (WsClosed { clean = False, reason = "Disconnected" })
+                            |> update (WsOpened { url = "wss://irc.example/ws" })
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True (List.member "NICK alice" (lines out))
+                    , \_ -> Expect.equal (Just "alice") signed.accountName
+                    , \_ -> Expect.equal "alice" confirmed.ourNick
+                    , \_ -> Expect.equal Nothing signed.connectGate
+                    , \_ -> Expect.equal "guest42" reconnecting.connectNick
+                    , \_ -> Expect.equal [ "NICK guest42" ] (List.filter (String.startsWith "NICK ") (lines reconnectOut))
+                    ]
+                    ()
+        , test "unrelated owner proof does not reclaim a pending login name" <|
+            \_ ->
+                let
+                    asked =
+                        step ConnectGateSubmit (withGate (\g -> { g | mode = ConnectGate.SignIn, name = "alice" }) { armed | runtimeOwnerStamp = Just stamp })
+
+                    ( _, out ) =
+                        update (RuntimeOwnerStateReceived { stamp | ownerRef = "other", accountId = Just "bob", accountGeneration = 2 }) asked
+                in
+                Expect.equal False (List.any (String.startsWith "NICK ") (lines out))
+        , test "an invite sign-in joins the room after account proof" <|
+            \_ ->
+                let
+                    entry =
+                        withGate (\g -> { g | mode = ConnectGate.SignIn, room = "#lounge" })
+                            { armed | connection = Registering, pendingDeepLinkJoin = Just "#lounge" }
+
+                    ( live, registrationOut ) =
+                        update (WsLineReceived ":srv 001 guest42 :Welcome") entry
+
+                    ( signed, accountOut ) =
+                        update ShellFocusSettled { live | accountName = Just "alice" }
+                in
+                Expect.equal ( False, [ "JOIN #lounge" ], Nothing )
+                    ( List.member "JOIN #lounge" (lines registrationOut), lines accountOut, signed.connectGate )
         , test "switching mode clears errors and moves focus to the first field" <|
             \_ ->
                 let

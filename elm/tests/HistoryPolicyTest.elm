@@ -1,8 +1,6 @@
 module HistoryPolicyTest exposing (suite)
 
-{-| Vectors ported from the `history-policy` contract in
-`src/lib/irc/historyPolicy.ts`: known values pass through lowercased,
-unknown/empty fail closed to `Public` (the server default).
+{-| Vectors for the server's `history-policy` channel property.
 -}
 
 import Expect
@@ -19,14 +17,14 @@ suite =
                     [ \_ -> Expect.equal Public (parseHistoryPolicy (Just "public"))
                     , \_ -> Expect.equal Members (parseHistoryPolicy (Just "members"))
                     , \_ -> Expect.equal Opers (parseHistoryPolicy (Just "Opers"))
-                    , \_ -> Expect.equal Members (parseHistoryPolicy (Just "  MEMBERS "))
                     ]
                     ()
-        , test "fails closed to Public on unknown, empty, or absent values" <|
+        , test "only an absent value uses the normal visibility default" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Expect.equal Public (parseHistoryPolicy (Just "everyone"))
-                    , \_ -> Expect.equal Public (parseHistoryPolicy (Just ""))
+                    [ \_ -> Expect.equal Members (parseHistoryPolicy (Just "everyone"))
+                    , \_ -> Expect.equal Members (parseHistoryPolicy (Just ""))
+                    , \_ -> Expect.equal Members (parseHistoryPolicy (Just "  OPERS "))
                     , \_ -> Expect.equal Public (parseHistoryPolicy Nothing)
                     ]
                     ()

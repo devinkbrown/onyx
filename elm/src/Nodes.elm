@@ -1,11 +1,12 @@
 module Nodes exposing
-    ( IrcNode
+    ( EndpointIdentity(..)
+    , IrcNode
     , ProbeResult
     , boundedTimeout
-    , customEndpointHost
     , defaultMaxConcurrency
     , defaultProbeTimeoutMs
     , envNode
+    , endpointIdentity
     , nodes
     , pickFastest
     , probeConcurrency
@@ -27,6 +28,9 @@ timeout, `Infinity` on error/timeout/abort). This module owns the
 registry, the pin rule, the fastest-pick, and the concurrency bound —
 all pure and unit-tested.
 -}
+
+
+import Upload
 
 
 {-| One mesh node: registry id, web-tier host (probed), WS endpoint. -}
@@ -146,46 +150,52 @@ isFinite ms =
     ms /= (1 / 0) && ms /= (-1 / 0) && ms == ms
 
 
-{-| The host of a connected endpoint that is NOT one of the Onyx nodes
-(a `?ws=` pin to someone else's server), so sign-in forms can warn before
-a password is typed. Known nodes, with or without a trailing slash, and an
-unknown/absent endpoint give `Nothing`.
--}
-customEndpointHost : Maybe String -> Maybe String
-customEndpointHost endpoint =
-    let
-        strip url =
-            if String.endsWith "/" url then
-                String.dropRight 1 url
+{-| Display identity for the selected or open transport. It carries
+only the address users can verify, without the path or query. -}
+type EndpointIdentity
+    = OnyxEndpoint String
+    | CustomEndpoint (Maybe String)
+    | EndpointUnknown
 
-            else
-                url
-    in
-    case Maybe.map (String.trim >> strip >> String.toLower) endpoint of
-        Nothing ->
-            Nothing
 
-        Just "" ->
-            Nothing
-
+endpointIdentity : Maybe String -> EndpointIdentity
+endpointIdentity endpoint =
+    case Maybe.map String.trim endpoint of
         Just url ->
-            if List.any (\node -> strip (String.toLower node.wss) == url) nodes then
-                Nothing
+            if String.isEmpty url then
+                EndpointUnknown
 
             else
-                let
-                    afterScheme =
-                        case String.indexes "://" url of
-                            i :: _ ->
-                                String.dropLeft (i + 3) url
+                case Upload.parseAbsoluteUrl url of
+                    Just parsed ->
+                        if parsed.scheme == "wss" && String.length parsed.authority <= 259 && String.all safeAuthorityChar parsed.authority then
+                            if List.any (\node -> normalizedNodeUrl node.wss == normalizedNodeUrl url) nodes then
+                                OnyxEndpoint parsed.authority
 
-                            [] ->
-                                url
+                            else
+                                CustomEndpoint (Just parsed.authority)
 
-                    host =
-                        afterScheme
-                            |> String.split "/"
-                            |> List.head
-                            |> Maybe.withDefault afterScheme
-                in
-                Just (String.left 253 host)
+                        else
+                            CustomEndpoint Nothing
+
+                    Nothing ->
+                        CustomEndpoint Nothing
+
+        Nothing ->
+            EndpointUnknown
+
+
+normalizedNodeUrl : String -> String
+normalizedNodeUrl url =
+    String.toLower
+        (if String.endsWith "/" url then
+            String.dropRight 1 url
+
+         else
+            url
+        )
+
+
+safeAuthorityChar : Char -> Bool
+safeAuthorityChar char =
+    Char.isAlphaNum char || List.member char [ '.', '-', ':', '[', ']' ]

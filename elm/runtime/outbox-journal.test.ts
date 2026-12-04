@@ -42,11 +42,13 @@ async function commitment(intent: QueueIntent): Promise<string> {
 
 function fixture(options: {
   readonly lines?: readonly string[];
+  readonly serverOutcomeUnavailable?: true;
   readonly admissions?: readonly SendAdmission[];
   readonly onSend?: (line: string) => void;
   readonly namespaceCurrent?: () => boolean;
   readonly validReceipt?: () => boolean;
   readonly observeAdmission?: (input: { readonly recordId: string; readonly claimNonce: string; readonly planHash: string; readonly kind: 'transport-admitted' | 'blocked' | 'unknown' }) => void;
+  readonly verifyOutcome?: (proofRef: symbol, outcome: string) => boolean;
   readonly scheduledPolicySnapshot?: () => ScheduledPolicySnapshot | null;
   readonly projectionPolicyRevision?: string;
   readonly onPrepare?: () => void;
@@ -92,6 +94,7 @@ function fixture(options: {
     kind: 'ready' as const,
     lines: options.lines ?? ['PRIVMSG #room :hello'],
     validationReceipt: 'opaque-private-receipt',
+    ...(options.serverOutcomeUnavailable ? { serverOutcomeUnavailable: true as const } : {}),
   }));
   const journal = createOutboxJournal({
     ownerSnapshot: () => options.ownerSnapshot?.() ?? owner,
@@ -110,7 +113,7 @@ function fixture(options: {
     validatePreparedDispatch: () => options.validReceipt?.() ?? true,
     withDispatchGroup: async (_request, _ticket, run) => run(),
     memoCorrelationClear: () => true,
-    verifyAcceptanceProof: () => false,
+    verifyAcceptanceProof: (proofRef, _request, _row, outcome) => options.verifyOutcome?.(proofRef, outcome) ?? false,
     ...(options.observeAdmission ? { observeAcceptanceAdmission: options.observeAdmission } : {}),
     randomId: () => `record-${++id}`,
   });
@@ -128,6 +131,37 @@ function scheduledQueueIntent(capturedPolicy: ScheduledPolicySnapshot) {
 }
 
 describe('outbox journal line-group admission', () => {
+  it('records full admission without a server receipt and leaves it ineligible for replay', async () => {
+    const f = fixture({
+      lines: ['BATCH +multi draft/multiline #room', '@batch=multi PRIVMSG #room :one', '@batch=multi PRIVMSG #room :two', 'BATCH -multi'],
+      serverOutcomeUnavailable: true,
+    });
+    const first = await f.queue({ body: 'one\ntwo' });
+    const second = await f.queue({ body: 'another', clientIntentId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as RequestContext['requestId'] });
+    expect(await f.journal.flush(request)).toMatchObject({ status: 'admitted-unconfirmed', processed: 2 });
+    const { entries } = await f.journal.listEntries(request);
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ recordId: first.recordId, state: 'delivery-unknown' }),
+      expect.objectContaining({ recordId: second.recordId, state: 'delivery-unknown' }),
+    ]));
+    expect(await f.journal.retryQueued(request, first.recordId!)).toMatchObject({ status: 'idle', processed: 0 });
+    expect(f.sendLineGroup).toHaveBeenCalledTimes(2);
+  });
+  it('persists a verified server rejection without making the attempt eligible for retry', async () => {
+    const proofRef = Symbol('verified rejection');
+    const f = fixture({ verifyOutcome: (proof, outcome) => proof === proofRef && outcome === 'server-rejected' });
+    const queued = await f.queue();
+    const recordId = queued.recordId!;
+    expect((await f.journal.retryQueued(request, recordId)).status).toBe('transport-admitted');
+    expect(await f.journal.reconcileSendOutcome({ ...request, recordId, proofRef: Symbol() }, 'server-rejected')).toBe('invalid');
+    expect(await f.journal.reconcileSendOutcome({ ...request, recordId, proofRef }, 'server-rejected')).toBe('server-rejected');
+    expect((await f.journal.listEntries(request)).entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ recordId, state: 'server-rejected' }),
+    ]));
+    await f.journal.retryQueued(request, recordId);
+    await f.journal.flush(request);
+    expect(f.sendLine).toHaveBeenCalledTimes(1);
+  });
   it('passes account-targeted memo identity into metadata sampling without converting it to a conversation', async () => {
     const sampled: Array<{ operation: QueueProjectionIntent['operation']; target: string; ownerAccount: string | null }> = [];
     const f = fixture({ onPolicySnapshot: (intent, target) => sampled.push({

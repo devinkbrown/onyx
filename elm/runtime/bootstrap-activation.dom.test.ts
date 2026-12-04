@@ -21,6 +21,7 @@ class PairMessageChannel {
 class FakeWaitingWorker {
   readonly state = 'installed';
   readonly clientStates: Array<Record<string, unknown>> = [];
+  helloBuildId: string | null = null;
   onClientState: ((state: Record<string, unknown>) => void) | null = null;
   serviceWorker!: FakeServiceWorkerContainer;
 
@@ -29,7 +30,7 @@ class FakeWaitingWorker {
     const port = transfer[0] as unknown as PairPort | undefined;
     if (message.type === 'HELLO') {
       const build = message.buildCompatibility as { buildId: string; protocolVersion: number; storageSchemas: unknown };
-      queueMicrotask(() => port?.postMessage({ schemaVersion: 1, type: 'STATUS', status: 'ready', ...build }));
+      queueMicrotask(() => port?.postMessage({ schemaVersion: 1, type: 'STATUS', status: 'ready', ...build, buildId: this.helloBuildId ?? build.buildId }));
       return;
     }
     if (message.type !== 'REQUEST_ACTIVATION' || !port) return;
@@ -79,12 +80,47 @@ describe('runtime worker activation barrier', () => {
 
   afterEach(() => {
     dispose?.(); dispose = null;
+    vi.useRealTimers();
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
     else Reflect.deleteProperty(globalThis, 'navigator');
     if (originalMessageChannel) Object.defineProperty(globalThis, 'MessageChannel', originalMessageChannel);
     else Reflect.deleteProperty(globalThis, 'MessageChannel');
     document.body.replaceChildren();
     vi.restoreAllMocks();
+  });
+
+  it('rechecks a deferred update when the current owner clears their draft', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const serviceWorker = new FakeServiceWorkerContainer();
+    serviceWorker.waiting.helloBuildId = 'b'.repeat(32);
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker } });
+    Object.defineProperty(globalThis, 'MessageChannel', { configurable: true, value: PairMessageChannel });
+    const buildCompatibility = { buildId: 'a'.repeat(32), protocolVersion: 1 as const,
+      storageSchemas: { vault: 5 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
+      shellAssets: [{ path: '/app/', sha256: 'a'.repeat(64) }], publicNavigationPaths: ['/app/'] };
+    const browserPlatform = {
+      serviceWorker: serviceWorker as unknown as ServiceWorkerContainer,
+      freezeAuthoring: () => () => {},
+      claimNotificationRoute: async () => null,
+      settleNotificationRoute: async () => true,
+      dispose() {},
+    } as unknown as import('./browser-platform').BrowserPlatform;
+    const runtime = createBrowserRuntime({ networkId: 'activation-network', endpointId: 'activation-endpoint',
+      trustedEndpoints: [], initialUrl: 'wss://activation.test/ws', buildCompatibility, browserPlatform, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    const owner = runtime.ownerSnapshot();
+    const reportDraft = (hasUnsavedDraft: boolean) => runtime.reportClientSafetyState({ schemaVersion: 1, ownerRef: owner.ownerRef,
+      accountGeneration: Number(owner.accountGeneration), connectionGeneration: Number(owner.connectionGeneration),
+      hasUnsavedDraft, composing: false, pendingAuthoring: false });
+
+    expect(reportDraft(true)).toBe(true);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(serviceWorker.waiting.clientStates).toHaveLength(0);
+
+    expect(reportDraft(false)).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(serviceWorker.waiting.clientStates).toHaveLength(1);
   });
 
   it('excludes only the exact pending activation and denies new work while its barrier is held', async () => {

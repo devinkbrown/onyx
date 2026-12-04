@@ -9,7 +9,19 @@ import Test exposing (Test, describe, test)
 suite : Test
 suite =
     describe "RuntimeDomain typed inventories"
-        [ test "accepts a zero-row mesh page with explicit continuation" <|
+        [ test "decodes saved attachment metadata from the local session list" <|
+            \_ ->
+                Decode.decodeString RuntimeDomain.decodeResult
+                    "{\"schemaVersion\":1,\"requestId\":\"request_id_000000000001\",\"ownerRef\":\"owner_ref_000000000001\",\"accountGeneration\":1,\"connectionGeneration\":2,\"domain\":\"session\",\"action\":\"list\",\"status\":\"accepted\",\"completionScope\":\"local\",\"reason\":null,\"view\":{\"kind\":\"session\",\"credentials\":[{\"credentialRef\":\"credential_ref_00000001\",\"credentialKind\":\"local-exact\",\"issuerEndpointId\":\"local-node\",\"restorable\":true}]}}"
+                    |> Result.map (\result -> List.map (\item -> ( item.ref, item.state )) result.items)
+                    |> Expect.equal (Ok [ ( "credential_ref_00000001", "restorable" ) ])
+        , test "decodes an admitted journal send with an unknown server outcome" <|
+            \_ ->
+                Decode.decodeString RuntimeDomain.decodeResult
+                    "{\"schemaVersion\":1,\"requestId\":\"request_id_000000000001\",\"ownerRef\":\"owner_ref_000000000001\",\"accountGeneration\":1,\"connectionGeneration\":2,\"domain\":\"journal\",\"action\":\"queue\",\"status\":\"unknown\",\"completionScope\":\"transport\",\"reason\":\"send-unknown\",\"view\":{\"kind\":\"journal\",\"entries\":[{\"entryRef\":\"entry_ref_0000000000001\",\"intent\":\"chat\",\"state\":\"delivery-unknown\",\"durability\":\"durable\"}]}}"
+                    |> Result.map (\result -> ( result.status, result.completionScope, List.map .state result.items ))
+                    |> Expect.equal (Ok ( RuntimeDomain.Unknown, "transport", [ "delivery-unknown" ] ))
+        , test "accepts a zero-row mesh page with explicit continuation" <|
             \_ ->
                 decodeJson RuntimeDomain.decodeSessionInventoryView
                     "{\"requestId\":\"request_id_000000000001\",\"mode\":\"mesh\",\"status\":\"partial\",\"scanRef\":\"scan_reference_00000001\",\"localRows\":[],\"meshRows\":[],\"continuationAvailable\":true,\"scanComplete\":false,\"pageCount\":1,\"lastObservedAt\":\"9223372036854775807\",\"reason\":null}"
@@ -37,12 +49,31 @@ suite =
                     deviceRows (directory "7" ("\"" ++ hash ++ "\""))
                         |> Result.map (List.map (\item -> ( item.ref, item.extra )))
                         |> Expect.equal (Ok [ ( "#room", [ "bob", "tablet", "untrusted", "7", hash ] ) ])
-             , test "lists nothing removable without a verified head" <|
+             , test "projects the current device using the runtime marker" <|
+                \_ ->
+                    directory "7" ("\"" ++ hash ++ "\"")
+                        |> String.replace "\"current\":false" "\"current\":true"
+                        |> decodeJson (\value -> Ok (RuntimeDomain.decodeGroupItems value))
+                        |> Result.map (List.filterMap (\item -> if item.state == "group-current-device" then Just item.label else Nothing))
+                        |> Expect.equal (Ok [ "Device tablet on account bob" ])
+             , test "does not offer removal from the epoch zero genesis plan" <|
+                \_ ->
+                    deviceRows (directory "0" ("\"" ++ String.repeat 64 "0" ++ "\""))
+                        |> Result.map (List.map .extra)
+                        |> Expect.equal (Ok [ [ "bob", "tablet", "untrusted" ] ])
+             , test "exposes trust review without a removal binding before the first room key" <|
                 \_ ->
                     deviceRows (directory "null" "null")
-                        |> Expect.equal (Ok [])
+                        |> Result.map (List.map (\item -> ( item.ref, item.extra )))
+                        |> Expect.equal (Ok [ ( "#room", [ "bob", "tablet", "untrusted" ] ) ])
              ]
             )
+        , test "shows the room for an opaque rotation plan" <|
+            \_ ->
+                decodeJson (\value -> Ok (RuntimeDomain.decodeGroupItems value))
+                    "{\"plan\":{\"planRef\":\"rotation-plan\",\"conversationId\":\"#room\",\"nextEpoch\":3}}"
+                    |> Result.map (List.map (\item -> ( item.ref, item.label )))
+                    |> Expect.equal (Ok [ ( "rotation-plan", "Key update for #room to epoch 3" ) ])
         , test "preserves account-community operation status without optimistic rows" <|
             \_ ->
                 decodeJson RuntimeDomain.decodeAccountCommunityView

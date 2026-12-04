@@ -9,6 +9,7 @@ module Spine exposing
     , eventDel
     , eventList
     , foldEventLine
+    , foldEventNumeric
     , foldWallops
     , isObserveAction
     , isOperEventCategory
@@ -33,13 +34,14 @@ single IRC line is a refusal with desk-renderable errors, and nothing
 is sent. Summaries mark network-wide or session-ending actions
 `destructive`, mirroring the oracle.
 
-Raw `EVENT` lines only re-dispatch the MEDIA and WEBAUTHN planes;
-category bodies and OBSERVE pushes via raw `EVENT` are ignored exactly
-like the oracle (its §11 checklist box stays unchecked — the oper
-NOTICE stream lives in `EventReplay`).
+Raw `EVENT` lines re-dispatch the MEDIA and WEBAUTHN planes; live
+category/IRCX/OBSERVE bodies surface as bounded oper notices
+(`EventAsOper`, rendered text-only by the caller). Historical replay
+still lives in `EventReplay`.
 
 -}
 
+import Dict
 import Wire
 
 
@@ -124,6 +126,8 @@ type OperIntent
     | EventSubscribe String
     | EventUnsubscribe String
     | EventList
+    | EventSeverity String
+    | EventClear
     | ObserveWatch { mask : String, actions : List String }
     | ObserveList
     | ObserveOff
@@ -429,6 +433,28 @@ planOperAction intent =
                 , destructive = False
                 }
 
+        EventSeverity floor ->
+            let
+                normalized =
+                    case String.toLower (String.trim floor) of
+                        "warning" ->
+                            "warn"
+
+                        other ->
+                            other
+            in
+            if String.isEmpty normalized then
+                Ok { command = "EVENT", params = [ "SEVERITY" ], summary = "Show this session's Event Spine severity floor.", destructive = False }
+
+            else if List.member normalized [ "debug", "info", "notice", "warn", "error", "critical" ] then
+                Ok { command = "EVENT", params = [ "SEVERITY", normalized ], summary = "Show category events at " ++ normalized ++ " severity and above.", destructive = False }
+
+            else
+                Err [ "Pick a severity floor: debug, info, notice, warn, error, or critical." ]
+
+        EventClear ->
+            Ok { command = "EVENT", params = [ "CLEAR" ], summary = "Clear every Event Spine subscription on this session.", destructive = False }
+
         ObserveWatch { mask, actions } ->
             case normalizeMask mask of
                 Nothing ->
@@ -596,6 +622,15 @@ parseOperSlash name args =
                 "remove" :: category :: _ ->
                     Just (EventUnsubscribe category)
 
+                "severity" :: floor :: _ ->
+                    Just (EventSeverity floor)
+
+                "severity" :: [] ->
+                    Just (EventSeverity "")
+
+                "clear" :: _ ->
+                    Just EventClear
+
                 _ ->
                     Just EventList
 
@@ -689,6 +724,7 @@ type EventRedispatch
     = EventIgnored
     | EventAsMedia { params : List String }
     | EventAsWebAuthn { params : List String }
+    | EventAsOper { category : String, severity : Maybe String, body : String }
 
 
 foldEventLine : Wire.IrcMessage -> EventRedispatch
@@ -713,7 +749,115 @@ foldEventLine message =
                 EventAsWebAuthn { params = List.drop 1 message.params }
 
             _ ->
+                operEvent message
+
+
+{-| A live category/IRCX/OBSERVE body as a bounded oper notice. The
+structured `onyx_server.io/category` tag wins; otherwise the leading
+body token must name a known category or IRCX plane. -}
+operEvent : Wire.IrcMessage -> EventRedispatch
+operEvent message =
+    let
+        tagCategory =
+            Dict.get "onyx_server.io/category" message.tags
+                |> Maybe.map String.toUpper
+
+        leadToken =
+            message.params
+                |> List.drop 1
+                |> List.head
+                |> Maybe.map String.toUpper
+                |> Maybe.withDefault ""
+
+        knownLead =
+            List.member leadToken operEventCategories
+                || List.member leadToken [ "CHANNEL", "MEMBER", "USER", "OBSERVE", "BROADCAST" ]
+
+        category =
+            case tagCategory of
+                Just tagged ->
+                    if String.isEmpty tagged then
+                        Nothing
+
+                    else
+                        Just tagged
+
+                Nothing ->
+                    if knownLead then
+                        Just leadToken
+
+                    else
+                        Nothing
+
+        body =
+            String.left 512 (String.trim (String.join " " (List.drop 1 message.params)))
+    in
+    case category of
+        Just known ->
+            if String.isEmpty body then
                 EventIgnored
+
+            else
+                EventAsOper
+                    { category = known
+                    , severity = Dict.get "onyx_server.io/severity" message.tags
+                    , body = body
+                    }
+
+        Nothing ->
+            EventIgnored
+
+
+{-| EVENT subscription numerics (806–810, 821–823, 825) as one bounded
+human line for the server log / Advanced panel. `Nothing` for any other
+command. The trailing params after the recipient carry the detail. -}
+foldEventNumeric : Wire.IrcMessage -> Maybe String
+foldEventNumeric message =
+    let
+        label =
+            case message.command of
+                "806" ->
+                    Just "Event subscription added"
+
+                "807" ->
+                    Just "Event subscription removed"
+
+                "808" ->
+                    Just "Event subscriptions"
+
+                "809" ->
+                    Just "Event subscription"
+
+                "810" ->
+                    Just "End of event subscriptions"
+
+                "821" ->
+                    Just "Already subscribed to event"
+
+                "822" ->
+                    Just "Not subscribed to event"
+
+                "823" ->
+                    Just "Unknown event type"
+
+                "825" ->
+                    Just "Event subject mask updated"
+
+                _ ->
+                    Nothing
+
+        detail =
+            String.left 512 (String.trim (String.join " " (List.drop 1 message.params)))
+    in
+    Maybe.map
+        (\name ->
+            if String.isEmpty detail then
+                name ++ "."
+
+            else
+                name ++ ": " ++ detail
+        )
+        label
 
 
 paramAt : Int -> List String -> String

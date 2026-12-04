@@ -1,4 +1,4 @@
-module View.Thread exposing (ephemeralPolicyNotice, facepileRow, messageMenuLayer, reactionPickerLayer, retentionScopeNotice, thread, topicTools)
+module View.Thread exposing (ephemeralPolicyNotice, facepileRow, messageMenuLayer, reactionPickerLayer, retentionScopeNotice, thread, topicTools, unreadJump)
 
 {-| Message thread: welcome / empty / live states for the active
 channel, newest last.
@@ -13,8 +13,11 @@ import Facepile
 import Topic
 import Html exposing (Html, a, article, audio, button, div, h2, h3, img, input, label, li, p, section, small, span, strong, text, time, video)
 import Html.Keyed as Keyed
+import Html.Lazy as Lazy
 import Html.Attributes exposing (attribute, class, classList, controls, datetime, disabled, for, href, id, placeholder, preload, rel, src, style, tabindex, target, type_, value)
 import Html.Events exposing (on, onClick, onInput, onSubmit)
+import Ircx
+import MessageWindow
 import Json.Decode as Decode
 import Set exposing (Set)
 import Prefs
@@ -48,6 +51,39 @@ threadChildKey target slot messageId =
         ++ slot
         ++ ":"
         ++ String.fromInt messageId
+
+
+unreadJump : Model -> Html Msg
+unreadJump model =
+    let
+        activeUnread =
+            model.activeChannel
+                |> Maybe.andThen
+                    (\target ->
+                        let
+                            key =
+                                App.ircCaseKey model target
+                        in
+                        Dict.get key model.channels
+                            |> Maybe.map (\channel -> not (List.isEmpty channel.messages) && Dict.member key model.viewUnreadDividerId)
+                    )
+    in
+    if activeUnread == Just True then
+        div [ class "onyx-unread-jump-wrap" ]
+            [ button
+                [ type_ "button"
+                , class "onyx-unread-jump"
+                , attribute "data-testid" "unread-jump"
+                , attribute "aria-label" "Jump to new messages"
+                , onClick App.ThreadJumpUnread
+                ]
+                [ span [ class "onyx-icon", attribute "data-icon" "up", attribute "aria-hidden" "true" ] []
+                , text "New messages"
+                ]
+            ]
+
+    else
+        text ""
 
 
 thread : Model -> Html Msg
@@ -86,16 +122,14 @@ thread model =
                                 conversationKey =
                                     String.toLower channel.name
 
-                                chronological =
-                                    App.threadVisibleRows model channel
+                                newestFirst =
+                                    App.threadNewestVisibleRows model channel
 
                                 win =
-                                    App.threadWindowForRows model chronological
+                                    App.threadWindowForNewestRows model newestFirst
 
-                                rows =
-                                    chronological
-                                        |> List.drop win.start
-                                        |> List.take win.rendered
+                                { rows, predecessor } =
+                                    MessageWindow.sliceNewest win newestFirst
 
                                 dividerId =
                                     Dict.get (App.ircCaseKey model channel.name) model.viewUnreadDividerId
@@ -104,33 +138,19 @@ thread model =
                                     App.threadParentIds channel.messages
 
                                 dayLabels =
-                                    dayDividerLabels model chronological win.start win.rendered
+                                    dayDividerLabels model predecessor rows
+
+                                searchId =
+                                    App.searchActiveId model
+
+                                ( topicFilters, topicForum ) =
+                                    topicNavigation model channel
                             in
                             div [ class "onyx-transcript" ]
                                 [ skipToComposer
-                                , case dividerId of
-                                    Just _ ->
-                                        -- A sticky pill over the transcript (the
-                                        -- tools that used to sit here live in the
-                                        -- room header's details panel).
-                                        div [ class "onyx-unread-jump-wrap" ]
-                                            [ button
-                                                [ type_ "button"
-                                                , class "onyx-unread-jump"
-                                                , attribute "data-testid" "unread-jump"
-                                                , attribute "aria-label" "Jump to new messages"
-                                                , onClick App.ThreadJumpUnread
-                                                ]
-                                                [ span [ class "onyx-icon", attribute "data-icon" "up", attribute "aria-hidden" "true" ] []
-                                                , text "New messages"
-                                                ]
-                                            ]
-
-                                    Nothing ->
-                                        text ""
-                                , topicFilterBar model channel
-                                , forumCards model channel
-                                , if List.isEmpty chronological then
+                                , topicFilters
+                                , topicForum
+                                , if List.isEmpty newestFirst then
                                     p [ class "onyx-filter-empty", attribute "role" "status" ]
                                         [ text "No messages match this view. Show all topics or expand hidden senders to continue." ]
                                   else
@@ -152,7 +172,7 @@ thread model =
 
                                   else if App.isHistoryExhausted model channel.name then
                                     div [ class "onyx-intro", attribute "data-testid" "channel-intro" ]
-                                        [ p [ class "onyx-intro-text" ] [ text ("This is the very beginning of " ++ channel.name ++ ".") ]
+                                        [ p [ class "onyx-intro-text" ] [ text "No earlier messages to show." ]
                                         ]
 
                                   else
@@ -162,7 +182,7 @@ thread model =
                                         (\( ( prev, m ), label ) ->
                                             dividersAbove conversationKey dividerId label m
                                                 ++ [ ( threadChildKey conversationKey "message" m.id
-                                                     , messageRow model channel.name prev parents m
+                                                     , messageRow model channel.name searchId prev parents m
                                                      )
                                                    ]
                                         )
@@ -245,10 +265,7 @@ incomingAnnouncement model =
             ""
 
         Just channel ->
-            -- `channel.messages` is newest-first; the visible rows are
-            -- chronological and already drop topic-filtered and
-            -- collapsed rows, so the newest row on screen is their last.
-            case App.threadVisibleRows model channel |> List.reverse |> List.head of
+            case List.head (App.threadNewestVisibleRows model channel) of
                 Nothing ->
                     ""
 
@@ -359,7 +376,7 @@ ephemeralPolicyNotice model conversationId =
     else
         let
             value =
-                Dict.get (String.toLower conversationId) model.props.channelProps
+                Dict.get (Ircx.channelPropertyKey conversationId) model.props.channelProps
                     |> Maybe.andThen (Dict.get "EPHEMERAL")
         in
         case value of
@@ -611,12 +628,17 @@ member card; the popover chrome stays a narrowing).
 -}
 facepileRow : App.Channel -> Html Msg
 facepileRow channel =
+    Lazy.lazy2 renderFacepile channel.name channel.members
+
+
+renderFacepile : String -> Dict.Dict String App.Member -> Html Msg
+renderFacepile room members =
     let
         pile =
             Facepile.buildFacepile
                 (List.map
                     (\m -> { nick = m.nick, modes = m.modes, away = m.away, lastActiveAt = Nothing })
-                    (Dict.values channel.members)
+                    (Dict.values members)
                 )
                 Nothing
     in
@@ -629,7 +651,7 @@ facepileRow channel =
             , attribute "role" "group"
             , attribute "aria-label" (Facepile.groupLabel pile.total)
             ]
-            (List.map (facepileFace channel.name) pile.entries
+            (List.map (facepileFace room) pile.entries
                 ++ (if pile.overflow > 0 then
                         [ span
                             [ class "onyx-facepile-overflow"
@@ -652,32 +674,42 @@ selected label, selection through the validated
 `ChannelTopicSelect`; shown only with the topic tools
 preference and at least one labelled row).
 -}
-topicFilterBar : Model -> App.Channel -> Html Msg
-topicFilterBar model channel =
-    let
-        topics =
-            Topic.listTopics (chronologicalTopicRows channel)
-
-        active =
-            App.activeChannelTopic model channel.name
-
-        counts =
-            topicUnreadFor model channel
-    in
-    if not model.prefs.topicTools || List.isEmpty topics then
-        text ""
+topicNavigation : Model -> App.Channel -> ( Html Msg, Html Msg )
+topicNavigation model channel =
+    if not model.prefs.topicTools then
+        ( text "", text "" )
 
     else
-        div [ class "topic-filter-bar", attribute "role" "group", attribute "aria-label" "Topic filters" ]
-            (button
-                [ type_ "button"
-                , classList [ ( "topic-chip", True ), ( "topic-chip--all", True ), ( "is-active", active == Nothing ) ]
-                , attribute "aria-pressed" (boolToString (active == Nothing))
-                , onClick (App.ChannelTopicSelect { channel = channel.name, topic = Nothing })
-                ]
-                [ text "All" ]
-                :: List.map (topicChip channel.name active counts) topics
-            )
+        case Topic.summarizeTopics (chronologicalTopicRows channel) of
+            [] ->
+                ( text "", text "" )
+
+            summaries ->
+                let
+                    counts =
+                        topicUnreadFor model channel
+                in
+                ( topicFilterBar model channel (List.map .topic summaries) counts
+                , forumCards model channel summaries counts
+                )
+
+
+topicFilterBar : Model -> App.Channel -> List String -> Dict.Dict String Int -> Html Msg
+topicFilterBar model channel topics counts =
+    let
+        active =
+            App.activeChannelTopic model channel.name
+    in
+    div [ class "topic-filter-bar", attribute "role" "group", attribute "aria-label" "Topic filters" ]
+        (button
+            [ type_ "button"
+            , classList [ ( "topic-chip", True ), ( "topic-chip--all", True ), ( "is-active", active == Nothing ) ]
+            , attribute "aria-pressed" (boolToString (active == Nothing))
+            , onClick (App.ChannelTopicSelect { channel = channel.name, topic = Nothing })
+            ]
+            [ text "All" ]
+            :: List.map (topicChip channel.name active counts) topics
+        )
 
 
 {-| Topic tools row (mirroring the `shell-topic-filter` block:
@@ -795,26 +827,16 @@ topicTools model channel =
 per-topic unread, latest stamp, and preview, opening through
 the validated forum select plus a per-card follow switch).
 -}
-forumCards : Model -> App.Channel -> Html Msg
-forumCards model channel =
-    let
-        forumOpen =
-            Maybe.withDefault False (Dict.get (App.ircCaseKey model channel.name) model.forumView)
-
-        summaries =
-            Topic.summarizeTopics (chronologicalTopicRows channel)
-
-        counts =
-            topicUnreadFor model channel
-    in
-    if not model.prefs.topicTools || not forumOpen || List.isEmpty summaries then
-        text ""
-
-    else
+forumCards : Model -> App.Channel -> List Topic.TopicSummary -> Dict.Dict String Int -> Html Msg
+forumCards model channel summaries counts =
+    if Dict.get (App.ircCaseKey model channel.name) model.forumView == Just True then
         section [ class "shell-topic-forum", attribute "aria-labelledby" "shell-topic-forum-title" ]
             (h3 [ id "shell-topic-forum-title", class "sr-only" ] [ text "Topic forum" ]
                 :: List.map (forumCard model channel counts) summaries
             )
+
+    else
+        text ""
 
 
 forumCard : Model -> App.Channel -> Dict.Dict String Int -> Topic.TopicSummary -> Html Msg
@@ -933,7 +955,18 @@ parity).
 -}
 chronologicalTopicRows : App.Channel -> List { topic : Maybe String, at : Int }
 chronologicalTopicRows channel =
-    List.map (\m -> { topic = topicLabelOf m, at = m.at }) (List.reverse channel.messages)
+    -- Unlabelled rows cannot contribute to topic summaries. Prepend while
+    -- traversing newest-first storage to retain first-casing parity.
+    List.foldl
+        (\message rows ->
+            if message.topic == "" then
+                rows
+
+            else
+                { topic = Just message.topic, at = message.at } :: rows
+        )
+        []
+        channel.messages
 
 
 {-| 110-char card preview clip (mirroring `clipped`). -}
@@ -1058,8 +1091,15 @@ topicUnreadFor model channel =
                 Nothing ->
                     Dict.get key model.firstUnreadId
 
-        rows =
-            List.map
+        level =
+            App.notifyLevel model channel.name
+    in
+    if boundary == Nothing || level == "none" then
+        Dict.empty
+
+    else
+        Topic.projectTopicUnread { ours = model.ourNick, notifyLevel = level }
+            (List.map
                 (\m ->
                     { id = m.id
                     , topic = m.topic
@@ -1069,11 +1109,8 @@ topicUnreadFor model channel =
                     }
                 )
                 channel.messages
-    in
-    Topic.projectTopicUnread
-        { ours = model.ourNick, notifyLevel = App.notifyLevel model channel.name }
-        rows
-        boundary
+            )
+            boundary
 
 
 {-| Topic label of a row (`Nothing` for untagged rows, mirroring
@@ -1321,53 +1358,41 @@ dayLabelFor model at =
             ++ String.fromInt (Time.toDay zone posix)
 
 
-{-| Per-row day-divider labels for the rendered window. Include the
-one preceding row when the window starts mid-feed so the first visible
-divider keeps the same day-boundary meaning as a full-feed pass.
--}
-dayDividerLabels : Model -> List App.ChatMessage -> Int -> Int -> List (Maybe String)
-dayDividerLabels model messages start rendered =
+{-| Use the preceding loaded row for the window's leading day boundary. -}
+dayDividerLabels : Model -> Maybe App.ChatMessage -> List App.ChatMessage -> List (Maybe String)
+dayDividerLabels model predecessor rows =
     let
-        safeStart =
-            max 0 start
+        minuteAt at =
+            floor (toFloat at / 60000)
 
-        hasPredecessor =
-            safeStart > 0
-
-        from =
-            if hasPredecessor then
-                safeStart - 1
-
-            else
-                0
-
-        count =
-            max 0 rendered + (if hasPredecessor then 1 else 0)
-
-        windowWithPredecessor =
-            messages
-                |> List.drop from
-                |> List.take count
-
-        step m ( prevDay, labels ) =
+        step m ( previous, labels ) =
             let
-                day =
-                    dayKeyFor model.zone m.at
+                minute =
+                    minuteAt m.at
             in
-            if prevDay == Just day then
-                ( Just day, Nothing :: labels )
+            -- Elm Time resolves zone offsets at minute granularity, so rows
+            -- from the same UTC minute share a local calendar day.
+            if Maybe.map Tuple.first previous == Just minute then
+                ( previous, Nothing :: labels )
 
             else
-                ( Just day, Just (dayLabelFor model m.at) :: labels )
+                let
+                    day =
+                        dayKeyFor model.zone m.at
 
-        windowLabels =
-            List.reverse (Tuple.second (List.foldl step ( Nothing, [] ) windowWithPredecessor))
+                    label =
+                        if Maybe.map Tuple.second previous == Just day then
+                            Nothing
+
+                        else
+                            Just (dayLabelFor model m.at)
+                in
+                ( Just ( minute, day ), label :: labels )
     in
-    if hasPredecessor then
-        List.drop 1 windowLabels
-
-    else
-        windowLabels
+    rows
+        |> List.foldl step ( Maybe.map (\m -> ( minuteAt m.at, dayKeyFor model.zone m.at )) predecessor, [] )
+        |> Tuple.second
+        |> List.reverse
 
 
 {-| System event rows render without an identity avatar
@@ -1390,47 +1415,155 @@ isContinuation prev m =
     prev.from == m.from && not (isSystemRow prev) && not (isSystemRow m) && abs (m.at - prev.at) < 5 * 60 * 1000
 
 
-messageRow : Model -> String -> Maybe App.ChatMessage -> Set Int -> App.ChatMessage -> Html Msg
-messageRow model target prev parents m =
+messageRow : Model -> String -> Maybe Int -> Maybe App.ChatMessage -> Set Int -> App.ChatMessage -> Html Msg
+messageRow model target searchId prev parents m =
     let
-        deliveryUnknown =
-            App.isDeliveryUnknown model m
+        continuation =
+            Maybe.withDefault False (Maybe.map (\previous -> isContinuation previous m) prev)
 
-        uncertainDelivery =
-            deliveryUnknown
-                || (case m.outboxId of
-                        Just oid ->
-                            List.member oid model.outboxUncertain
-
-                        Nothing ->
-                            False
-                   )
-
-        accessibleLabel =
-            App.messageAccessibleLabelFor model m ++ rowTimeLabel model m
-
-        withdrawn =
-            m.deleted || m.redacted
-
-        cont =
-            case prev of
-                Just p ->
-                    isContinuation p m
-
-                Nothing ->
-                    False
+        fromSelf =
+            m.from == model.ourNick
 
         menuOffer =
             menuMsgid model target m
+
+        menuOpen =
+            case ( model.messageMenu, menuOffer ) of
+                ( Just open, Just msgid ) ->
+                    open.msgid == msgid && String.toLower open.target == String.toLower target
+
+                _ ->
+                    False
+
+        searchCurrent =
+            searchId == Just m.id
+
+        deliveryUnknown =
+            App.isDeliveryUnknown model m
+
+        hasThread =
+            Set.member m.id parents
+
+        display =
+            App.displayBody m
+    in
+    -- Keep the keyed row a lazy node even when it gains an open menu,
+    -- search highlight, or other model-dependent presentation. Elm then
+    -- diffs the same article element and preserves its focus and anchors.
+    if m.pending || m.outboxId /= Nothing || m.edited || deliveryUnknown || searchCurrent
+        || menuOpen || hasThread || not (List.isEmpty m.reactions)
+        || String.contains "[file" display || String.contains "://" display then
+        let
+            uncertainDelivery =
+                deliveryUnknown || Maybe.withDefault False (Maybe.map (\outboxId -> List.member outboxId model.outboxUncertain) m.outboxId)
+        in
+        Lazy.lazy renderMessageRow
+            { target = target
+            , zone = model.zone
+            , clock = model.prefs.clock
+            , row = m
+            , continuation = continuation
+            , fromSelf = fromSelf
+            , menuOffer = menuOffer
+            , menuOpen = menuOpen
+            , searchCurrent = searchCurrent
+            , deliveryUnknown = deliveryUnknown
+            , uncertainDelivery = uncertainDelivery
+            , body = messageBody model m display
+            , notes = messageNotes model m deliveryUnknown uncertainDelivery
+            , boosts = boostBar model target m
+            , thread = threadIndicator target parents m
+            }
+
+    else
+        Lazy.lazy7 settledMessageRow target model.zone model.prefs.clock continuation fromSelf (menuOffer /= Nothing) m
+
+
+settledMessageRow : String -> Time.Zone -> Prefs.Clock -> Bool -> Bool -> Bool -> App.ChatMessage -> Html Msg
+settledMessageRow target zone clock continuation fromSelf offerMenu m =
+    let
+        presented =
+            Upload.extractAttachmentPresentation (App.displayBody m)
+    in
+    renderMessageRow
+        { target = target
+        , zone = zone
+        , clock = clock
+        , row = m
+        , continuation = continuation
+        , fromSelf = fromSelf
+        , menuOffer = if offerMenu then m.msgid else Nothing
+        , menuOpen = False
+        , searchCurrent = False
+        , deliveryUnknown = False
+        , uncertainDelivery = False
+        , body = messageCaption m presented.caption
+        , notes = text ""
+        , boosts = text ""
+        , thread = text ""
+        }
+
+
+type alias RowView =
+    { target : String
+    , zone : Time.Zone
+    , clock : Prefs.Clock
+    , row : App.ChatMessage
+    , continuation : Bool
+    , fromSelf : Bool
+    , menuOffer : Maybe String
+    , menuOpen : Bool
+    , searchCurrent : Bool
+    , deliveryUnknown : Bool
+    , uncertainDelivery : Bool
+    , body : List (Html Msg)
+    , notes : Html Msg
+    , boosts : Html Msg
+    , thread : Html Msg
+    }
+
+
+renderMessageRow : RowView -> Html Msg
+renderMessageRow view =
+    let
+        m =
+            view.row
+
+        target =
+            view.target
+
+        clockText =
+            if m.at <= 0 then
+                ""
+
+            else
+                App.formatRowClock view.zone view.clock m.at
+
+        clockLabel =
+            if m.at <= 0 then
+                ""
+
+            else
+                ", " ++ clockText
+
+        messageLabel =
+            if view.deliveryUnknown then
+                "Delivery outcome unknown. " ++ App.messageAccessibleLabel { m | pending = False }
+
+            else
+                App.messageAccessibleLabel m
+
+        withdrawn =
+            m.deleted || m.redacted
     in
     if isSystemRow m then
         li
-            [ class "onyx-system"
+            [ classList [ ( "onyx-system", True ), ( "onyx-message-search-current", view.searchCurrent ) ]
             , attribute "data-event" m.msgType
             , attribute "data-message-id" (String.fromInt m.id)
             , attribute "role" "article"
             , attribute "tabindex" "-1"
-            , attribute "aria-label" (m.body ++ rowTimeLabel model m)
+            , attribute "aria-label" (m.body ++ clockLabel)
             ]
             [ text m.body ]
 
@@ -1438,23 +1571,23 @@ messageRow model target prev parents m =
         li
             [ classList
                 [ ( "onyx-message", True )
-                , ( "onyx-continuation", cont )
+                , ( "onyx-continuation", view.continuation )
                 , ( "onyx-whisper", m.whisper )
                 , ( "onyx-locked", App.messageLocked m )
                 , ( "onyx-pending", m.outboxId /= Nothing || m.pending )
-                , ( "onyx-uncertain", uncertainDelivery )
-                , ( "onyx-message-search-current", App.searchActiveId model == Just m.id )
+                , ( "onyx-uncertain", view.uncertainDelivery )
+                , ( "onyx-message-search-current", view.searchCurrent )
                 , ( "onyx-mention", m.highlight && not withdrawn )
                 , ( "onyx-withdrawn", withdrawn )
                 ]
             , attribute "data-message-id" (String.fromInt m.id)
             , attribute "role" "article"
             , tabindex -1
-            , attribute "aria-label" accessibleLabel
+            , attribute "aria-label" (messageLabel ++ clockLabel)
             , -- Long-press (touch) or right-click opens the same menu the
               -- ⋯ trigger does: the list owns one delegated handler
               -- (`rowMenuDecoder`) that reads this marker.
-              case menuOffer of
+              case view.menuOffer of
                 Just msgid ->
                     attribute "data-menu-msgid" msgid
 
@@ -1464,10 +1597,10 @@ messageRow model target prev parents m =
             [ -- A flat row (no wrapper elements; the grid in convo.css
               -- places the avatar or the continuation time in the
               -- gutter): a transcript can hold a thousand of these.
-              if cont then
+              if view.continuation then
                 -- Continuations show their time in the gutter on
                 -- hover/focus only.
-                rowTime "onyx-ts onyx-gutter-ts" model m
+                rowTime "onyx-ts onyx-gutter-ts" m.at clockText
 
               else
                 div
@@ -1477,7 +1610,7 @@ messageRow model target prev parents m =
                     ]
                     [ Avatar.view
                         { name = m.from
-                        , owner = m.from == model.ourNick
+                        , owner = view.fromSelf
                         , size = Avatar.Sm
                         , extraClass = ""
                         , hidden = True
@@ -1485,8 +1618,8 @@ messageRow model target prev parents m =
                     ]
             , -- Floated to the row's top-right (before the text, so the
               -- text flows beside it); shown on hover/focus.
-              messageMenuButton model target menuOffer m
-            , if cont then
+              messageMenuButton target view.menuOffer view.menuOpen m
+            , if view.continuation then
                 text ""
 
               else
@@ -1509,100 +1642,87 @@ messageRow model target prev parents m =
                                 , attribute "title" (App.audienceTitle m.audience)
                                 ]
                                 [ text (App.audienceLabel m.audience) ]
-                    , rowTime "onyx-ts" model m
+                    , rowTime "onyx-ts" m.at clockText
                     ]
-            , span [ class "onyx-body" ] (messageBody model m)
-            , -- Delivery and edit notes sit beside the body (never inside
-              -- it, so the body's text stays exactly the message).
-              if deliveryUnknown || m.outboxId /= Nothing || m.pending || (m.edited && not withdrawn) then
-                span [ class "onyx-row-notes" ]
-                    [ if deliveryUnknown then
-                        span [ class "onyx-pending-note" ] [ text " · Delivery outcome unknown" ]
-
-                      else if m.outboxId == Nothing && not m.pending then
-                        text ""
-
-                      else if uncertainDelivery then
-                        span [ class "onyx-pending-note" ] [ text " · delivery uncertain" ]
-
-                      else
-                        span [ class "onyx-pending-note" ] [ text " · queued" ]
-                    , if m.edited && not withdrawn then
-                        span [ class "onyx-edited", attribute "title" (editTitle model m) ] [ text " · edited" ]
-
-                      else
-                        text ""
-                    ]
-
-              else
-                text ""
-            , boostBar model target m
-            , threadIndicator target parents m
+            , span [ class "onyx-body" ] view.body
+            , view.notes
+            , view.boosts
+            , view.thread
             ]
 
 
-{-| The row clock for the accessible row label (the visible `time`
-stays decorative, so it is not read twice). -}
-rowTimeLabel : Model -> App.ChatMessage -> String
-rowTimeLabel model m =
-    if m.at <= 0 then
-        ""
+messageNotes : Model -> App.ChatMessage -> Bool -> Bool -> Html Msg
+messageNotes model m deliveryUnknown uncertainDelivery =
+    let
+        withdrawn =
+            m.deleted || m.redacted
+    in
+    if deliveryUnknown || m.outboxId /= Nothing || m.pending || (m.edited && not withdrawn) then
+        span [ class "onyx-row-notes" ]
+            [ if deliveryUnknown then
+                span [ class "onyx-pending-note" ] [ text " · Delivery outcome unknown" ]
+
+              else if m.outboxId == Nothing && not m.pending then
+                text ""
+
+              else if uncertainDelivery then
+                span [ class "onyx-pending-note" ] [ text " · delivery uncertain" ]
+
+              else
+                span [ class "onyx-pending-note" ] [ text " · queued" ]
+            , if m.edited && not withdrawn then
+                span [ class "onyx-edited", attribute "title" (editTitle model m) ] [ text " · edited" ]
+
+              else
+                text ""
+            ]
 
     else
-        ", " ++ App.formatRowClock model.zone model.prefs.clock m.at
+        text ""
 
 
-rowTime : String -> Model -> App.ChatMessage -> Html Msg
-rowTime classes model m =
-    if m.at <= 0 then
+rowTime : String -> Int -> String -> Html Msg
+rowTime classes at clockText =
+    if at <= 0 then
         text ""
 
     else
-        time [ class classes, datetime (App.millisToIso (toFloat m.at)), attribute "aria-hidden" "true" ]
-            [ text (App.formatRowClock model.zone model.prefs.clock m.at) ]
+        time [ class classes, datetime (App.millisToIso (toFloat at)), attribute "aria-hidden" "true" ]
+            [ text clockText ]
 
 
 {-| Per-message actions entry (mirrors the message menu trigger:
 offered only for rows with a server msgid, and only when at least
 one menu action applies; the Elm shell uses text buttons where the
 oracle uses icon buttons, with the same accessible names). -}
-messageMenuButton : Model -> String -> Maybe String -> App.ChatMessage -> Html Msg
-messageMenuButton model target offered m =
+messageMenuButton : String -> Maybe String -> Bool -> App.ChatMessage -> Html Msg
+messageMenuButton target offered isOpen m =
     case offered of
         Nothing ->
             text ""
 
         Just msgid ->
-                let
-                    isOpen =
-                        case model.messageMenu of
-                            Just open ->
-                                String.toLower open.target == String.toLower target && open.msgid == msgid
+            button
+                [ type_ "button"
+                , class "onyx-msg-menu-trigger"
+                , id (App.menuTriggerId msgid)
+                , attribute "aria-haspopup" "menu"
+                , attribute "aria-label" ("Message actions for message from " ++ m.from)
+                , attribute "aria-expanded"
+                    (if isOpen then
+                        "true"
 
-                            Nothing ->
-                                False
-                in
-                button
-                    [ type_ "button"
-                    , class "onyx-msg-menu-trigger"
-                    , id (App.menuTriggerId msgid)
-                    , attribute "aria-haspopup" "menu"
-                    , attribute "aria-label" ("Message actions for message from " ++ m.from)
-                    , attribute "aria-expanded"
-                        (if isOpen then
-                            "true"
-
-                         else
-                            "false"
-                        )
-                    , on "click"
-                        (Decode.map2
-                            (\x y -> App.MessageMenuOpenAt { target = target, msgid = msgid, x = x, y = y })
-                            (Decode.oneOf [ Decode.field "clientX" Decode.float, Decode.succeed 0 ])
-                            (Decode.oneOf [ Decode.field "clientY" Decode.float, Decode.succeed 0 ])
-                        )
-                    ]
-                    [ text "⋯" ]
+                     else
+                        "false"
+                    )
+                , on "click"
+                    (Decode.map2
+                        (\x y -> App.MessageMenuOpenAt { target = target, msgid = msgid, x = x, y = y })
+                        (Decode.oneOf [ Decode.field "clientX" Decode.float, Decode.succeed 0 ])
+                        (Decode.oneOf [ Decode.field "clientY" Decode.float, Decode.succeed 0 ])
+                    )
+                ]
+                [ span [ class "onyx-icon", attribute "data-icon" "more", attribute "aria-hidden" "true" ] [] ]
 
 
 {-| One delegated long-press/right-click handler for the whole list
@@ -1639,7 +1759,7 @@ menuMsgid model target m =
             Nothing
 
         Just msgid ->
-            if menuHasActions model target (App.capabilities (menuInput model target m)) || App.isChannelName model target then
+            if App.isChannelName model target || menuHasActions model target (App.capabilities (menuInput model target m)) then
                 Just msgid
 
             else
@@ -2393,23 +2513,26 @@ passes, everything else renders a `FileChip` link with
 `target=_blank`, so no `javascript:` href can reach the DOM),
 plus one inline-media unfurl per direct image/video/audio URL,
 plus the first-link OG preview card when fetched. -}
-messageBody : Model -> App.ChatMessage -> List (Html Msg)
-messageBody model m =
+messageBody : Model -> App.ChatMessage -> String -> List (Html Msg)
+messageBody model m display =
     let
         presented =
-            Upload.extractAttachmentPresentation (App.displayBody m)
+            Upload.extractAttachmentPresentation display
     in
-    (case m.replyTo of
-        Just ref ->
-            [ replyContext ref ]
-
-        Nothing ->
-            []
-    )
-        ++ [ text presented.caption ]
+    messageCaption m presented.caption
         ++ List.map (attachmentCard model m) presented.attachments
         ++ mediaUnfurls model m presented
-        ++ [ previewCard model m (App.displayBody m) ]
+        ++ [ previewCard model m display ]
+
+
+messageCaption : App.ChatMessage -> String -> List (Html Msg)
+messageCaption m caption =
+    case m.replyTo of
+        Just ref ->
+            [ replyContext ref, text caption ]
+
+        Nothing ->
+            [ text caption ]
 
 
 {-| Reply context line (mirrors the oracle `shell-msg-reply` block:
@@ -2618,6 +2741,7 @@ mediaPlayer kind name href =
                 , controls True
                 , preload "none"
                 , class "shell-msg-media-video"
+                , attribute "playsinline" ""
                 , attribute "aria-label" (named "Attached video")
                 , attribute "loading" "lazy"
                 , on "error" failed

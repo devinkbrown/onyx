@@ -198,7 +198,6 @@
 .onyx-home { min-width: 0; min-height: 0; overflow-y: auto; }
 .onyx-home-inner { max-width: 40rem; margin: 0 auto; padding: clamp(24px, 5vw, 56px) 20px; }
 .onyx-home-inner h2 { margin: 0 0 8px; font-family: Georgia, "Times New Roman", serif; font-size: 26px; font-weight: 400; }
-.onyx-home-lede { margin: 0 0 20px; color: var(--onyx-dim); line-height: 1.6; }
 .onyx-home-group { margin: 20px 0; }
 .onyx-home-group h3 { margin: 0 0 8px; color: var(--onyx-dim); font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; }
 .onyx-home-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -210,6 +209,7 @@
 .onyx-home-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .onyx-home-row-detail { flex: none; color: var(--onyx-dim); font-size: 12px; }
 .onyx-home-actions { justify-content: flex-start; }
+.onyx-home-catch-up { margin: 0 0 20px; }
 
 /* Primary navigation (desktop icon rail) */
 .onyx-primary-nav {

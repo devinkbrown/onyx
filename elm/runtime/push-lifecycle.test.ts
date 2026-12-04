@@ -57,16 +57,17 @@ afterEach(() => { vi.useRealTimers(); });
 describe('push lifecycle with a service worker that never activates', () => {
   it('settles enable after the deadline and releases the mutation lock', async () => {
     const h = harness(neverReady());
+    const waitForDeadline = () => vi.waitFor(() => {
+      expect(h.timers.some(timer => timer.ms === 1000 && !timer.cancelled)).toBe(true);
+    });
     const first = h.lifecycle.enable(intent('a'));
-    await flush();
-    expect(h.timers.some(timer => timer.ms === 1000 && !timer.cancelled)).toBe(true);
+    await waitForDeadline();
     h.fireDue();
     await expect(first).resolves.toMatchObject({ reason: 'subscription-failed' });
     const second = h.lifecycle.enable(intent('b'));
-    await flush();
+    await waitForDeadline();
     h.fireDue();
-    const result = await second;
-    expect(result.reason).not.toBe('operation-pending');
+    await expect(second).resolves.toMatchObject({ reason: 'subscription-failed' });
     h.lifecycle.dispose();
   });
 

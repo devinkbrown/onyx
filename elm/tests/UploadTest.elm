@@ -138,8 +138,8 @@ suite =
             , test "skips oversize files with the size copy" <|
                 \_ ->
                     Expect.equal
-                        { acceptIndexes = [ 1 ], error = Just "big.bin is larger than 25 MB." }
-                        (planAttachmentAccept [ { name = "big.bin", size = 30000000 }, { name = "ok.png", size = 10 } ] 0)
+                        { acceptIndexes = [ 1 ], error = Just "big.bin is larger than 10 MB." }
+                        (planAttachmentAccept [ { name = "big.bin", size = 10000001 }, { name = "ok.png", size = 10000000 } ] 0)
             , test "refuses when the five-file room is full" <|
                 \_ ->
                     Expect.equal
@@ -209,6 +209,23 @@ suite =
                     Expect.all
                         [ \_ -> Expect.equal "hello" presented.caption
                         , \_ -> Expect.equal 1 (List.length presented.attachments)
+                        ]
+                        ()
+            , test "normalizes plain captions and preserves line order around receipts" <|
+                \_ ->
+                    let
+                        plain =
+                            extractAttachmentPresentation "first\u{000D}\nsecond  \n"
+
+                        mixed =
+                            extractAttachmentPresentation "first\u{000D}\n  [file] https://cdn.example.test/one.png\n[filed] is caption text\n[file] https://cdn.example.test/two.png\nlast  "
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal { caption = "first\nsecond", attachments = [] } plain
+                        , \_ -> Expect.equal "first\n[filed] is caption text\nlast" mixed.caption
+                        , \_ ->
+                            Expect.equal [ "https://cdn.example.test/one.png", "https://cdn.example.test/two.png" ]
+                                (List.map .url mixed.attachments)
                         ]
                         ()
             , test "sniffs photos by mime or name" <|

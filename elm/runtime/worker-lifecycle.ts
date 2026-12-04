@@ -33,6 +33,7 @@ export type ActivationResult = WorkerStatus;
 export interface WorkerLifecycleDependencies extends Pick<RuntimeFactoryContext, 'ownerSnapshot' | 'isCurrent' | 'platform'> {
   readonly currentClientRef: string;
   readonly acquireActivationLease: (input: { readonly targetBuildId: string; readonly requestId: RequestId }) => Promise<(() => void) | null>;
+  readonly onActivationCommitted?: (targetBuildId: string) => void;
   readonly timeoutMs?: number;
 }
 
@@ -76,6 +77,7 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
   requestActivation(req: ActivationIntent): Promise<ActivationResult>;
   /** Build id of a registered worker waiting to replace this page's build, if any. */
   waitingTarget(): string | null;
+  hasWaitingWorker(): boolean;
   dispose(): void;
 } {
   const serviceWorker = deps.platform.serviceWorker;
@@ -93,6 +95,8 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
   let leaseValidUntil = 0;
   let leaseTargetBuildId: string | null = null;
   let leaseWorker: ServiceWorker | null = null;
+  let leaseOwner: OwnerSnapshot | null = null;
+  let leaseAcknowledged = false;
   let leaseTimer: ReturnType<typeof setTimeout> | null = null;
   /** Every path that ends an activation lease: unfreezes the UI and sendLine. */
   const releaseActivationLease = (): void => {
@@ -101,6 +105,8 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
     const release = releaseLease;
     releaseLease = null;
     leaseJob = null; leaseId = null; leaseValidUntil = 0; leaseTargetBuildId = null; leaseWorker = null;
+    leaseOwner = null;
+    leaseAcknowledged = false;
     release?.();
   };
   const status = (req: RequestContext, kind: WorkerStatusKind, reason: WorkerReason = null, count = 0): WorkerStatus => ({
@@ -126,6 +132,7 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
       leaseId = globalThis.crypto.randomUUID();
       leaseValidUntil = Date.now() + Math.min(timeoutMs * 4, 20_000);
       leaseTargetBuildId = targetBuildId;
+      leaseOwner = generationAtStart;
       // The worker refuses an expired lease, so nothing can act on it after
       // validUntil plus one in-flight handshake; release it then even if
       // every STATUS was lost.
@@ -142,9 +149,19 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
     if (!port || !data || typeof data !== 'object' || data.schemaVersion !== SCHEMA || data.type !== STATE_REQUEST
       || typeof data.requestId !== 'string' || data.requestId.length < 16 || data.requestId.length > 128
       || typeof data.targetBuildId !== 'string' || data.targetBuildId.length > 128) { port?.close(); return; }
-    if (event.source !== registration?.waiting && event.source !== registration?.installing && event.source !== registration?.active && event.source !== serviceWorker?.controller) { port.close(); return; }
+    const source = event.source;
+    if (!source) { port.close(); return; }
+    const matchesWorker = (candidate: ServiceWorkerRegistration | null) =>
+      source === candidate?.waiting || source === candidate?.installing || source === candidate?.active || source === serviceWorker?.controller;
     void (async () => {
       try {
+        // Another tab can start activation before this tab has registered.
+        // Ask the browser which worker is registered before trusting its request.
+        if (!matchesWorker(registration)) {
+          const current = await serviceWorker?.getRegistration();
+          if (disposed || !current || !matchesWorker(current)) return;
+          registration = current;
+        }
         let leaseAcquired = await acquireLease(data.targetBuildId as string, data.requestId as RequestId);
         leaseAcquired = leaseAcquired && leaseJob === `${data.targetBuildId}:${data.requestId}`;
         if (leaseAcquired) {
@@ -158,10 +175,22 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
           : null;
         if (safeState && leaseAcquired && leaseId && leaseJob === `${data.targetBuildId}:${data.requestId}` && Date.now() < leaseValidUntil) {
           port.postMessage({ schemaVersion: SCHEMA, type: CLIENT_STATE, requestId: data.requestId, state: safeState, lease: { id: leaseId, validUntil: leaseValidUntil } });
+          leaseAcknowledged = safeState.canActivate && serviceWorker?.controller !== source;
         } else port.postMessage({ schemaVersion: SCHEMA, type: CLIENT_STATE, requestId: data.requestId, state: safeState, lease: null });
       } catch { /* fail closed: worker times out and blocks activation */ }
       finally { port.close(); }
     })();
+  };
+  const commitActivation = (): boolean => {
+    if (!leaseWorker || serviceWorker?.controller !== leaseWorker) return false;
+    const target = leaseTargetBuildId;
+    const owner = leaseOwner;
+    const acknowledged = leaseAcknowledged;
+    releaseActivationLease();
+    if (acknowledged && target && target !== build.buildId && owner && sameOwner(owner, deps.ownerSnapshot()) && deps.isCurrent(owner)) {
+      deps.onActivationCommitted?.(target);
+    }
+    return true;
   };
   const releaseOnWorkerStatus = (event: MessageEvent): void => {
     const value = event.data;
@@ -170,7 +199,10 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
       || typeof value.buildId !== 'string' || value.buildId !== leaseTargetBuildId) return;
     // The activated worker's post-activate broadcast names no job: it is the
     // leased worker reporting that it now serves this build.
-    if (value.status === 'ready' && value.requestId === undefined) { releaseActivationLease(); return; }
+    if (value.status === 'ready' && value.requestId === undefined) {
+      if (!commitActivation()) releaseActivationLease();
+      return;
+    }
     if (typeof value.requestId !== 'string' || !leaseJob || leaseJob !== `${value.targetBuildId}:${value.requestId}`
       || value.targetBuildId !== leaseTargetBuildId) return;
     if (!['blocked-by-clients', 'cancelled', 'failed', 'ready'].includes(value.status)) return;
@@ -179,8 +211,7 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
   // controllerchange fires while the new worker is still 'activating' (its
   // activate handler has not settled), and it does not fire again.
   const releaseOnControllerChange = () => {
-    if (!leaseWorker || serviceWorker?.controller !== leaseWorker || (leaseWorker.state !== 'activating' && leaseWorker.state !== 'activated')) return;
-    releaseActivationLease();
+    if (leaseWorker?.state === 'activating' || leaseWorker?.state === 'activated') commitActivation();
   };
   serviceWorker?.addEventListener('message', respondToStateRequest);
   serviceWorker?.addEventListener('message', releaseOnWorkerStatus);
@@ -309,6 +340,7 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
 
   return {
     register, reportClientState, requestActivation, waitingTarget,
+    hasWaitingWorker: () => !disposed && !!registration?.waiting,
     dispose() { if (disposed) return; disposed = true; for (const cleanup of [...pending]) cleanup(); releaseActivationLease(); serviceWorker?.removeEventListener('message', respondToStateRequest); serviceWorker?.removeEventListener('message', releaseOnWorkerStatus); serviceWorker?.removeEventListener('controllerchange', releaseOnControllerChange); localState = null; registration = null; },
   };
 }

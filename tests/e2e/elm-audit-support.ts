@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Shared helpers for the Fable audit specs.
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { createWire, WS } from './elm-audit-wire.mjs';
 import { auditPage, describeFocus } from './elm-audit-lib.mjs';
 
@@ -16,7 +16,20 @@ export function viewportWidth(page: Page) { return page.viewportSize()?.width ??
 export function collect(page: Page): Collected {
   const errors: string[] = [];
   const failedRequests: string[] = [];
-  page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
+  const { annotations } = test.info();
+  const firefox = page.context().browser()?.browserType().name() === 'firefox';
+  const preloadPermissionError = 'Permission denied to access property "length"';
+  page.on('pageerror', error => {
+    // Firefox BiDi reports this stackless error for Playwright preloads even
+    // on an empty document. Keep it in the audit report as a driver annotation.
+    if (firefox && error.message === preloadPermissionError && error.stack === `Error: ${preloadPermissionError}\nundefined`) {
+      if (!annotations.some(item => item.type === 'firefox-bidi-preload')) {
+        annotations.push({ type: 'firefox-bidi-preload', description: error.message });
+      }
+      return;
+    }
+    errors.push(`pageerror: ${error.message}`);
+  });
   page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') errors.push(`console.${message.type()}: ${message.text()}`); });
   page.on('requestfailed', request => { if (request.url().startsWith('http://127.0.0.1')) failedRequests.push(`${request.url()} ${request.failure()?.errorText}`); });
   page.on('response', response => { if (response.status() >= 400 && response.url().startsWith('http://127.0.0.1')) failedRequests.push(`${response.status()} ${response.url()}`); });
@@ -97,7 +110,9 @@ export async function openComposerTray(page: Page) {
 export async function sendMessage(page: Page, text: string) {
   const input = page.getByLabel('Message', { exact: true });
   await input.fill(text);
-  await input.press('Enter');
+  const send = page.getByRole('button', { name: 'Send message', exact: true });
+  if (test.info().project.use.hasTouch) await send.tap();
+  else await send.click();
   await expect(input).toHaveValue('');
   await expect(page.locator('.onyx-body', { hasText: text }).last()).toBeVisible();
 }

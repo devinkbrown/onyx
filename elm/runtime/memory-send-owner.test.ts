@@ -34,13 +34,20 @@ function fixture(overrides: Partial<Parameters<typeof createMemorySendOwner>[0]>
 }
 
 describe('volatile plaintext send owner', () => {
+  it('keeps an unconfirmed batch in memory without replaying it', async () => {
+    const f = fixture({ prepareLivePlan: async () => ({ ...plan, serverOutcomeUnavailable: true }) });
+    const batch = intent({ body: new TextEncoder().encode('one\ntwo') });
+    expect(await f.service.submit({ context, intent: batch })).toMatchObject({ status: 'delivery-unknown', reason: 'server-outcome-unavailable' });
+    expect(await f.service.submit({ context, intent: batch })).toMatchObject({ status: 'delivery-unknown' });
+    expect(f.calls()).toBe(1);
+  });
   it('deduplicates full intents and never resubmits an admitted guest message', async () => {
     const f = fixture(); const first = await f.service.submit({ context, intent: intent() });
     const duplicate = await f.service.submit({ context, intent: intent() });
     expect(first.status).toBe('transport-admitted');
     expect(duplicate.status).toBe('transport-admitted');
     expect(f.calls()).toBe(1);
-    expect(await f.service.reconcileAccepted({ context, recordId: first.recordId, proofRef: Symbol('proof') })).toMatchObject({ status: 'server-accepted' });
+    expect(await f.service.reconcileSendOutcome({ context, recordId: first.recordId, proofRef: Symbol('proof') })).toMatchObject({ status: 'server-accepted' });
     expect(f.service.inspect(context)).toHaveLength(1);
   });
 
@@ -120,7 +127,7 @@ describe('volatile plaintext send owner', () => {
     service = createMemorySendOwner({ ownerSnapshot: () => owner, isCurrent: () => true, isRegistered: () => true,
       policySnapshot: () => policy, prepareLivePlan: async () => plan, validatePreparedPlan: () => true,
       sendLineGroup: ({ context: attempt, recordId }) => {
-        void service.reconcileAccepted({ context: attempt, recordId, proofRef: Symbol('real-registered-proof') });
+        void service.reconcileSendOutcome({ context: attempt, recordId, proofRef: Symbol('real-registered-proof') });
         return [{ kind: 'transport-admitted' }];
       }, verifyAcceptanceProof: () => true, onObservation: () => undefined, now: () => 10 });
     const result = await service.submit({ context, intent: intent() });

@@ -32,7 +32,7 @@ node tools/serve-dir.mjs /tmp/onyx-site 8080     # http://127.0.0.1:8080/app/
 | `pnpm test` | Root Vitest (`src/**`, `tools/**`). |
 | `pnpm test:elm-runtime` | Runtime Vitest (`elm/vitest.runtime.config.ts`). |
 | `pnpm test:e2e:elm` | Playwright mock-socket suite on Chromium (builds into `/tmp/onyx-elm-e2e`). |
-| `pnpm test:e2e:elm:audit` | 628-check UI audit across six Chromium projects (optional Firefox). |
+| `pnpm test:e2e:elm:audit` | Desktop and phone UI audit across Chromium profiles, with optional Firefox and WebKit projects. |
 | `pnpm check:server-contract` / `check:server-contract-v2` | Compare client contract JSON with a sibling `../onyx-server` checkout. |
 | `pnpm desktop:*` | Native desktop host; see [`docs/desktop-host.md`](docs/desktop-host.md). |
 
@@ -70,7 +70,8 @@ Also run, when relevant:
 - **Runtime (`elm/runtime/*.test.ts`):** Vitest node, DOM and worker projects
   with fake IndexedDB and WebCrypto.
 - **Playwright (`tests/e2e/`):** the mock suite and audit answer the page's
-  WebSocket with `page.routeWebSocket`. Nothing reaches the live network.
+  WebSocket with local IRC fixtures. The browser setup and commands are in
+  [testing and release](docs/testing-and-release.md#ui-audit).
 - **Labs (`elm/tools/lab/`):** a real local Onyx Server binary. Never test
   against production servers.
 

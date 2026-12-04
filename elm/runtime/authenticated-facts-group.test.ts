@@ -63,6 +63,14 @@ describe('authenticated facts against real Onyx Server wire shapes', () => {
     // The setter's own PROP write is answered with 818/819 only.
     await h.server('818 Alice #room encryption-policy required');
     expect(propQueries()).toBe(before + 1);
+    for (const tag of ['@label=policy-delete', '@batch=policy-delete']) {
+      await h.service.ingest({
+        physicalContext: h.owner,
+        sourceKind: 'server',
+        line: `${tag} ${S} 819 Alice #room :End of properties`,
+      });
+      expect(h.service.policySnapshot(h.owner, '#room')).toMatchObject({ complete: false });
+    }
     await h.server('818 Alice #room encryption-policy required');
     await h.server('819 Alice #room :end');
     expect(h.service.policySnapshot(h.owner, '#room')).toMatchObject({ encryption: 'required', complete: true });

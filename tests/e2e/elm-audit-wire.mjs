@@ -13,6 +13,7 @@
 //   manyRooms     join 40 extra rooms (long lists)
 //   noHistory     do not replay the #root transcript
 //   hugeRoot      500 messages in #root
+//   archivedSearch  advertise search and let the test return its own batches
 export const WS = 'wss://fable-audit.test/ws';
 
 // A 60-character unbroken nick: profile panels must wrap it, never overflow.
@@ -110,7 +111,7 @@ function wire(socket, options, sent, bind, api) {
     const bare = line.replace(/^@\S+ /, '');
     const [cmd, ...rest] = bare.split(' ');
     const upper = (cmd || '').toUpperCase();
-    if (upper === 'CAP' && rest[0] === 'LS') send(':onyx.test CAP * LS :server-time message-tags echo-message draft/react draft/reply batch chathistory sasl=PLAIN,SCRAM-SHA-256 account-notify away-notify');
+    if (upper === 'CAP' && rest[0] === 'LS') send(':onyx.test CAP * LS :server-time message-tags echo-message draft/react draft/reply batch chathistory sasl=PLAIN,SCRAM-SHA-256 account-notify away-notify' + (options.archivedSearch ? ' draft/search' : '') + (options.labeledSends ? ' labeled-response standard-replies' : ''));
     else if (upper === 'CAP' && rest[0] === 'REQ') send(`:onyx.test CAP * ACK :${rest.slice(1).join(' ').replace(/^:/, '')}`);
     else if (upper === 'NICK') {
       const next = rest[0].replace(/^:/, '');
@@ -172,6 +173,9 @@ function wire(socket, options, sent, bind, api) {
       const host = who === LONG_NICK ? `${'h'.repeat(60)}.example` : 'host.example';
       send(`:onyx.test 311 ${nick} ${who} ~${who} ${host} * :${realname}`, `:onyx.test 312 ${nick} ${who} onyx.test :Onyx`, `:onyx.test 319 ${nick} ${who} :@#root #lounge`, `:onyx.test 317 ${nick} ${who} 120 1700000000 :seconds idle, signon time`, `:onyx.test 318 ${nick} ${who} :End of /WHOIS list`);
     } else if (upper === 'PING') send(`:onyx.test PONG onyx.test :${rest.join(' ').replace(/^:/, '')}`);
+    else if (upper === 'CHATHISTORY' && options.archivedSearch) {
+      if (rest[0] === 'LATEST') send(`:onyx.test BATCH +latest draft/chathistory ${rest[1]}`, ':onyx.test BATCH -latest');
+    }
     else if (upper === 'CHATHISTORY') { if (!api.historyFailed) { api.historyFailed = true; send(`:onyx.test FAIL CHATHISTORY NEED_REGISTRATION :You must negotiate the draft/chathistory capability first`); } }
     else if (upper === 'AUTHENTICATE') send(`:onyx.test 904 ${nick} :SASL authentication failed`);
     else if (upper === 'IDENTIFY' || upper === 'REGISTER' || upper === 'ACCOUNT' || upper === 'SESSION') send(`:onyx.test FAIL ${upper} ACCOUNT_REQUIRED :Accounts are unavailable on this test node`);

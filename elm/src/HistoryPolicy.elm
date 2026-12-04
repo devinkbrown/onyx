@@ -5,13 +5,12 @@ module HistoryPolicy exposing
     , parseHistoryPolicy
     )
 
-{-| IRCX `history-policy` channel prop helpers — Elm port of
-`src/lib/irc/historyPolicy.ts`.
+{-| IRCX `history-policy` channel property helpers.
 
-Server values: `public` (anyone who can open CHATHISTORY may read;
-default), `members` (members only), `opers` (ops/network opers only).
+Server values: `public` (normal history visibility), `members` (room
+members and network operators), `opers` (network operators only).
 
-Fail closed: unknown/empty → `Public` (matches the server default).
+Absent settings use `Public`. Unrecognized stored values use `Members`.
 -}
 
 
@@ -28,18 +27,18 @@ type HistoryPolicy
 
 parseHistoryPolicy : Maybe String -> HistoryPolicy
 parseHistoryPolicy raw =
-    case String.toLower (String.trim (Maybe.withDefault "" raw)) of
-        "public" ->
+    case Maybe.map String.toLower raw of
+        Nothing ->
             Public
 
-        "members" ->
-            Members
+        Just "public" ->
+            Public
 
-        "opers" ->
+        Just "opers" ->
             Opers
 
         _ ->
-            Public
+            Members
 
 
 {-| Exact-membership check on untrusted strings (case-sensitive, no

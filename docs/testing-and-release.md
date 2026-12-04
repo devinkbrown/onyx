@@ -39,13 +39,68 @@ the happy path.
 
 ```bash
 pnpm test:e2e:elm:audit
-ONYX_FIREFOX_EXECUTABLE=/path/to/firefox pnpm test:e2e:elm:audit -- --project firefox
+ONYX_FIREFOX_EXECUTABLE=/path/to/firefox pnpm test:e2e:elm:audit \
+  --project=firefox --project=firefox-forced-colors
+pnpm exec playwright install webkit
+ONYX_AUDIT_WEBKIT=1 pnpm test:e2e:elm:audit --project=webkit-iphone-13
 ```
 
-628 checks across `chromium`, `chromium-light`, `chromium-reduced-motion`,
-`iphone-13`, `iphone-13-light` and `iphone-se` (Chromium device emulation).
-Firefox is opt-in and runs stock Firefox over WebDriver BiDi (`moz-firefox`).
-Mock-socket results aren't evidence about a real server or a real phone.
+The default audit covers Chromium desktop, light mode, reduced motion, and
+emulated iPhone and Pixel profiles. The opt-in stock Firefox projects use
+WebDriver BiDi with native dark-mode and forced-colors preferences. Firefox
+failure traces retain screenshots and actions. The audit records the known
+stackless BiDi preload error as an annotation and still checks for application
+errors and failed requests.
+
+The opt-in WebKit project runs at the iPhone 13 viewport with touch input.
+On a supported Linux host missing WebKit libraries, use
+`pnpm exec playwright install --with-deps webkit`. The project exercises
+the WebKit engine in emulation. Use the device pilot for Safari on an iPhone.
+CI runs the invite, skip-link, message actions, inbox focus, and one- and
+two-tab update journeys on this profile. The job retains the audit report
+and any failure traces.
+
+The worker update tests use OpenSSL to create a temporary loopback certificate.
+They serve the app over loopback HTTP and exercise reconnection through a TLS
+WebSocket with mock IRC replies. Use the local-server lab and physical devices
+for server and device evidence.
+
+### First room conversation on a phone
+
+Run the automated journey in the iPhone 13 and Pixel 7 Chromium profiles and
+the iPhone 13 WebKit profile. The same spec checks that a long room name keeps
+Join in view at 320 px and that a roomless invite opens the app.
+
+```bash
+ONYX_AUDIT_WEBKIT=1 pnpm test:e2e:elm:audit \
+  --project=iphone-13 --project=pixel-7 --project=webkit-iphone-13 elm-audit-invite-journey
+```
+
+For the device pilot, use iPhone Safari and Android Chrome with a few first-time
+guests and a host who can reply from a second device. Use a test room on an
+isolated Onyx deployment with trusted HTTPS and WSS. Give participants the room
+link and let them complete the first two steps without coaching.
+Configure the pilot build's node list in `elm/src/Nodes.elm` and its default
+WSS URL in `elm/index.html` for that deployment before building.
+
+1. Open the invite from a messaging app, pick a name, join, and send a greeting.
+   The host should receive it once. The guest should see delivery settle and
+   receive the host's reply.
+2. Type a second message without sending it. Background the browser, switch on
+   airplane mode, and have the host send another message. Restore the network
+   and return to the same tab. Check the room, visible draft, connection state,
+   and where the first unread message appears. If Onyx asks to reuse a draft
+   from the earlier guest session, try the confirmation and verify that the
+   draft remains editable until the guest sends it.
+3. Close the tab and revisit the room link in the same browser. Check that
+   messages available from server history appear once and in order. If testing
+   an app update, repeat the return across a test deployment and record the
+   build served before and after. Guest drafts are kept in the open tab.
+
+For each run, record the phone, OS and browser version, client and server build,
+time from tapping the invite to seeing the reply, any hesitation or guidance
+needed, and the observed draft, delivery and unread behavior. Capture the
+screen at the first failure and use test messages for the transcript.
 
 Screenshots for review:
 

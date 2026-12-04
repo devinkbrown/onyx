@@ -25,6 +25,25 @@ function harness() {
 }
 
 describe('authenticated facts collector', () => {
+  it('waits for the exact server confirmation of the media signing key', async () => {
+    const { owner, sent, service } = harness();
+    const label = 'ogc1-media-device';
+    const publicKey = new Uint8Array(32).fill(0xab);
+    const sign = vi.fn(async (_transcript: Uint8Array) => new Uint8Array(64).fill(0xcd));
+    const enrolled = service.enrollMediaIdentity(owner, label, publicKey, sign);
+    await vi.waitFor(() => expect(sent).toEqual([`IDENTITY ADD ${label} ${'ab'.repeat(32)} ${'cd'.repeat(64)}`]));
+    const prefix = new TextEncoder().encode(`ONYX-ACCOUNT-IDENTITY-v1\0alice\0${label}\0`);
+    expect(sign).toHaveBeenCalledWith(Uint8Array.from([...prefix, ...publicKey]));
+    const observed = vi.fn();
+    void enrolled.then(observed);
+    await service.ingest({ physicalContext: owner, sourceKind: 'user', line: `:Mallory!u@h NOTICE Alice :IDENTITY ADDED label=${label}` });
+    await service.ingest({ physicalContext: owner, sourceKind: 'server', line: `:irc.facts.test NOTICE Other :IDENTITY ADDED label=${label}` });
+    expect(observed).not.toHaveBeenCalled();
+    await service.ingest({ physicalContext: owner, sourceKind: 'server', line: `:irc.facts.test NOTICE Alice :IDENTITY ADDED label=${label}` });
+    expect(await enrolled).toBe(true);
+    service.dispose();
+  });
+
   it('room policy facts agree with the full membership snapshot without copying the roster', () => {
     const {owner,service}=harness();
     const same=(target:string)=>{const full=service.roomMembershipFacts(owner,target);const light=service.roomPolicyFacts(owner,target);

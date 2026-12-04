@@ -121,9 +121,11 @@ import Browser.Events
 import Browser.Navigation as Nav
 import Char
 import Dict
+import Invite
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Nodes
+import Route
 import Session
 import Ids
 import RuntimeDomain
@@ -197,6 +199,12 @@ port runtimeDomainObservation : (Decode.Value -> msg) -> Sub msg
 
 
 port runtimeSendAccepted : ({ clientIntentId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int } -> msg) -> Sub msg
+
+
+port runtimeSendRejected : ({ clientIntentId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int } -> msg) -> Sub msg
+
+
+port runtimeSendUnconfirmed : ({ clientIntentId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int } -> msg) -> Sub msg
 port runtimeClientSafetyState : Encode.Value -> Cmd msg
 port runtimeNotificationNavigation : (Decode.Value -> msg) -> Sub msg
 port runtimeNotificationNavigationReceipt : Encode.Value -> Cmd msg
@@ -1176,7 +1184,26 @@ runtimeDomainObservationMessage value =
                 )
         )
         value
-        |> Result.map App.RuntimeDomainObservationReceived
+        |> Result.map
+            (\observation ->
+                if observation.domain == "anchor" then
+                    Decode.decodeValue (Decode.field "view" RuntimeDomain.acceptedReadAnchorDecoder) value
+                        |> Result.map
+                            (\anchor ->
+                                App.RuntimeReadAnchorAccepted
+                                    { ownerRef = observation.ownerRef
+                                    , accountGeneration = observation.accountGeneration
+                                    , connectionGeneration = observation.connectionGeneration
+                                    , sequence = observation.sequence
+                                    , target = anchor.target
+                                    , timestamp = anchor.timestamp
+                                    }
+                            )
+                        |> Result.withDefault App.SessionCredentialsIgnored
+
+                else
+                    App.RuntimeDomainObservationReceived observation
+            )
         |> Result.withDefault App.SessionCredentialsIgnored
 
 
@@ -1388,9 +1415,11 @@ credentialIssuanceDecoder =
 init : Decode.Value -> Url.Url -> Nav.Key -> ( Model, Cmd App.Msg )
 init rawFlags url key =
     let
+        pinnedNick =
+            decodeField "nick" Decode.string rawFlags
+
         nick =
-            Maybe.withDefault "guest"
-                (decodeField "nick" Decode.string rawFlags)
+            Maybe.withDefault "guest" pinnedNick
 
         -- `?ws=` pin (mirrors `VITE_IRC_WS`): present wins and
         -- disables probing; absent probes the registry.
@@ -1499,10 +1528,34 @@ init rawFlags url key =
 
         base =
             App.init nick url
+
+        gate =
+            ConnectGate.arm
+
+        connectGate =
+            case ( base.route, base.pendingDeepLinkJoin ) of
+                ( Route.App, Just room ) ->
+                    if Dict.get "signin" base.inviteParams == Just "1" then
+                        Just { gate | mode = ConnectGate.SignIn, room = room }
+
+                    else if pinnedNick /= Nothing then
+                        Nothing
+
+                    else
+                        Invite.parseGuestName (Dict.get "as" base.inviteParams)
+                            |> Maybe.map (\name -> { gate | name = name, room = room, submitOnConnect = True })
+
+                _ ->
+                    if pinnedNick /= Nothing then
+                        Nothing
+
+                    else
+                        Just gate
     in
     ( { app =
             { base
                 | e2eeDms = e2eeDms
+                , connectionEndpoint = Nodes.endpointIdentity wsPin
                 , navPath = url.path
                 , ignoredUsers = ignoredUsers
                 , mutedDMs = mutedDMs
@@ -1546,16 +1599,7 @@ init rawFlags url key =
                 , nowMs = Maybe.withDefault 0 (decodeField "nowMs" Decode.float rawFlags)
                 , sessionTokens = { credentials = [] }
 
-                -- v3/connect-gate: a visit without a pinned `?nick=`
-                -- meets the gate on `/app`; a pinned nick (invites,
-                -- dev, e2e) keeps the dial-straight-in path.
-                , connectGate =
-                    case decodeField "nick" Decode.string rawFlags of
-                        Just _ ->
-                            Nothing
-
-                        Nothing ->
-                            Just ConnectGate.arm
+                , connectGate = connectGate
             }
       , navKey = key
       , clientSafetyState = Nothing
@@ -2187,11 +2231,6 @@ update msg model =
         reveal mode rowId =
             threadReveal { target = Maybe.withDefault "" app.activeChannel |> String.toLower, mode = mode, rowId = rowId }
 
-        landingRow =
-            app.activeChannel
-                |> Maybe.andThen (\target -> Dict.get (App.ircCaseKey app target) app.channels)
-                |> Maybe.andThen (\channel -> List.filter (\row -> row.msgid == app.historyLanding) channel.messages |> List.head)
-
         queueAdmissionConsumedActiveDraft =
             case msg of
                 App.RuntimeDomainResultReceived result ->
@@ -2220,16 +2259,32 @@ update msg model =
             case msg of
                 App.PinnedMessageJump _ -> True
                 App.MediaIndexJump _ -> True
+                App.ServerOpenResult _ -> model.app.searchOpen && not app.searchOpen
                 _ -> False
 
+        revealLanding =
+            app.historyLanding /= Nothing && (app.historyLanding /= model.app.historyLanding || explicitLanding)
+
+        searchId =
+            if revealLanding then
+                Nothing
+            else
+                App.searchActiveId app
+
         scroll =
-            if app.historyLanding /= Nothing && (app.historyLanding /= model.app.historyLanding || explicitLanding) then
+            if revealLanding then
+                let
+                    landingRow =
+                        app.activeChannel
+                            |> Maybe.andThen (\target -> Dict.get (App.ircCaseKey app target) app.channels)
+                            |> Maybe.andThen (\channel -> List.filter (\row -> row.msgid == app.historyLanding) channel.messages |> List.head)
+                in
                 case landingRow of
                     Just row -> reveal "row" (String.fromInt row.id)
                     Nothing -> Cmd.none
 
-            else if App.searchActiveId app /= Nothing && App.searchActiveId app /= App.searchActiveId model.app then
-                reveal "row" (App.searchActiveId app |> Maybe.map String.fromInt |> Maybe.withDefault "")
+            else if searchId /= Nothing && searchId /= App.searchActiveId model.app then
+                reveal "search" (searchId |> Maybe.map String.fromInt |> Maybe.withDefault "")
 
             else
                 case msg of
@@ -2242,12 +2297,7 @@ update msg model =
                         else
                             Cmd.none
                     App.ThreadJumpUnread ->
-                        case app.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey app name) app.viewUnreadDividerId) of
-                            Just rowId ->
-                                reveal "row" (String.fromInt rowId)
-
-                            Nothing ->
-                                Cmd.none
+                        if app.forceUnreadNav then reveal "unread" "" else Cmd.none
                     App.ChannelTopicSelect _ -> reveal "latest" ""
                     App.ComposerSend ->
                         if not (String.isEmpty model.app.composer) && String.isEmpty app.composer then reveal "latest" "" else Cmd.none
@@ -2307,7 +2357,7 @@ subscriptions model =
                                 Decode.succeed App.ThreadClose
 
                             else if model.app.searchOpen then
-                                Decode.succeed App.SearchClose
+                                Decode.succeed (App.SearchClose { restoreFocus = False })
 
                             else if model.app.scheduleOpen then
                                 Decode.succeed App.ScheduleClose
@@ -2346,6 +2396,8 @@ subscriptions model =
         , runtimeDraftAutosaveTimerFired runtimeDraftAutosaveTimerMessage
         , runtimeDomainObservation runtimeDomainObservationMessage
         , runtimeSendAccepted App.RuntimeSendAccepted
+        , runtimeSendRejected App.RuntimeSendRejected
+        , runtimeSendUnconfirmed App.RuntimeSendUnconfirmed
         , runtimeNotificationNavigation runtimeNotificationNavigationMessage
         , runtimePrivateFileSelected runtimePrivateFileSelectedMessage
         , runtimePrivateOutputSelected runtimePrivateOutputSelectedMessage

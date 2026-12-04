@@ -128,6 +128,12 @@ suite =
                         , \_ -> Expect.equal "1 day" (formatAccessDuration (Just 86400))
                         , \_ -> Expect.equal "3 hours" (formatAccessDuration (Just 10800))
                         , \_ -> Expect.equal "90s" (formatAccessDuration (Just 90))
+                        , \_ ->
+                            Expect.equal (Just "More than 30 days")
+                                (normalizeAccessEntry
+                                    { level = Just "DENY", mask = Just "nick!*@*", setBy = Just "operator", duration = Just "18446744073709551615" }
+                                    |> Maybe.map (.duration >> formatAccessDuration)
+                                )
                         ]
                         ()
             ]
@@ -288,6 +294,36 @@ suite =
                     Expect.all
                         [ \_ -> Expect.equal Dict.empty refused.channelProps
                         , \_ -> Expect.equal True (Set.member "#c" synced.synced)
+                        ]
+                        ()
+            , test "policy rows remain isolated between UTF-8 rooms and survive a full generic registry" <|
+                \_ ->
+                    let
+                        generic =
+                            List.range 1 maxLivePropKeys
+                                |> List.map (\index -> ( "example." ++ String.fromInt index, "value" ))
+                                |> Dict.fromList
+
+                        full =
+                            { blankPropState | channelProps = Dict.singleton "#Я" generic }
+
+                        upper =
+                            foldPropLine "#" full (Wire.parseIrcMessage ":s 818 me #Я HISTORY-POLICY :opers")
+
+                        both =
+                            foldPropLine "#" upper (Wire.parseIrcMessage ":s 818 me #я history-policy :public")
+
+                        deleted =
+                            foldLivePropLine "#" both (Wire.parseIrcMessage ":op!u@h PROP #Я history-policy :")
+
+                        history state room =
+                            Dict.get room state.channelProps |> Maybe.andThen (Dict.get "history-policy")
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just "opers") (history both "#Я")
+                        , \_ -> Expect.equal (Just "public") (history both "#я")
+                        , \_ -> Expect.equal (Just generic) (Dict.get "#Я" deleted.channelProps)
+                        , \_ -> Expect.equal (Just "public") (history deleted "#я")
                         ]
                         ()
             ]

@@ -9,6 +9,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["node"],
+    "paths": { "@/*": ["../../../src/*"] },
     "esModuleInterop": true,
     "allowJs": true,
     "checkJs": false

@@ -20,24 +20,26 @@ test.describe('elm redesign', () => {
     expect(errors, 'console/page errors').toEqual([]);
   });
 
-  test('landing is built around the real app with one primary action', async ({ page }) => {
+  test('landing is a protocol sheet around the real app with one primary action', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle('Onyx — good company. Great nights.');
+    await expect(page).toHaveTitle('Onyx — IRCv3/IRCX client for Onyx Server.');
     await expect(page.locator('#onyx-boot-splash')).toHaveCount(0);
-    await expect(page.getByRole('heading', { level: 1, name: 'Rooms, DMs, and calls for your people.' })).toBeVisible();
-    const hero = page.locator('.site-hero');
-    await expect(hero.getByRole('link', { name: 'Open Onyx' })).toHaveAttribute('href', '/app/');
-    await expect(hero.getByRole('link', { name: 'Visit the public room' })).toHaveAttribute('href', '/invite?join=%23root');
+    await expect(page.locator('#spec-heading')).toContainText('IRCv3 / IRCX client for Onyx Server');
+    const head = page.locator('.site-sheet-head');
+    await expect(head.getByRole('link', { name: 'Open Onyx' })).toHaveAttribute('href', '/app/');
+    await expect(head.getByRole('link', { name: 'Public room #root' })).toHaveAttribute('href', '/invite?join=%23root');
     // Product screenshots load from the build (never the live network) and decode.
     const shots = page.locator('.site-shot-img');
     expect(await shots.count()).toBeGreaterThanOrEqual(4);
-    const heroShot = hero.locator('.site-shot-img').first();
-    await expect.poll(() => heroShot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    expect(await heroShot.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/^\/marketing\/room-desktop-[12]x\.(webp|jpg)$/);
+    const desktopShot = shots.first();
+    await desktopShot.scrollIntoViewIfNeeded();
+    await expect.poll(() => desktopShot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect(await desktopShot.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/^\/marketing\/room-desktop-[12]x\.(webp|jpg)$/);
     await expect(page.locator('img[src*="mascot"]')).toHaveCount(0);
-    await expect(page.getByTestId('how-it-works').getByRole('listitem')).toHaveCount(3);
+    await expect(page.locator('.site-hero')).toHaveCount(0);
     await expect(page.getByRole('tablist')).toHaveCount(0);
-    await expect(page.getByText('No ads, no trackers', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 — 179 command spellings')).toBeVisible();
+    await expect(page.getByText('for your people')).toHaveCount(0);
   });
 
   test('masthead menu toggles and closes on Escape', async ({ page }) => {

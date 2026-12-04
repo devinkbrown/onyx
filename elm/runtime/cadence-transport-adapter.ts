@@ -105,12 +105,10 @@ export function createCadenceTransportAdapter(deps: CadenceTransportAdapterDepen
       }
       engineOwner = owner;
       engine = new CadenceMediaEngine(callbacks, { kind: 'video', identityAdapter: identity, identityContext: () => {
-        const context = identityContext;
-        const current = deps.ownerSnapshot();
-        if (disposed || !deps.isCurrent(owner) || current.ownerRef !== owner.ownerRef) return null;
-        // The caller supplies the room/call-scoped provider; Cadence asks it
-        // only after its active room and local call reference are established.
-        return context(currentRoom(), currentCallRef());
+        const request = deps.activeRequest();
+        if (disposed || !engine || !request || !deps.isCurrent(owner)
+          || request.owner.ownerRef !== owner.ownerRef || deps.ownerSnapshot().ownerRef !== owner.ownerRef) return null;
+        return identityContext(request.conversationId, engine.getCallRef());
       } });
       engine.setClient(client);
       return engine;
@@ -137,19 +135,4 @@ export function createCadenceTransportAdapter(deps: CadenceTransportAdapterDepen
       extraMessageHandlers.clear(); binaryHandlers.clear();
     },
   };
-
-  // Cadence supplies its private active room/call reference to the identity
-  // adapter through this provider. The engine's current identity request is
-  // retained privately by the engine itself; these values are resolved from
-  // the accepted active request context rather than a public message.
-  function currentRoom(): import('./contracts').ConversationId {
-    const request = deps.activeRequest();
-    if (!request || request.owner.ownerRef !== deps.ownerSnapshot().ownerRef) throw new Error('Media identity request unavailable');
-    return request.conversationId as import('./contracts').ConversationId;
-  }
-  function currentCallRef(): string {
-    const request = deps.activeRequest();
-    if (!request || request.owner.ownerRef !== deps.ownerSnapshot().ownerRef) throw new Error('Media call reference unavailable');
-    return request.callRef;
-  }
 }

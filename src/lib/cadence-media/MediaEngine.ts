@@ -22,6 +22,7 @@ import {
   PeerRegistry,
 } from './PeerRegistry';
 import { CadenceCodec, type CadenceCodecTag, decodeCadenceFrame, encodeCadenceFrame } from './cadenceFrame';
+import { createMonoResampler } from './resample';
 import { appendMediaMac, importMediaMacKey } from './mediaMac';
 import { MediaStreamRouter, mediaStreamId } from './mediaStream';
 import {
@@ -998,6 +999,7 @@ export class CadenceMediaEngine {
     let encoder: CadenceVoxEncoder | null = null;
     let source: MediaStreamAudioSourceNode | null = null;
     let processor: AudioWorkletNode | ScriptProcessorNode | null = null;
+    let workletSink: GainNode | null = null;
     let quality: CadenceVoxQuality = this.audioQuality;
     let noiseSuppress = true;
     let activated = false;
@@ -1007,6 +1009,7 @@ export class CadenceMediaEngine {
       disposed = true;
       activated = false;
       try { processor?.disconnect(); } catch { /* already disconnected */ }
+      try { workletSink?.disconnect(); } catch { /* already disconnected */ }
       if (processor && 'port' in processor) processor.port.onmessage = null;
       if (processor && 'onaudioprocess' in processor) processor.onaudioprocess = null;
       try { source?.disconnect(); } catch { /* already disconnected */ }
@@ -1053,13 +1056,20 @@ export class CadenceMediaEngine {
         processor = node;
         node.port.onmessage = event => { if (activated && this.audioPipeline?.processor === node) this.onAudioFrame(event.data as Int16Array); };
         source.connect(node);
+        // Safari/iOS only pulls a worklet that reaches the destination;
+        // route it through a silent gain so process() actually runs.
+        workletSink = context.createGain();
+        workletSink.gain.value = 0;
+        node.connect(workletSink);
+        workletSink.connect(context.destination);
       } else {
         const proc = context.createScriptProcessor(4096, 1, 1);
         processor = proc;
         let accumulator = new Float32Array(0);
+        const resampler = createMonoResampler(context.sampleRate, SAMPLE_RATE);
         proc.onaudioprocess = event => {
           if (!activated || this.audioPipeline?.processor !== proc) return;
-          const channel = event.inputBuffer.getChannelData(0);
+          const channel = resampler.push(event.inputBuffer.getChannelData(0));
           const merged = new Float32Array(accumulator.length + channel.length);
           merged.set(accumulator, 0); merged.set(channel, accumulator.length); accumulator = merged;
           let offset = 0;
@@ -1823,10 +1833,11 @@ export class CadenceMediaEngine {
     } catch (err) {
       // Release a half-started join so the store's null-stream rollback is honest
       // and a retry is not blocked by a stale localStream.
-      if (current()) { try { this.releaseMedia(); } catch { /* best-effort */ } }
+      const failedCurrentCall = current();
+      if (failedCurrentCall) { try { this.leaveRoom(channel); } catch { /* best-effort */ } }
       if (stream && (!transferred || this.localStream !== stream)) stream.getTracks().forEach(track => track.stop());
       if (preacquiredAudioContext && this.audioCtx !== preacquiredAudioContext) void preacquiredAudioContext.close().catch(() => {});
-      if (current()) this.cb.onError(`Voice join failed: ${err}`);
+      if (failedCurrentCall) this.cb.onError(`Voice join failed: ${err}`);
       // Rethrow: swallowing made desktop failures look like a no-op click when
       // the toast path was slow or the provisional panel stayed stuck.
       throw err instanceof Error ? err : new Error(`Voice join failed: ${String(err)}`);
@@ -1864,10 +1875,11 @@ export class CadenceMediaEngine {
       if (!current()) throw new Error('Media call operation retired');
       this.startSpeakingMeter(stream);
     } catch (err) {
-      if (current()) { try { this.releaseMedia(); } catch { /* best-effort */ } }
+      const failedCurrentCall = current();
+      if (failedCurrentCall) { try { this.leaveRoom(channel); } catch { /* best-effort */ } }
       if (stream && (!transferred || this.localStream !== stream)) stream.getTracks().forEach(track => track.stop());
       if (preacquiredAudioContext && this.audioCtx !== preacquiredAudioContext) void preacquiredAudioContext.close().catch(() => {});
-      if (current()) this.cb.onError(`Video join failed: ${err}`);
+      if (failedCurrentCall) this.cb.onError(`Video join failed: ${err}`);
       throw err instanceof Error ? err : new Error(`Video join failed: ${String(err)}`);
     }
   }
@@ -3321,29 +3333,38 @@ class CadenceVoxCapture extends AudioWorkletProcessor {
     this._mono = stereoFrame >> 1;
     this._buf = new Float32Array(this._mono);
     this._pos = 0;
+    // iOS may run the context at a hardware rate other than 48 kHz;
+    // linearly resample the mono input to 48 kHz before framing.
+    this._ratio = sampleRate > 0 ? sampleRate / 48000 : 1;
+    this._queue = [];
+    this._read = 0;
+  }
+  _emit(v) {
+    this._buf[this._pos] = Math.max(-1, Math.min(1, v));
+    this._pos += 1;
+    if (this._pos === this._mono) {
+      const i16 = new Int16Array(this._mono * 2);
+      for (let j = 0; j < this._mono; j++) {
+        const s = this._buf[j] * 32767;
+        i16[j * 2]     = s;
+        i16[j * 2 + 1] = s;
+      }
+      this.port.postMessage(i16, [i16.buffer]);
+      this._pos = 0;
+    }
   }
   process(inputs) {
     const ch = inputs[0]?.[0];
     if (!ch) return true;
-    let i = 0;
-    while (i < ch.length) {
-      const take = Math.min(ch.length - i, this._mono - this._pos);
-      for (let k = 0; k < take; k++) {
-        const v = Math.max(-1, Math.min(1, ch[i + k]));
-        this._buf[this._pos + k] = v;
-      }
-      this._pos += take; i += take;
-      if (this._pos === this._mono) {
-        const i16 = new Int16Array(this._mono * 2);
-        for (let j = 0; j < this._mono; j++) {
-          const s = this._buf[j] * 32767;
-          i16[j * 2]     = s;
-          i16[j * 2 + 1] = s;
-        }
-        this.port.postMessage(i16, [i16.buffer]);
-        this._pos = 0;
-      }
+    for (let i = 0; i < ch.length; i++) this._queue.push(ch[i]);
+    while (this._read + 1 < this._queue.length) {
+      const at = Math.floor(this._read);
+      const frac = this._read - at;
+      this._emit(this._queue[at] * (1 - frac) + this._queue[at + 1] * frac);
+      this._read += this._ratio;
     }
+    const whole = Math.floor(this._read);
+    if (whole > 0) { this._queue = this._queue.slice(whole); this._read -= whole; }
     return true;
   }
 }

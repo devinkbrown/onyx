@@ -24,16 +24,17 @@ nodeB =
 suite : Test
 suite =
     describe "Nodes"
-        [ test "customEndpointHost flags only non-Onyx endpoints" <|
+        [ test "endpoint identity keeps only the display address" <|
             \_ ->
                 Expect.equal
-                    [ Nothing, Nothing, Nothing, Nothing, Just "attacker.example:443" ]
-                    (List.map customEndpointHost
+                    [ EndpointUnknown, EndpointUnknown, OnyxEndpoint "eshmaki.me:8080", OnyxEndpoint "eshmaki.me:8080", CustomEndpoint (Just "chat.example:443"), CustomEndpoint Nothing ]
+                    (List.map endpointIdentity
                         [ Nothing
                         , Just ""
                         , Just "wss://eshmaki.me:8080"
                         , Just "WSS://eshmaki.me:8080/"
-                        , Just "wss://attacker.example:443/ws"
+                        , Just "wss://chat.example:443/ws?token=fixture"
+                        , Just "wss://name@chat.example/ws"
                         ]
                     )
         , test "no pin yields no env node" <|

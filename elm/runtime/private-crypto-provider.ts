@@ -972,7 +972,17 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       async get(account: string, deviceId: string): Promise<TrustedGroupSignerPin | null> {
         if (!privateDb || !active(owner)) return null;
         const key = `${stableScope(owner, local.deviceId)}\0${account}\0${deviceId}`;
-        return await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
+        const saved = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key)
+          .catch(() => null) as TrustedGroupSignerPin | null | undefined;
+        if (!active(owner) || identity !== local) return null;
+        if (saved !== undefined || account !== owner.accountId?.toLowerCase() || deviceId !== local.deviceId) return saved ?? null;
+
+        // An enrolled device already has an owner-bound signing key. Use it
+        // for normal directory and signature checks when no pin row exists.
+        const publicKey = await crypto.subtle.exportKey('raw', local.signing.publicKey);
+        return active(owner) && identity === local
+          ? { account, deviceId, signerPub: toB64url(new Uint8Array(publicKey)) }
+          : null;
       },
       async put(pin: TrustedGroupSignerPin): Promise<void> {
         if (!privateDb || !active(owner) || !pin.account || !pin.deviceId || !pin.signerPub) throw new Error('trusted-store-unavailable');
@@ -2558,6 +2568,10 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       for (const [ref, candidate] of portablePreviews) if (candidate.grantRef === grant.ref) clearPortablePreview(ref);
     },
     privateIdentity,
+    isCurrentGroupDevice(owner: OwnerSnapshot, accountId: AccountId, deviceId: string): boolean {
+      return active(owner) && owner.accountId !== null && accountId.toLowerCase() === owner.accountId.toLowerCase()
+        && identity !== null && identity.deviceId === deviceId && validIdentityRecord(identity, owner);
+    },
     isTrustedDevicePinned,
     previewDeviceTrust,
     confirmDeviceTrust,

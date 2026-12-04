@@ -1,4 +1,4 @@
-module View.Connection exposing (dialog)
+module View.Connection exposing (customServerWarning, dialog)
 
 {-| Connection and identity controls. Passwords stay in the input's DOM.
 The submit event carries only the account name; the ports runtime reads and
@@ -6,10 +6,12 @@ clears the password field before issuing IDENTIFY.
 -}
 
 import App exposing (ConnectionState(..), Model, Msg(..))
+import Dict
 import Html exposing (Attribute, Html, button, dd, div, dl, dt, form, h2, input, label, p, span, text)
 import Html.Attributes exposing (attribute, class, disabled, for, id, maxlength, name, placeholder, type_, value)
-import Nodes
+import Nodes exposing (EndpointIdentity(..))
 import Html.Events exposing (onClick, onInput, onSubmit)
+import Upload
 
 
 dialog : Model -> Html Msg
@@ -102,17 +104,55 @@ status model =
         [ span [ class "onyx-connect-status-title" ] [ text title ]
         , p [] [ text detail ]
         , dl [ class "onyx-connect-facts" ]
-            [ dt [] [ text "Chat name" ]
-            , dd [] [ text model.ourNick ]
-            , dt [] [ text "Network" ]
-            , dd [] [ text "Onyx" ]
-            ]
+            (List.concatMap
+                (\( label, fact ) -> [ dt [] [ text label ], dd [] [ text fact ] ])
+                (( "Chat name", model.ourNick ) :: connectionFacts model)
+            )
         , if model.connection == Offline then
             button [ type_ "button", onClick ReconnectNow ] [ text "Reconnect now" ]
 
           else
             text ""
         ]
+
+
+connectionFacts : Model -> List ( String, String )
+connectionFacts model =
+    let
+        reported =
+            if model.connection == Live then
+                Dict.get "NETWORK" model.isupport.tokens
+                    |> Maybe.andThen identity
+                    |> Maybe.map (Upload.stripBidiControls >> String.trim)
+                    |> Maybe.andThen
+                        (\value ->
+                            if String.isEmpty value then
+                                Nothing
+
+                            else
+                                Just ( "Reported network", value )
+                        )
+
+            else
+                Nothing
+    in
+    case model.connectionEndpoint of
+        OnyxEndpoint authority ->
+            [ ( "Server", authority )
+            , case reported of
+                Just ( _, "Onyx" ) ->
+                    ( "Network", "Onyx" )
+
+                _ ->
+                    Maybe.withDefault ( "Network", "Onyx" ) reported
+            ]
+
+        CustomEndpoint authority ->
+            ( "Server", Maybe.withDefault "Custom server" authority )
+                :: (Maybe.map List.singleton reported |> Maybe.withDefault [])
+
+        EndpointUnknown ->
+            Maybe.map List.singleton reported |> Maybe.withDefault []
 
 
 errorDetail : Model -> Maybe String
@@ -203,7 +243,7 @@ signInForm : Model -> Html Msg
 signInForm model =
     form
         [ class "onyx-connect-form"
-        , attribute "aria-label" "Sign in to Onyx"
+        , attribute "aria-label" "Account sign-in"
         , attribute "data-private-auth-form" "identify"
         , onSubmit ConnectionSignInSubmit
         ]
@@ -262,10 +302,10 @@ error model =
 
 customServerWarning : Model -> Html Msg
 customServerWarning model =
-    case Nodes.customEndpointHost model.endpoint of
-        Just host ->
+    case model.connectionEndpoint of
+        CustomEndpoint authority ->
             p [ class "onyx-custom-server-warning", attribute "role" "note", attribute "data-testid" "custom-server-warning" ]
-                [ text ("This page is connected to " ++ host ++ ", which is not an Onyx server. Only enter a password you use on that server.") ]
+                [ text ("Custom server" ++ Maybe.withDefault "" (Maybe.map (\host -> " at " ++ host) authority) ++ ". Use only the password for that server.") ]
 
-        Nothing ->
+        _ ->
             text ""

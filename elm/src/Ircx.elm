@@ -12,10 +12,12 @@ module Ircx exposing
     , accessEntryKey
     , accessLevelHint
     , accessLevelLabel
+    , accessLevelName
     , accessList
     , blankAccessState
     , blankPropState
     , boundedPropertyValue
+    , channelPropertyKey
     , foldAccessLine
     , foldLivePropLine
     , foldPropLine
@@ -28,12 +30,14 @@ module Ircx exposing
     , listx
     , maxAccessListChannels
     , maxAccessListEntries
+    , maxAccessTimeoutSeconds
     , maxLivePropKeyLength
     , maxLivePropKeys
     , isUnsafeKey
     , maxLivePropTargets
     , maxLivePropValueLength
     , normalizeAccessEntry
+    , roomPolicyPropertiesAvailable
     , normalizeAccessMask
     , normalizePropertyName
     , normalizePropertyTarget
@@ -68,6 +72,8 @@ TS client never consumed 811/812/816/817 — so only the builder ships.
 
 -}
 
+import Base64Url
+import RoomPolicy
 import Dict exposing (Dict)
 import Set exposing (Set)
 import Wire
@@ -172,7 +178,7 @@ accessLevelLabel level =
             "Voice"
 
         Grant ->
-            "Grant (bypass deny)"
+            "Grant (operator, bypass network deny)"
 
         Deny ->
             "Deny"
@@ -194,7 +200,7 @@ accessLevelHint level =
             "Voice (+v) on join."
 
         Grant ->
-            "Bypass a matching network-level deny."
+            "Grant operator status on join and bypass a matching network-level deny."
 
         Deny ->
             "Block matching hosts from joining."
@@ -222,7 +228,7 @@ normalizeAccessMask raw =
                     else
                         trimmed ++ "!*@*"
             in
-            if String.length candidate > maxAccessMaskLength then
+            if Base64Url.utf8ByteLength candidate > maxAccessMaskLength || String.startsWith ":" candidate || String.contains "," candidate then
                 Nothing
 
             else if String.any isUnsafeMaskChar candidate then
@@ -368,18 +374,41 @@ normalizeAccessEntry input =
                 { level = level
                 , mask = mask
                 , setBy = setBy
-                , duration = parseAccessDuration input.duration
+                , duration = parseListedAccessDuration input.duration
                 }
 
         _ ->
             Nothing
 
 
+{-| An existing server rule can last longer than the client write limit.
+Saturate longer durations so the UI can identify them without parsing u64s.
+-}
+parseListedAccessDuration : Maybe String -> Maybe Int
+parseListedAccessDuration raw =
+    case parseAccessDuration raw of
+        Just seconds ->
+            Just seconds
+
+        Nothing ->
+            raw
+                |> Maybe.map (String.trim >> prefixDigits)
+                |> Maybe.andThen String.toInt
+                |> Maybe.andThen
+                    (\seconds ->
+                        if seconds > maxAccessTimeoutSeconds then
+                            Just (maxAccessTimeoutSeconds + 1)
+
+                        else
+                            Nothing
+                    )
+
+
 accessEntryKey : AccessEntry -> String
 accessEntryKey entry =
     accessLevelName entry.level
         ++ String.fromChar (Char.fromCode 0)
-        ++ String.toLower entry.mask
+        ++ Wire.normalizeCase entry.mask "ascii"
 
 
 accessLevelName : AccessLevel -> String
@@ -429,7 +458,7 @@ removeAccessEntry list level mask =
                 key =
                     accessLevelName level
                         ++ String.fromChar (Char.fromCode 0)
-                        ++ String.toLower normalized
+                        ++ Wire.normalizeCase normalized "ascii"
             in
             List.filter (\row -> accessEntryKey row /= key) list
 
@@ -483,6 +512,9 @@ formatAccessDuration duration =
         Just seconds ->
             if seconds <= 0 then
                 "Permanent"
+
+            else if seconds > maxAccessTimeoutSeconds then
+                "More than 30 days"
 
             else if modBy 86400 seconds == 0 then
                 let
@@ -768,7 +800,7 @@ normalizeBanChannel raw =
                 Nothing
 
             else
-                Just (String.toLower value)
+                Just (Wire.normalizeCase value "ascii")
 
 
 paramAt : Int -> List String -> Maybe String
@@ -895,6 +927,46 @@ updateBoundedProperties source targetKey name value deleteEmpty =
         Just (Dict.insert targetKey (Dict.insert name value existing) source)
 
 
+{-| The server folds ASCII bytes for PROP entity identifiers.
+-}
+channelPropertyKey : String -> String
+channelPropertyKey target =
+    Wire.normalizeCase target "ascii"
+
+
+roomPolicyPropertiesAvailable : PropState -> String -> Bool
+roomPolicyPropertiesAvailable state target =
+    Dict.member target state.channelProps || Dict.size state.channelProps < maxLivePropTargets
+
+
+updateChannelProperties : PropState -> String -> String -> String -> Bool -> PropState
+updateChannelProperties state target name value live =
+    let
+        next =
+            case RoomPolicy.canonicalKey name of
+                Just key ->
+                    if live && String.isEmpty value then
+                        updateBoundedProperties state.channelProps target key value True
+
+                    else if roomPolicyPropertiesAvailable state target then
+                        -- Keep the four policy keys even if the generic property
+                        -- slots are full of older or built-in rows.
+                        Just (Dict.update target (Maybe.withDefault Dict.empty >> Dict.insert key value >> Just) state.channelProps)
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    updateBoundedProperties state.channelProps target name value False
+    in
+    case next of
+        Just props ->
+            { state | channelProps = props }
+
+        Nothing ->
+            state
+
+
 {-| Fold 818 (row) / 819 (snapshot complete). Channel-vs-user split
 follows the oracle's `isChan` on the advertised chantypes.
 -}
@@ -912,12 +984,7 @@ foldPropLine chantypes state message =
                             boundedPropertyValue (Maybe.withDefault "" (paramAt 3 message.params))
                     in
                     if isChanTarget chantypes target then
-                        case updateBoundedProperties state.channelProps key name value False of
-                            Just next ->
-                                { state | channelProps = next }
-
-                            Nothing ->
-                                state
+                        updateChannelProperties state (channelPropertyKey target) name value False
 
                     else
                         case updateBoundedProperties state.userProps key name value False of
@@ -934,7 +1001,7 @@ foldPropLine chantypes state message =
             case normalizePropertyTarget (paramAt 1 message.params) of
                 Just target ->
                     if isChanTarget chantypes target then
-                        { state | synced = Set.insert (String.toLower target) state.synced }
+                        { state | synced = Set.insert (channelPropertyKey target) state.synced }
 
                     else
                         state
@@ -946,11 +1013,9 @@ foldPropLine chantypes state message =
             state
 
 
-{-| Fold a live `PROP <target> <name> :<value>` broadcast (mirroring
-the oracle arm: same bounded props update as 818 with params shifted
-one left, channel-vs-user split on the advertised chantypes; the
-channel AI-policy projection stays oracle-side until that slice
-lands, so this fold owns props only and the caller owns activity).
+{-| Fold a live `PROP <target> <name> :<value>` broadcast. It uses the
+same bounded registries as 818, with the params shifted one left.
+The caller owns projections and activity.
 -}
 foldLivePropLine : String -> PropState -> Wire.IrcMessage -> PropState
 foldLivePropLine chantypes state message =
@@ -968,12 +1033,7 @@ foldLivePropLine chantypes state message =
                         boundedPropertyValue (Maybe.withDefault "" (paramAt 2 message.params))
                 in
                 if isChanTarget chantypes target then
-                    case updateBoundedProperties state.channelProps key name value False of
-                        Just next ->
-                            { state | channelProps = next }
-
-                        Nothing ->
-                            state
+                    updateChannelProperties state (channelPropertyKey target) name value True
 
                 else
                     case updateBoundedProperties state.userProps key name value False of

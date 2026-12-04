@@ -14,6 +14,7 @@ import Expect
 import Stats
 import Html
 import Nav
+import Nodes
 import Html.Attributes as Attr
 import Ids
 import Isupport
@@ -316,6 +317,35 @@ suite : Test
 suite =
     describe "View"
         [ roomCallTests
+        , test "Advanced offers credential issuance after a fresh sign-in and prevents duplicate requests" <|
+            \_ ->
+                let
+                    guest =
+                        { blank | connection = Live, advancedOpen = True }
+
+                    signedIn =
+                        { guest | accountName = Just "alice" }
+
+                    ( pending, out ) =
+                        update SessionNewAttachmentRequested signedIn
+
+                    attachmentButton =
+                        [ Selector.tag "button", Selector.containing [ Selector.text "Create a new attachment" ] ]
+
+                    buttonIn model =
+                        queryRaw model
+                            |> Query.find [ Selector.id "advanced-panel" ]
+                            |> Query.find attachmentButton
+                in
+                Expect.all
+                    [ \_ -> queryRaw guest |> Query.find [ Selector.id "advanced-panel" ] |> Query.hasNot attachmentButton
+                    , \_ -> buttonIn signedIn |> Query.hasNot [ Selector.disabled True ]
+                    , \_ -> buttonIn signedIn |> Event.simulate Event.click |> Event.expect SessionNewAttachmentRequested
+                    , \_ -> Expect.equal [ SessionTokenIssueRequested ] out
+                    , \_ -> buttonIn pending |> Query.has [ Selector.disabled True ]
+                    , \_ -> Expect.equal [] (Tuple.second (update SessionNewAttachmentRequested pending))
+                    ]
+                    ()
         , test "sending from history returns to the live window despite old unread anchors" <|
             \_ ->
                 let
@@ -407,6 +437,27 @@ suite =
                 query (Tuple.first (update ConnectionDialogOpen blank))
                     |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "connection-dialog") ]
                     |> Query.has [ Selector.text "Your connection", Selector.text blank.ourNick ]
+        , test "connection facts separate the custom server address from its advertised network" <|
+            \_ ->
+                let
+                    opened =
+                        Tuple.first (update ConnectionDialogOpen blank)
+
+                    connected =
+                        feedServerNotice
+                            { opened | connectionEndpoint = Nodes.endpointIdentity (Just "wss://chat.example/ws") }
+                            ":irc.example 005 me NETWORK=Neighborhood :are supported by this server"
+
+                    facts model =
+                        query model |> Query.find [ Selector.class "onyx-connect-facts" ]
+                in
+                Expect.all
+                    [ \_ -> facts connected |> Query.has [ Selector.text "Server", Selector.text "chat.example", Selector.text "Reported network", Selector.text "Neighborhood" ]
+                    , \_ -> facts { connected | connection = Offline } |> Query.hasNot [ Selector.text "Neighborhood" ]
+                    , \_ -> facts { connected | connection = Offline } |> Query.hasNot [ Selector.text "Onyx" ]
+                    , \_ -> facts { connected | connection = Offline, connectionEndpoint = Nodes.endpointIdentity (Just "wss://eshmaki.me:8080") } |> Query.has [ Selector.text "Onyx" ]
+                    ]
+                    ()
         , test "the guest call button opens the dialog on Sign in" <|
             \_ ->
                 let
@@ -1619,7 +1670,8 @@ suite =
                                 [ Selector.class "onyx-msg-menu-trigger"
                                 , Selector.attribute (Attr.attribute "aria-label" "Message actions for message from alice")
                                 ]
-                            |> Query.has [ Selector.text "⋯" ]
+                            |> Query.find [ Selector.class "onyx-icon", Selector.attribute (Attr.attribute "data-icon" "more") ]
+                            |> Query.has [ Selector.attribute (Attr.attribute "aria-hidden" "true") ]
                     , \_ ->
                         query opened
                             |> Query.find [ Selector.class "onyx-msg-menu" ]
@@ -2528,10 +2580,10 @@ suite =
                 Expect.all
                     [ \_ ->
                         query exhausted
-                            |> Query.has [ Selector.text "This is the very beginning of #c." ]
+                            |> Query.has [ Selector.text "No earlier messages to show." ]
                     , \_ ->
                         query channelModel
-                            |> Query.hasNot [ Selector.text "This is the very beginning of #c." ]
+                            |> Query.hasNot [ Selector.text "No earlier messages to show." ]
                     ]
                     ()
         , test "rail lists the joined channel" <|
@@ -3376,7 +3428,7 @@ suite =
                                 |> Query.hasNot [ Selector.class "onyx-sender" ]
                         ]
                         ()
-            , test "conversation head renders the facepile stack" <|
+            , test "room details renders the facepile stack" <|
                 \_ ->
                     let
                         stacked =
@@ -3385,6 +3437,7 @@ suite =
                                 |> (\m -> feed m ":alice!u@h JOIN #c")
                                 |> (\m -> feed m ":bob!u@h JOIN #c")
                                 |> (\m -> Tuple.first (update (ChannelSelect "#c") m))
+                                |> (\m -> Tuple.first (update RoomDetailsToggle m))
 
                         q =
                             query stacked
@@ -3425,6 +3478,7 @@ suite =
                                 |> (\m -> feed m ":dave!u@h JOIN #c")
                                 |> (\m -> feed m ":erin!u@h JOIN #c")
                                 |> (\m -> Tuple.first (update (ChannelSelect "#c") m))
+                                |> (\m -> Tuple.first (update RoomDetailsToggle m))
 
                         q =
                             query crowded
@@ -3473,6 +3527,30 @@ suite =
                         , \_ ->
                             Query.findAll [ Selector.class "onyx-continuation" ] q
                                 |> Query.count (Expect.equal 0)
+                        ]
+                        ()
+            , test "day dividers group rows within a minute and still split at local midnight" <|
+                \_ ->
+                    let
+                        midnight =
+                            1705275000000
+
+                        midnightRows =
+                            { blank | nowMs = midnight - 20000, zone = Time.customZone 30 [] }
+                                |> (\m -> feed m ":me!u@h JOIN #c")
+                                |> (\m -> feed m ":alice!u@h PRIVMSG #c :before midnight")
+                                |> (\m -> feed { m | nowMs = midnight - 1000 } ":alice!u@h PRIVMSG #c :same minute")
+                                |> (\m -> feed { m | nowMs = midnight } ":alice!u@h PRIVMSG #c :at midnight")
+                                |> (\m -> feed { m | nowMs = midnight + 60000 } ":alice!u@h PRIVMSG #c :next minute")
+                                |> (\m -> Tuple.first (update (ChannelSelect "#c") m))
+
+                        dividers =
+                            Query.findAll [ Selector.class "onyx-day-divider" ] (query midnightRows)
+                    in
+                    Expect.all
+                        [ \_ -> Query.count (Expect.equal 2) dividers
+                        , \_ -> Query.index 0 dividers |> Query.has [ Selector.text "Yesterday" ]
+                        , \_ -> Query.index 1 dividers |> Query.has [ Selector.text "Today" ]
                         ]
                         ()
             , test "replies surface a thread indicator and panel" <|
@@ -3593,12 +3671,15 @@ suite =
             , test "topic tools create conversations and toggle the forum" <|
                 \_ ->
                     let
-                        tagged =
+                        closed =
                             { blank | nowMs = 1000000 }
                                 |> (\m -> feed m ":me!u@h JOIN #c")
                                 |> (\m -> feed m ":alice!u@h JOIN #c")
                                 |> (\m -> feed m "@onyx/topic=Roadmap :alice!u@h PRIVMSG #c :one")
                                 |> (\m -> Tuple.first (update (ChannelSelect "#c") m))
+
+                        tagged =
+                            Tuple.first (update RoomDetailsToggle closed)
 
                         drafted =
                             Tuple.first (update (TopicDraftInput "  Sprint  ") tagged)
@@ -3621,6 +3702,18 @@ suite =
                     in
                     Expect.all
                         [ \_ ->
+                            query closed
+                                |> Query.findAll [ Selector.class "shell-topic-create" ]
+                                |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            query closed
+                                |> Query.findAll [ Selector.class "onyx-facepile" ]
+                                |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            query tagged
+                                |> Query.findAll [ Selector.class "onyx-facepile" ]
+                                |> Query.count (Expect.equal 1)
+                        , \_ ->
                             query tagged
                                 |> Query.find [ Selector.tag "form", Selector.containing [ Selector.text "Start topic" ] ]
                                 |> Query.find [ Selector.tag "button", Selector.containing [ Selector.text "Start topic" ] ]
@@ -3663,6 +3756,7 @@ suite =
 
                         watched =
                             Tuple.first (update (ChannelSelect "#c") inactive)
+                                |> (\m -> Tuple.first (update RoomDetailsToggle m))
 
                         lived =
                             feed watched "@onyx/topic=Release :bob!u@h PRIVMSG #c :three"
@@ -3691,6 +3785,7 @@ suite =
                                 |> (\m -> feed m ":me!u@h JOIN #c")
                                 |> (\m -> feed m ":alice!u@h JOIN #c")
                                 |> (\m -> Tuple.first (update (ChannelSelect "#c") m))
+                                |> (\m -> Tuple.first (update RoomDetailsToggle m))
                     in
                     Expect.all
                         [ \_ ->
@@ -4403,6 +4498,20 @@ suite =
                                 |> Query.has [ Selector.text "Join" ]
                         ]
                         ()
+            , test "a partial directory is announced after the refresh finishes" <|
+                \_ ->
+                    let
+                        seeded =
+                            { blank | browserOpen = True, channelListTruncated = True }
+
+                        status state =
+                            query state |> Query.find [ Selector.class "chb-status" ]
+                    in
+                    Expect.all
+                        [ \_ -> status seeded |> Query.has [ Selector.text "The server returned part of the directory." ]
+                        , \_ -> status { seeded | channelListLoading = True } |> Query.hasNot [ Selector.text "The server returned part of the directory." ]
+                        ]
+                        ()
             , test "browse search finds soft rooms; sort toggle flips" <|
                 \_ ->
                     let
@@ -4596,47 +4705,41 @@ suite =
                     |> Event.expect (NavSelect Nav.Calls)
             ]
         , describe "landing"
-            [ test "landing renders the hero, stories, how it works, trust, and closer" <|
+            [ test "landing renders the protocol sheet and wire sample" <|
                 \_ ->
                     let
                         q =
                             query { blank | route = Route.Landing }
                     in
                     Expect.all
-                        [ \_ -> Query.has [ Selector.text "Rooms, DMs, and calls" ] q
-                        , \_ -> Query.has [ Selector.text "for your people." ] q
-                        , \_ -> Query.has [ Selector.text "In a room in under a minute." ] q
-                        , \_ -> Query.has [ Selector.text "No ads, no trackers" ] q
+                        [ \_ -> Query.has [ Selector.text "IRCv3 / IRCX client for Onyx Server" ] q
+                        , \_ -> Query.has [ Selector.text "179 command spellings" ] q
+                        , \_ -> Query.has [ Selector.text "47 capabilities" ] q
+                        , \_ -> Query.has [ Selector.text "Wire sample" ] q
                         , \_ -> Query.has [ Selector.text "Explore Onyx" ] q
                         , \_ ->
-                            Query.find [ Selector.class "site-cta" ] q
+                            Query.find [ Selector.class "site-sheet-head" ] q
                                 |> Query.find [ Selector.tag "a", Selector.containing [ Selector.text "Open Onyx" ] ]
                                 |> Query.has [ Selector.attribute (Attr.href "/app/") ]
                         ]
                         ()
-            , test "landing shows how it works as three plain steps with no tabs" <|
+            , test "landing has no infomercial hero" <|
                 \_ ->
                     let
                         q =
                             query { blank | route = Route.Landing }
                     in
                     Expect.all
-                        [ \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "how-it-works") ] q
-                                |> Query.has
-                                    [ Selector.text "Open Onyx"
-                                    , Selector.text "Pick a name"
-                                    , Selector.text "Join or start a room"
-                                    ]
-                        , \_ ->
-                            Query.hasNot [ Selector.attribute (Attr.attribute "role" "tablist") ] q
+                        [ \_ -> Query.hasNot [ Selector.class "site-hero" ] q
+                        , \_ -> Query.hasNot [ Selector.text "for your people" ] q
+                        , \_ -> Query.hasNot [ Selector.attribute (Attr.attribute "role" "tablist") ] q
                         ]
                         ()
             , test "landing carries the public title" <|
                 \_ ->
                     View.view { blank | route = Route.Landing }
                         |> .title
-                        |> Expect.equal "Onyx — good company. Great nights."
+                        |> Expect.equal "Onyx — IRCv3/IRCX client for Onyx Server."
             ]
         , describe "public frame"
             [ test "unknown routes render the 404 terminus in the frame" <|
@@ -4877,7 +4980,7 @@ suite =
 
                         Nothing ->
                             Expect.fail "bad test url"
-            , test "invite name input validates live and gates join" <|
+            , test "invalid invite submit focuses the name and editing clears its error" <|
                 \_ ->
                     let
                         bad =
@@ -4887,14 +4990,14 @@ suite =
                             update InviteJoinSubmit bad
 
                         good =
-                            Tuple.first (update (InviteNameInput "yuki") blank)
+                            Tuple.first (update (InviteNameInput "yuki") submitBad)
 
                         ( _, outGood ) =
                             update InviteJoinSubmit { good | origin = "https://onyx.example" }
                     in
                     Expect.all
-                        [ \_ -> Expect.equal True (bad.inviteNameError /= Nothing)
-                        , \_ -> Expect.equal [] outBad
+                        [ \_ -> Expect.equal Nothing bad.inviteNameError
+                        , \_ -> Expect.equal [ FocusElement "invite-display-name" ] outBad
                         , \_ -> Expect.equal True (submitBad.inviteNameError /= Nothing)
                         , \_ -> Expect.equal Nothing good.inviteNameError
                         , \_ ->
@@ -4962,6 +5065,10 @@ suite =
                                 , \_ -> Expect.equal [] outBusyAgain
                                 , \_ -> Expect.equal CopyCopied copied.inviteCopy
                                 , \_ -> Expect.equal CopyFailed failed.inviteCopy
+                                , \_ ->
+                                    query failed
+                                        |> Query.find [ Selector.attribute (Attr.attribute "role" "alert"), Selector.class "invite-copy-status" ]
+                                        |> Query.has [ Selector.text "Couldn’t copy the invite link." ]
                                 , \_ -> Expect.equal CopyIdle stale.inviteCopy
                                 , \_ -> Expect.equal [] outStale
                                 ]
@@ -4995,17 +5102,17 @@ suite =
                                         |> Query.has [ Selector.text "#general" ]
                                 , \_ ->
                                     q
-                                        |> Query.has [ Selector.text "Choose a display name to walk in." ]
+                                        |> Query.has [ Selector.text "Choose a display name to join the room." ]
                                 , \_ ->
                                     q
                                         |> Query.has [ Selector.text "release" ]
                                 , \_ ->
                                     q
                                         |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "invite-join") ]
-                                        |> Query.has [ Selector.text "Join" ]
+                                        |> Query.has [ Selector.tag "button", Selector.attribute (Attr.type_ "submit"), Selector.text "Join" ]
                                 , \_ ->
                                     query { blank | route = Route.Invite }
-                                        |> Query.has [ Selector.text "This link does not name a room." ]
+                                        |> Query.has [ Selector.text "This invite has no room." ]
                                 ]
                                 ()
 

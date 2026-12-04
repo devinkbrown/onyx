@@ -3,7 +3,7 @@
 // viewport, keeps 44px touch targets on phones, passes the axe-like basics,
 // and logs no console errors.
 import { expect, test, type Page } from '@playwright/test';
-import { audit, boot, collect, expectNoHorizontalOverflow, isPhone, openComposerTray, openMessageMenu, openRoom, openRoomTool, openRooms, openRoot, sendMessage, settle, waitLive } from './elm-audit-support';
+import { audit, boot, collect, expectNoHorizontalOverflow, isPhone, openComposerTray, openMessageMenu, openRoom, openRoomTool, openRooms, openRoot, settle, waitLive } from './elm-audit-support';
 
 type Scene = (page: Page) => Promise<void>;
 const scenes: Record<string, Scene> = {
@@ -29,7 +29,14 @@ const scenes: Record<string, Scene> = {
   'room-menu': async p => { await openRoot(p); await openMessageMenu(p, 3); },
   'room-reply': async p => { await openRoot(p); await openMessageMenu(p, 3); await p.getByRole('menuitem', { name: /^Reply to/ }).click(); },
   'room-react': async p => { await openRoot(p); await openMessageMenu(p, 3); await p.getByRole('menuitem', { name: /^Choose reaction/ }).click(); },
-  'room-own-menu': async p => { await openRoot(p); await sendMessage(p, 'my own message to edit'); const n = await p.locator('.onyx-msg-menu-trigger').count(); await openMessageMenu(p, n - 1); /* Edit/Delete are server-capability gated; see P2-15 */ },
+  'room-own-menu': async p => {
+    const wire = await openRoot(p);
+    wire.push(`@time=${new Date().toISOString()};msgid=audit-own-menu :kai!kai@onyx.test PRIVMSG #root :My own message to edit`);
+    await expect(p.getByText('My own message to edit', { exact: true })).toBeVisible();
+    const count = await p.locator('.onyx-msg-menu-trigger').count();
+    await openMessageMenu(p, count - 1);
+    await expect(p.getByRole('menu', { name: 'Actions for message from kai' })).toBeVisible();
+  },
   'room-profile-card': async p => { await openRoot(p); await p.getByRole('button', { name: /Open profile for mara/ }).first().click(); await settle(p); },
   'composer-slash': async p => { await openRoot(p); await p.getByLabel('Message', { exact: true }).fill('/'); await expect(p.getByTestId('slash-suggestions')).toBeVisible(); },
   'composer-sendlater': async p => { await openRoot(p); await p.getByLabel('Message', { exact: true }).fill('later'); await openComposerTray(p); const later = p.getByRole('button', { name: /Send later|Schedule message/ }); await expect(later).toBeVisible(); if (await later.isEnabled()) await later.click(); },

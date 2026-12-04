@@ -1,9 +1,7 @@
 module View.Invite exposing (route, view)
 
-{-| Invite landing page, mirroring `src/routes/Invite.tsx`: the join
-door (destination card, preview, access note) plus the display-name
-form (validation, join link, clipboard copy, sign-in escape hatch),
-inside the public frame with the "Friends" context line.
+{-| Invite landing page with a destination, display-name form, and
+optional invite context inside the public frame.
 
 Fold ownership: the query card, join/sign-in hrefs, and name
 validation live in `App` (`inviteCard`, `inviteJoinHref`,
@@ -11,25 +9,16 @@ validation live in `App` (`inviteCard`, `inviteJoinHref`,
 outbound with a single-flight guard. Document metadata beyond the
 title (description/meta dance) stays ports-side.
 
-Narrowings: the decorative vein SVG is a CSS-owned `div` (no elm/svg
-dependency — the artwork is `aria-hidden` either way); moving focus
-to the name field on a failed submit is a DOM behaviour; the PWA
-update-coordinator hold while typing stays ports-side.
+The PWA update-coordinator hold while typing stays ports-side.
 -}
 
-import App exposing (InviteCopy(..), Model, Msg(..), inviteCard, inviteJoinHref, inviteSignInHref)
-import Html exposing (Html, a, aside, button, div, form, h1, input, label, p, section, span, text)
+import App exposing (InviteCopy(..), Model, Msg(..), inviteCard, inviteSignInHref)
+import Html exposing (Html, a, button, div, form, h1, input, label, p, section, text)
 import Html.Attributes exposing (attribute, class, disabled, href, id, maxlength, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, preventDefaultOn)
 import Invite
 import Json.Decode as Decode
 import View.PublicFrame exposing (frame)
-
-
-contextLine : Html Msg
-contextLine =
-    p [ class "site-context-line" ]
-        [ text "Friends — invite" ]
 
 
 copyButtonLabel : InviteCopy -> String
@@ -52,85 +41,50 @@ copyStatusText copy =
             "Invite link copied to clipboard."
 
         CopyFailed ->
-            "Copy failed. You can still join below."
+            "Couldn’t copy the invite link."
 
         _ ->
             ""
 
 
-destination : Invite.InviteCard -> Html Msg
-destination card =
-    let
-        heading =
-            case card.channel of
-                Just "#root" ->
-                    "Join #root"
+inviteDetails : Invite.InviteCard -> Html Msg
+inviteDetails card =
+    case card.channel of
+        Nothing ->
+            text ""
 
-                _ ->
-                    Invite.inviteHeadline card
-
-        roomMark =
-            String.left 1 (Maybe.withDefault "#" card.channel)
-    in
-    aside [ class "invite-destination" ]
-        ([ div [ class "invite-identity" ]
-            [ span [ class "invite-room-mark", attribute "aria-hidden" "true" ] [ text roomMark ]
-            , div [ class "invite-identity-copy" ]
-                [ h1 [ id "invite-heading" ] [ text heading ]
-                , p [ class "invite-lede" ] [ text (Invite.inviteWelcome card) ]
-                ]
-            ]
-         ]
-            ++ (if card.channel == Nothing then
-                    [ p [ class "invite-recovery", attribute "role" "note" ]
-                        [ text "This link does not name a room. Open Onyx and choose one there, or ask your friend for a new room invite." ]
+        Just _ ->
+            div [ class "invite-details" ]
+                (List.filterMap identity
+                    [ Maybe.map (\name -> p [] [ text ("Shared by " ++ name) ]) card.inviter
+                    , Maybe.map (\topic -> p [] [ text topic ]) card.topic
+                    , Just (p [] [ text "Room access rules still apply."])
                     ]
-
-                else
-                    [ div [ class "invite-preview", attribute "role" "note", attribute "aria-label" "Invite preview" ]
-                        ([ p [ class "invite-preview-title" ] [ text (Invite.inviteTitle card) ]
-                         , p [ class "invite-preview-desc" ] [ text (Invite.inviteDescription card) ]
-                         ]
-                            ++ (case card.topic of
-                                    Just topic ->
-                                        [ p [ class "invite-preview-topic" ] [ text topic ] ]
-
-                                    Nothing ->
-                                        []
-                               )
-                        )
-                    ]
-               )
-            ++ [ p [ class "invite-access-note", attribute "role" "note" ]
-                    [ text "This link points to a destination. The room still applies its own access rules when you join." ]
-               ]
-        )
+                )
 
 
-joinForm : Model -> Html Msg
-joinForm model =
+joinForm : Model -> String -> Html Msg
+joinForm model actionLabel =
     let
-        invalid =
-            Invite.guestNameError model.inviteName /= Nothing
-
         busy =
             model.inviteCopy == CopyBusy
 
-        joinLink =
-            if invalid then
-                a [ class "r-btn primary", attribute "data-testid" "invite-join", onClick InviteJoinSubmit ]
-                    [ text "Join" ]
+        errorAttributes =
+            case model.inviteNameError of
+                Just _ ->
+                    [ attribute "aria-invalid" "true"
+                    , attribute "aria-describedby" "invite-name-error"
+                    ]
 
-            else
-                a [ class "r-btn primary", href (inviteJoinHref model), attribute "data-testid" "invite-join" ]
-                    [ text "Join" ]
+                Nothing ->
+                    []
     in
     div [ class "invite-form-panel" ]
         [ form [ class "invite-join", preventDefaultOn "submit" (Decode.succeed ( InviteJoinSubmit, True )) ]
             [ div [ class "form-field" ]
                 ([ label [ attribute "for" "invite-display-name" ] [ text "Display name" ]
                  , input
-                    [ id "invite-display-name"
+                    ([ id "invite-display-name"
                     , type_ "text"
                     , placeholder "your-name"
                     , attribute "autocomplete" "username"
@@ -138,18 +92,20 @@ joinForm model =
                     , value model.inviteName
                     , onInput InviteNameInput
                     ]
+                        ++ errorAttributes
+                    )
                     []
                  ]
                     ++ (case model.inviteNameError of
                             Just err ->
-                                [ p [ class "form-field-error", attribute "role" "alert" ] [ text err ] ]
+                                [ p [ id "invite-name-error", class "form-field-error", attribute "role" "alert" ] [ text err ] ]
 
                             Nothing ->
                                 []
                        )
                 )
             , div [ class "invite-actions" ]
-                [ joinLink
+                [ button [ type_ "submit", class "r-btn primary", attribute "data-testid" "invite-join" ] [ text actionLabel ]
                 , button
                     [ type_ "button"
                     , class "r-btn ghost"
@@ -189,8 +145,10 @@ view model =
         , div [ class "r-veins", attribute "aria-hidden" "true" ] []
         , div [ class "r-grain", attribute "aria-hidden" "true" ] []
         , section [ class "invite-door", attribute "aria-labelledby" "invite-heading" ]
-            [ destination card
-            , joinForm model
+            [ h1 [ id "invite-heading" ] [ text ("Join " ++ Maybe.withDefault card.network card.channel) ]
+            , p [ class "invite-lede" ] [ text (Invite.inviteWelcome card) ]
+            , joinForm model (if card.channel == Nothing then "Open Onyx" else "Join")
+            , inviteDetails card
             ]
         ]
 
@@ -198,4 +156,4 @@ view model =
 {-| The invite route inside the public frame. -}
 route : Model -> List (Html Msg)
 route model =
-    [ frame model "/invite/" "Onyx invite" (Just contextLine) [ view model ] ]
+    [ frame model "/invite/" "Onyx invite" Nothing [ view model ] ]

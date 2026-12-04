@@ -81,21 +81,20 @@ pnpm test:e2e:elm:audit
 `tests/e2e/elm-audit-*.spec.ts` encode the UI audit findings (one test per
 finding id), every shell surface, keyboard-only journeys, every public route,
 the profile overlay, the brand mark, every built-in look (with AA contrast
-checks and screenshots), and the `/stats` widgets against a mocked feed. Specs
-talk only to a mock IRC server answered through `page.routeWebSocket`
-(`tests/e2e/elm-audit-wire.mjs`).
+checks and screenshots), and the `/stats` widgets against a mocked feed. The
+IRC fixture in `tests/e2e/elm-audit-wire.mjs` serves replies through Playwright
+interception or a loopback TLS WebSocket for the service-worker update tests.
 
 ```sh
-pnpm test:e2e:elm:audit                               # chromium, chromium-light, chromium-reduced-motion, iphone-13, iphone-13-light, iphone-se
-pnpm test:e2e:elm:audit -- --project iphone-13 elm-audit-findings
+pnpm test:e2e:elm:audit                               # desktop and phone profiles in Chromium
+pnpm test:e2e:elm:audit --project=iphone-13 elm-audit-findings
 ONYX_AUDIT_ORIGIN=http://127.0.0.1:8933 pnpm test:e2e:elm:audit    # against an already-served build
-ONYX_FIREFOX_EXECUTABLE=/path/to/firefox pnpm test:e2e:elm:audit -- --project firefox
+ONYX_FIREFOX_EXECUTABLE=/path/to/firefox pnpm test:e2e:elm:audit --project=firefox --project=firefox-forced-colors
+ONYX_AUDIT_WEBKIT=1 pnpm test:e2e:elm:audit --project=webkit-iphone-13
 ```
 
-Stock Firefox runs over WebDriver BiDi (`moz-firefox` channel). Under BiDi,
-Playwright's trace instrumentation raises `Permission denied to access property
-"length"` on every page while plain Firefox logs none, so the specs ignore that
-one message.
+See [testing and release](../docs/testing-and-release.md#ui-audit) for browser
+setup and diagnostic details.
 
 ### Screenshots
 

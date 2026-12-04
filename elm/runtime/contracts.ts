@@ -142,6 +142,7 @@ type DomainPayloads = {
   'scheduled.reconcile': { readonly scheduleRef: string; readonly expectedRevision: number };
   'anchor.viewed': { readonly conversationId: ConversationId; readonly messageId: string | null; readonly timestamp: string | null };
   'anchor.load': { readonly conversationId: ConversationId };
+  'anchor.recent': Record<string, never>;
   'settings.preview': { readonly inputRef: string };
   'settings.apply': { readonly previewRef: string; readonly enabledOptIns: readonly string[] };
   'settings.export': { readonly outputRef: string };
@@ -153,7 +154,7 @@ type DomainPayloads = {
   'group.trust-preview': { readonly conversationId: ConversationId; readonly accountId: AccountId; readonly deviceId: string };
   'group.trust-confirm': { readonly previewRef: string; readonly confirm: true };
   'group.author-plan': { readonly conversationId: ConversationId; readonly expectedEpoch: number; readonly expectedCommitHash: string; readonly excludeDevice: { readonly accountId: AccountId; readonly deviceId: string } | null };
-  'group.author-commit': { readonly planRef: string; readonly confirmMembershipRevision: string; readonly confirmBackupEnabled: true };
+  'group.author-commit': { readonly planRef: string; readonly confirmBackupEnabled: true };
   'group.enroll': { readonly conversationId: ConversationId; readonly confirm: true };
   'group.welcome-request': { readonly conversationId: ConversationId; readonly expectedEpoch: number; readonly expectedCommitHash: string };
   'group.remove-device': { readonly conversationId: ConversationId; readonly accountId: AccountId; readonly deviceId: string; readonly expectedEpoch: number; readonly expectedCommitHash: string; readonly confirm: true };
@@ -312,9 +313,9 @@ export type DraftPublicView = { readonly conversationId: ConversationId; readonl
 export type PublicMessageRow = { readonly conversationId: ConversationId; readonly messageId: MessageId | null; readonly sender: string; readonly body: string; readonly timestamp: WireTimestamp | null; readonly privacy: 'plain' | 'dm-ciphertext' | 'room-ciphertext' | 'locked' };
 export type StorageItemMetadata = { readonly recordRef: string; readonly label: string; readonly state: 'legacy' | 'quarantined' | 'admitted' | 'recoverable' };
 export type StoragePlanView = { readonly planRef: string; readonly selectedCount: number; readonly retainedCount: number };
-export type JournalPublicEntry = { readonly entryRef: string; readonly clientIntentId: RequestId; readonly conversationId: ConversationId; readonly intent: 'chat' | 'memo'; readonly durability: 'durable' | 'volatile'; readonly state: 'queued' | 'held' | 'dispatching' | 'transport-admitted' | 'server-accepted' | 'delivery-unknown' | 'review-required' | 'cancelled'; readonly createdAtMs: number };
+export type JournalPublicEntry = { readonly entryRef: string; readonly clientIntentId: RequestId; readonly conversationId: ConversationId; readonly intent: 'chat' | 'memo'; readonly durability: 'durable' | 'volatile'; readonly state: 'queued' | 'held' | 'dispatching' | 'transport-admitted' | 'server-accepted' | 'server-rejected' | 'delivery-unknown' | 'review-required' | 'cancelled'; readonly createdAtMs: number };
 export type ScheduledSummary = { readonly scheduleRef: string; readonly operationId: string | null; readonly clientIntentId: RequestId | null; readonly conversationId: ConversationId | null; readonly dueAtMs: number | null; readonly messageKind: 'message' | 'action' | null; readonly replyTo: MessageId | null; readonly audiencePrefix: string | null; readonly revision: number | null; readonly mode: 'durable' | 'volatile'; readonly state: 'scheduled' | 'dispatching' | 'delivery-unknown' | 'legacy-review' | 'policy-review' };
-export type PublicGroupPlan = { readonly planRef: string; readonly conversationId: ConversationId; readonly priorEpoch: number; readonly nextEpoch: number; readonly membershipRevision: string; readonly recipientCount: number; readonly backupRequired: boolean };
+export type PublicGroupPlan = { readonly planRef: string; readonly conversationId: ConversationId; readonly priorEpoch: number; readonly nextEpoch: number; readonly recipientCount: number; readonly backupRequired: boolean };
 export type PublicGroupBootstrapPreview = { readonly previewRef: string; readonly epoch: number; readonly commitHashHex: string; readonly signerAccountId: AccountId; readonly signerDeviceId: string; readonly signerFingerprint: string; readonly recipientDeviceId: string; readonly historyVerified: false };
 export type PublicDeviceMetadata = { readonly accountId: AccountId | null; readonly deviceId: string; readonly trusted: 'trusted' | 'untrusted' | 'unknown'; readonly current: boolean };
 export type WorkerView = { readonly status: import('./worker-lifecycle').WorkerStatusKind; readonly reason: import('./worker-lifecycle').WorkerReason; readonly pendingClientCount: number; readonly buildId: string; readonly targetRef: string | null; readonly activationRef: string | null };

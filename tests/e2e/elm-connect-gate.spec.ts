@@ -108,8 +108,9 @@ test('sign in hands the DOM-owned password to the runtime and clears it', async 
   await expect(page.locator('#connection-password')).toHaveValue('');
   await expect(page.getByTestId('connect-submit')).toHaveText('Signing in…');
   expect(await page.locator('#app').evaluate(element => element.innerHTML.includes('fixture-secret-1'))).toBe(false);
-  // The account landing retires the gate.
-  wire.socket()!.send(':server 900 guest guest!u@h alice :You are now logged in as alice');
+  // IDENTIFY replies with a private server notice, not a 900 numeric.
+  wire.socket()!.send(':server NOTICE guest :You are now identified as alice');
+  await expect.poll(() => wire.sent).toContain('NICK alice');
   await expect(page.getByTestId('connect')).toHaveCount(0);
   await expect(page.locator('.onyx-shell')).toBeVisible();
 });

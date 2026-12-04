@@ -710,7 +710,7 @@ threadWindow =
                         update (ChannelSelect "#c") room
 
                     html =
-                        View.Thread.thread opened |> Query.fromHtml
+                        View.Thread.unreadJump opened |> Query.fromHtml
 
                     ( jumped, _ ) =
                         update ThreadJumpUnread opened

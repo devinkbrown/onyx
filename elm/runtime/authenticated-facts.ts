@@ -9,6 +9,7 @@ import {
 } from './contracts';
 import { formatIRCLine, normalizeCase, parseIRCMessage, parseNamesPrefix, parsePREFIX } from '../../src/lib/irc/parser';
 import { GroupDeviceDirectoryCollector, encodeGroupDeviceDirectoryEntry, deriveGroupDeviceId, type GroupDeviceDirectorySnapshot } from '../../src/lib/e2ee/groupDeviceDirectory';
+import { buildIdentityTranscript, toHex } from '../../src/lib/e2ee/deviceSign';
 
 const MAX_PENDING = 32;
 const MAX_DIRECTORIES = 256;
@@ -66,7 +67,7 @@ type Room = {
   hidden: boolean; propsComplete: boolean; props: Map<string, string>;
   modesComplete: boolean; channelModes: Set<string>; policyGeneration: number; membershipGeneration: number; sourceRevision: string | null;
 };
-type Pending = { id: string; owner: OwnerSnapshot; physical: LocalPhysicalEpoch | null; kind: 'names'|'prop'|'mode'|'whois'|'metadata'|'directory'|'publish'; target: string; account?: string; token?: string; timer: ReturnType<typeof setTimeout>; directory?: GroupDeviceDirectoryCollector; resolve?: (value: unknown) => void; rows: number; memberNick?: string; member?: Member; namesGeneration?: number; whoisUserSeen?: boolean; whoisAccountSeen?: boolean };
+type Pending = { id: string; owner: OwnerSnapshot; physical: LocalPhysicalEpoch | null; kind: 'names'|'prop'|'mode'|'whois'|'metadata'|'directory'|'publish'|'media-enroll'; target: string; account?: string; token?: string; timer: ReturnType<typeof setTimeout>; directory?: GroupDeviceDirectoryCollector; resolve?: (value: unknown) => void; rows: number; memberNick?: string; member?: Member; namesGeneration?: number; whoisUserSeen?: boolean; whoisAccountSeen?: boolean };
 type CreateIntent = { ref: string; owner: OwnerSnapshot; target: string; canonical: string; label: string; admission: 'pending'|'unknown'|'admitted'|'blocked'; objectId: string | null; reserved: boolean };
 type DirectPeer = { readonly owner: OwnerSnapshot; readonly nick: string; accountId: AccountId | null; complete: boolean; metadataComplete: boolean; designated: boolean; readonly revision: string };
 
@@ -353,6 +354,19 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
       return verified?.algorithm==='onyx-ogc1-v1'&&verified.publicKey===canonical;
     } finally { entry.signerPub.fill(0); entry.encryptionPub.fill(0); }
   }
+  async function enrollMediaIdentity(owner: OwnerSnapshot, label: string, publicKey: Uint8Array, sign: (transcript: Uint8Array) => Promise<Uint8Array | null>): Promise<boolean> {
+    if (!current(owner) || !owner.accountId || !options.currentServerPrefix()) return false;
+    const transcript = buildIdentityTranscript(owner.accountId, label, publicKey);
+    if (!transcript) return false;
+    const signature = await sign(transcript);
+    if (!current(owner) || signature?.byteLength !== 64
+      || [...pending.values()].some(item => item.kind === 'media-enroll' && samePhysical(item.owner, owner))) return false;
+    const request = begin(owner, 'media-enroll', '', { token: label });
+    if (!request) return false;
+    const acknowledgement = new Promise<boolean>(resolve => { request.resolve = value => resolve(value === true); });
+    if (send(owner, formatIRCLine('IDENTITY', 'ADD', label, toHex(publicKey), toHex(signature))).kind !== 'transport-admitted') clearPending(request);
+    return await acknowledgement && current(owner, request.physical);
+  }
   function noteCreateIntent(input: {context:FactContext;target:string;label?:string}): string|null {
     const owner=input.context.owner;
     if(!current(owner)||!mapping||!validRoom(input.target)||!input.label||input.label.length>64||/[\s\r\n]/u.test(input.label)) return null;
@@ -430,6 +444,15 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
     if(input.sourceKind==='user'&&(!msg.prefix||serverSource))return;
     if(input.sourceKind==='prefixless-protocol')return;
     const own=ownNick??options.currentNick?.()??null;
+    if (serverSource && msg.command === 'NOTICE' && msg.params.length === 2 && msg.params[0] === (options.currentNick?.() ?? own)) {
+      const label = /^IDENTITY ADDED label=([A-Za-z0-9_.-]{1,32})$/u.exec(msg.params[1] ?? '')?.[1];
+      if (label) {
+        const request = [...pending.values()].find(item => item.kind === 'media-enroll' && item.token === label
+          && item.owner.ownerRef === owner.ownerRef && samePhysical(item.owner, owner));
+        if (request) clearPending(request, true);
+        return;
+      }
+    }
     if(msg.command==='001'&&serverSource) { ownNick=msg.params[0]??ownNick; return; }
     if(msg.command==='005'&&serverSource) {
       const previousJoined=[...rooms.values()].filter(room=>room.joined).map(room=>room.target);
@@ -535,6 +558,9 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
       if(prop&&value!==undefined)room.props.set(prop,value);return;
     }
     if(msg.command==='819'&&msg.params[1]) {
+      // These snapshots use an unlabelled PROP list. Labelled replies and
+      // batch children belong to other commands, such as composer deletions.
+      if (msg.tags.label !== undefined || msg.tags.batch !== undefined) return;
       const room=getRoom(owner,msg.params[1]);if(!room)return;
       const p=findRoomPending(owner,'prop',room.target);if(!p)return;
       room.propsComplete=true;room.policyGeneration++;room.sourceRevision=`prop:${owner.connectionGeneration}:${room.policyGeneration}`;clearPending(p);finishRoomIfReady(owner,room);return;
@@ -683,7 +709,7 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
   }
   function dispose():void { if(disposed)return;retire();disposed=true;listeners.dispose(); }
   return Object.freeze({ ingest, onRegistered, observeJoinedTarget, policySnapshot, canonicalConversationKey, conversationKeyScheme, mappingFence,
-    roomMembershipFacts, roomPolicyFacts, resolvePeerAccount, resolvePeerConversation, observeDmTarget, dmPolicySnapshot, authenticatedDirectory, ensureRegisteredDevice, noteCreateIntent, observeCreateAdmission,
+    roomMembershipFacts, roomPolicyFacts, resolvePeerAccount, resolvePeerConversation, observeDmTarget, dmPolicySnapshot, authenticatedDirectory, ensureRegisteredDevice, enrollMediaIdentity, noteCreateIntent, observeCreateAdmission,
     freshCreateFact, reserveFreshCreateFact, validateFreshCreateFact, retire, dispose });
 }
 

@@ -13,7 +13,11 @@ import Dict
 import Expect
 import Html
 import Html.Attributes as Attr
+import Ids
+import Json.Decode as Decode
+import Json.Encode as Encode
 import Nav
+import RuntimeDomain
 import Set
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
@@ -300,9 +304,170 @@ viewSuite =
         , test "Home lists what needs you and opens it" <|
             \_ ->
                 render (step (NavSelect Nav.Home) inRoom)
-                    |> Query.find [ Selector.class "onyx-home-row" ]
+                    |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "bob, Direct message, 1 unread") ]
                     |> Event.simulate Event.click
                     |> Event.expect (ChannelSelect "bob")
+        , test "Home continues the last conversation and shows unread rooms separately" <|
+            \_ ->
+                let
+                    view =
+                        step (NavSelect Nav.Home) inRoom
+                            |> (\model -> feed model ":alice!u@h PRIVMSG #d :news from the room")
+                            |> render
+                in
+                Expect.all
+                    [ \_ -> Query.has [ Selector.text "Continue reading", Selector.text "Unread rooms" ] view
+                    , \_ -> view |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "#c, Room") ] |> Event.simulate Event.click |> Event.expect (ChannelSelect "#c")
+                    , \_ -> view |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "#d, Room, 1 unread") ] |> Event.simulate Event.click |> Event.expect (ChannelSelect "#d")
+                    ]
+                    ()
+        , test "a restored room waits for a click and a retired owner's reply cannot reopen it" <|
+            \_ ->
+                let
+                    owner =
+                        { ownerRef = "homeResumeOwnerAccount000001", networkId = "network", accountId = Just "alice", accountGeneration = 1, connectionGeneration = 1 }
+
+                    ( signedIn, outgoing ) =
+                        update (RuntimeOwnerStateReceived owner) { blank | connection = Live, serverPrefix = Just "irc.example" }
+                in
+                case List.filter ((/=) SessionTokenIssueRequested) outgoing of
+                    [ RuntimeDomainCommand command ] ->
+                        Encode.object
+                            [ ( "schemaVersion", Encode.int 1 )
+                            , ( "requestId", Encode.string (Ids.requestIdToRuntime command.requestId) )
+                            , ( "ownerRef", Encode.string owner.ownerRef )
+                            , ( "accountGeneration", Encode.int owner.accountGeneration )
+                            , ( "connectionGeneration", Encode.int owner.connectionGeneration )
+                            , ( "domain", Encode.string "anchor" )
+                            , ( "action", Encode.string "recent" )
+                            , ( "status", Encode.string "accepted" )
+                            , ( "completionScope", Encode.string "local" )
+                            , ( "reason", Encode.null )
+                            , ( "view", Encode.object [ ( "kind", Encode.string "anchor" ), ( "conversationId", Encode.string "#restored" ) ] )
+                            ]
+                            |> Decode.decodeValue RuntimeDomain.decodeResult
+                            |> (\decoded ->
+                                    case decoded of
+                                        Ok result ->
+                                            let
+                                                delivery =
+                                                    RuntimeDomainResultReceived result
+
+                                                ( ready, effects ) =
+                                                    update delivery signedIn
+
+                                                replacement =
+                                                    { owner | ownerRef = "homeResumeOwnerAccount000002", accountId = Just "bob", accountGeneration = 2 }
+
+                                                replaced =
+                                                    step (RuntimeOwnerStateReceived replacement) ready
+                                            in
+                                            Expect.all
+                                                [ \_ -> Expect.equal RuntimeDomain.AnchorRecent command.action
+                                                , \_ -> Expect.equal [] effects
+                                                , \_ -> Expect.equal (Just "#restored") ready.homeResumeTarget
+                                                , \_ -> Expect.equal [ SendLine "JOIN #restored\r\n" ] (update HomeResumeOpen ready |> Tuple.second)
+                                                , \_ -> Expect.equal Nothing (step delivery replaced |> .homeResumeTarget)
+                                                ]
+                                                ()
+
+                                        Err error ->
+                                            Expect.fail (Decode.errorToString error)
+                               )
+
+                    _ ->
+                        Expect.fail "Expected a single account-scoped resume read"
+        , test "Home opens a restored direct message through the Messages collection" <|
+            \_ ->
+                let
+                    owner =
+                        { ownerRef = "homeResumeOwnerAccount000001", networkId = "network", accountId = Just "alice", accountGeneration = 1, connectionGeneration = 1 }
+
+                    home =
+                        { blank | connection = Live, runtimeOwnerStamp = Just owner, homeResumeTarget = Just "peer" }
+
+                    ( opened, effects ) =
+                        update HomeResumeOpen home
+                in
+                Expect.all
+                    [ \_ ->
+                        render home
+                            |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "peer, Direct message") ]
+                            |> Event.simulate Event.click
+                            |> Event.expect HomeResumeOpen
+                    , \_ -> Expect.equal ( Just "peer", Nav.Messages ) ( opened.activeChannel, opened.navSection )
+                    , \_ -> Expect.equal False (List.any (\effect -> effect == SendLine "JOIN peer\r\n") effects)
+                    ]
+                    ()
+        , test "Home catches up conversations while keeping the invite and selected room" <|
+            \_ ->
+                let
+                    seed =
+                        step (NavSelect Nav.Home) inRoom
+
+                    before =
+                        { seed | caps = [ "draft/read-marker" ] }
+                            |> (\model -> feed model ":alice!u@h PRIVMSG #d :hi me")
+                            |> (\model -> feed model ":alice!u@h INVITE me #d")
+
+                    ( after, effects ) =
+                        update HomeMarkAllCaughtUp before
+
+                    inviteRead note =
+                        note.kind == NotifInvite && Set.member note.id after.readNotificationIds
+
+                    markLine effect =
+                        case effect of
+                            SendLine line ->
+                                if String.startsWith "MARKREAD " line then
+                                    Just (String.split " " line |> List.drop 1 |> List.head)
+
+                                else
+                                    Nothing
+
+                            _ ->
+                                Nothing
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just "#c") after.activeChannel
+                    , \_ -> Expect.equal Nav.Home after.navSection
+                    , \_ -> Expect.equal (Just 0) (Dict.get "#d" after.channels |> Maybe.map .unread)
+                    , \_ -> Expect.equal Nothing (Dict.get "#d" after.firstUnreadId)
+                    , \_ -> Expect.equal 1 (List.length (List.filter (\note -> note.kind == NotifInvite) after.notifications))
+                    , \_ -> Expect.equal False (List.any inviteRead after.notifications)
+                    , \_ -> Expect.equal [ Just "#d", Just "bob" ] (List.filterMap markLine effects)
+                    , \_ -> Expect.equal [] (update HomeMarkAllCaughtUp after |> Tuple.second)
+                    , \_ -> Expect.equal [] (update HomeMarkAllCaughtUp { before | navSection = Nav.Rooms } |> Tuple.second)
+                    ]
+                    ()
+        , test "Home catch-up leaves subsequently replayed messages beyond the loaded boundary unread" <|
+            \_ ->
+                let
+                    home =
+                        step (NavSelect Nav.Home) inRoom
+
+                    before =
+                        { home | caps = [ "draft/read-marker" ], nowMs = 10000 }
+                            |> (\model -> feed model "@time=1970-01-01T00:00:02.000Z;msgid=seen :alice!u@h PRIVMSG #d :loaded before catch-up")
+                            |> (\model -> feed model "@time=1970-01-01T00:00:09.000Z;msgid=own :me!u@h PRIVMSG #d :my own message")
+                            |> (\model -> feed model "@time=1970-01-01T00:00:01.000Z;msgid=older :alice!u@h PRIVMSG #d :received out of order")
+
+                    ( caughtUp, effects ) =
+                        update HomeMarkAllCaughtUp before
+
+                    replayed =
+                        caughtUp
+                            |> (\model -> feed model ":irc.example BATCH +h chathistory #d")
+                            |> (\model -> feed model "@batch=h;time=1970-01-01T00:00:05.000Z;msgid=late :alice!u@h PRIVMSG #d :arrived after catch-up")
+                            |> (\model -> feed model ":irc.example BATCH -h")
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just "1970-01-01T00:00:02.000Z") (Dict.get "#d" caughtUp.viewedReadMarkers)
+                    , \_ -> Expect.equal True (List.member (SendLine "MARKREAD #d timestamp=1970-01-01T00:00:02.000Z\r\n") effects)
+                    , \_ -> Expect.equal (Just 0) (Dict.get "#d" caughtUp.channels |> Maybe.map .unread)
+                    , \_ -> Expect.equal (Just 1) (Dict.get "#d" replayed.channels |> Maybe.map .unread)
+                    ]
+                    ()
         , test "a pushed conversation offers a labelled back control" <|
             \_ ->
                 render inRoom

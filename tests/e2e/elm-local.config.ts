@@ -14,7 +14,10 @@ function validEndpoint(value: string | undefined, protocol: string): boolean {
     return url.protocol === protocol && url.hostname === '127.0.0.1' && Number(url.port) > 0 && !url.username && !url.password && !url.search && !url.hash;
   } catch { return false; }
 }
-if (!baseURL || !localWs || !validEndpoint(baseURL, 'https:') || !validEndpoint(localWs, 'wss:')) {
+const groupPeerWs = process.env.ONYX_ELM_LAB_GROUP_PEER_WS;
+const firefox = process.env.ONYX_FIREFOX_EXECUTABLE;
+if (!baseURL || !localWs || !validEndpoint(baseURL, 'https:') || !validEndpoint(localWs, 'wss:')
+  || groupPeerWs && (!validEndpoint(groupPeerWs, 'wss:') || new URL(groupPeerWs).origin === new URL(localWs).origin)) {
   throw new Error('local_lab_requires_explicit_loopback_endpoints');
 }
 
@@ -28,13 +31,13 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 20_000 },
   reporter: 'list',
-  outputDir: path.join(ARTIFACTS, 'elm-local'),
+  outputDir: process.env.ONYX_ELM_LAB_OUTPUT_DIR ?? path.join(ARTIFACTS, 'elm-local'),
   use: {
     baseURL,
     ignoreHTTPSErrors: process.env.ONYX_ELM_LAB_CERT_BYPASS === '1',
     serviceWorkers: 'block',
     headless: true,
-    ...devices['Desktop Chrome'],
-    launchOptions: { executablePath: '/usr/bin/chromium' },
+    ...(firefox ? { ...devices['Desktop Firefox'], channel: 'moz-firefox' } : devices['Desktop Chrome']),
+    launchOptions: { executablePath: firefox || '/usr/bin/chromium' },
   },
 });

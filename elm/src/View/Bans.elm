@@ -19,6 +19,7 @@ import Moderation
 import Modes
 import Prefs
 import String
+import View.AccessDesk
 
 
 banPanel : Model -> String -> Html Msg
@@ -60,6 +61,7 @@ banPanel model channel =
                 ++ entryList model channel view
                 ++ addForm model channel live
                 ++ deskForms model channel live
+                ++ [ View.AccessDesk.view model channel ]
                 ++ deskActivity model channel
                 ++ [ protocolDisclosure model channel ]
                 ++ reviewDialog model channel

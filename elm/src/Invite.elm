@@ -638,10 +638,10 @@ inviteWelcome : InviteCard -> String
 inviteWelcome card =
     case card.channel of
         Just _ ->
-            "Choose a display name to walk in."
+            "Choose a display name to join the room."
 
         Nothing ->
-            "Choose a display name, then pick a room once you are in."
+            "This invite has no room. Choose a display name, then pick a room in Onyx."
 
 
 {-| Human description (`og:description`). -}

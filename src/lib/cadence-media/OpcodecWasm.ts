@@ -125,41 +125,6 @@ async function loadModule(url: string): Promise<EmModule> {
   throw new Error(`Voice codec unavailable (opcodec_wasm.js not found)`);
 }
 
-/**
- * Evaluate the Emscripten bundle text in the worker's GLOBAL scope.
- *
- * `public/opcodec_wasm.js` declares `var createOpcodec = …` at top level. To
- * attach that `var` to the worker global (so `self.createOpcodec` resolves), the
- * script must run in global scope. Indirect `eval` — `(0, eval)(text)` — does
- * exactly that: unlike a direct `eval(text)` call (function/module scope) or a
- * blob `import()` (module scope, where top-level `var` stays module-local and
- * never reaches `self`), indirect eval runs its argument as a global script.
- */
-function evalInWorkerGlobalScope(scriptText: string): void {
-  // The `(0, eval)` form forces the indirect (global-scope) eval semantics.
-  const indirectEval = eval;
-  (indirectEval as (s: string) => unknown)(scriptText);
-}
-
-/**
- * Load + evaluate the opcodec bundle into the worker global.
- *
- * This worker is spawned as a MODULE worker (`new Worker(url, { type: 'module' })`)
- * because `videoEncodeWorker.ts` uses ES `import`. Two consequences:
- *
- *   - `importScripts` is present on the global but THROWS when called
- *     ("Module scripts don't support importScripts()"), so a
- *     `typeof importScripts === 'function'` guard is not enough — we must guard
- *     the call itself.
- *   - A blob `import()` would run the bundle in MODULE scope, where its
- *     top-level `var createOpcodec` stays module-local and never reaches `self`.
- *
- * So the primary path fetches the bundle text and evaluates it in GLOBAL scope
- * via indirect `eval` (see `evalInWorkerGlobalScope`), which makes the
- * top-level `var createOpcodec` a property of the worker global. `importScripts`
- * is kept only as a best-effort fallback for classic workers and is ignored if
- * it throws.
- */
 async function loadModuleInWorker(url: string): Promise<EmModule> {
   const MAX_ATTEMPTS = 3;
   const retryDelays  = [500, 1000, 2000];
@@ -169,24 +134,11 @@ async function loadModuleInWorker(url: string): Promise<EmModule> {
     if (attempt > 0) await new Promise(r => setTimeout(r, retryDelays[attempt - 1]));
     try {
       const scriptUrl = url + (attempt > 0 ? `?r=${attempt}` : '');
-      // Primary path (works in both module and classic workers): fetch the
-      // bundle and evaluate it in GLOBAL scope so its top-level
-      // `var createOpcodec` attaches to the worker global.
-      const text = await fetch(scriptUrl).then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.text();
-      });
-      evalInWorkerGlobalScope(text);
-
-      let factory = (self as any).createOpcodec as  ((arg?: Record<string, unknown>) => Promise<RawEmModule>) | undefined;
-      // Classic-worker fallback: if global eval somehow did not define the
-      // factory, try importScripts, swallowing its throw in module workers.
-      if (typeof factory !== 'function' && typeof (self as any).importScripts === 'function') {
-        try {
-          (self as any).importScripts(scriptUrl);
-          factory = (self as any).createOpcodec as  ((arg?: Record<string, unknown>) => Promise<RawEmModule>) | undefined;
-        } catch { /* module worker: importScripts unsupported — ignore */ }
-      }
+      // The site build exposes the factory for module imports without eval.
+      await import(/* @vite-ignore */ scriptUrl);
+      const factory = (self as typeof self & {
+        createOpcodec?: (options: Record<string, unknown>) => Promise<RawEmModule>;
+      }).createOpcodec;
       if (typeof factory !== 'function') {
         throw new Error('createOpcodec not defined after worker script load');
       }

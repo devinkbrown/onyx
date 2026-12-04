@@ -51,7 +51,7 @@ test('connection recovery remains keyboard operable after a failed mock registra
 
       registrations += 1;
       socket.send(`:mock.server 001 ${nick} :Welcome to the mock network.`);
-      socket.send(`:mock.server 005 ${nick} CASEMAPPING=ascii CHANTYPES=#& PREFIX=(ov)@+ :are supported by this server`);
+      socket.send(`:mock.server 005 ${nick} CASEMAPPING=ascii CHANTYPES=#& PREFIX=(ov)@+ NETWORK=Neighborhood :are supported by this server`);
       replacementNick = nick;
       sendFreshCurrentDm = (recipientNick, body) => socket.send(`:InboxFixture!u@mock PRIVMSG ${recipientNick} :${body}`);
     };
@@ -105,6 +105,10 @@ test('connection recovery remains keyboard operable after a failed mock registra
   await expect.poll(() => socketAttempts).toBe(2);
   await expect.poll(() => registrations).toBe(1);
   await expect(dialog.getByRole('status').getByText('Connected', { exact: true })).toBeVisible();
+  const connectionFacts = dialog.locator('.onyx-connect-facts');
+  await expect(connectionFacts.getByText('connection-keyboard.test', { exact: true })).toBeVisible();
+  await expect(connectionFacts.getByText('Reported network', { exact: true })).toBeVisible();
+  await expect(connectionFacts.getByText('Neighborhood', { exact: true })).toBeVisible();
 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();

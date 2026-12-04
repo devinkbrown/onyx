@@ -1,4 +1,4 @@
-module RuntimeDomain exposing (Action(..), decodeGroupItems, decodeOperatorItems, AccountCommunityView, Command, DraftRecovered, DraftRecoveryView, DraftRecoveryItem, MediaControlView, MediaDeviceView, MediaDeviceChoice, MediaQualityView, MediaTelemetryView, MediaRecordingView, MediaSoundcheckView, MediaCaptionView, MediaWebRtcView, PasskeyManagementView, PasskeyRow, ResultView, SafeItem, ScheduledItem, ScheduledListView, ServiceIntegrationView, ServiceIntegrationRow, SessionInventoryView, SessionLocalRow, SessionMeshRow, SessionRecoveryView, SessionRevocationView, Status(..), WebAuthnView, actionName, commandEncoder, decodeAccountCommunityView, decodeDraftRecoveryView, decodeMediaControlView, decodeMediaQualityView, decodePasskeyManagementView, decodeResult, decodeScheduledListView, decodeServiceIntegrationView, decodeSessionInventoryView, decodeSessionRecoveryView, decodeSessionRevocationView, decodeWebAuthnView)
+module RuntimeDomain exposing (Action(..), decodeGroupItems, decodeOperatorItems, AccountCommunityView, Command, DraftRecovered, DraftRecoveryView, DraftRecoveryItem, MediaControlView, MediaDeviceView, MediaDeviceChoice, MediaQualityView, MediaTelemetryView, MediaRecordingView, MediaSoundcheckView, MediaCaptionView, MediaWebRtcView, PasskeyManagementView, PasskeyRow, ResultView, SafeItem, ScheduledItem, ScheduledListView, ServiceIntegrationView, ServiceIntegrationRow, SessionInventoryView, SessionLocalRow, SessionMeshRow, SessionRecoveryView, SessionRevocationView, Status(..), WebAuthnView, acceptedReadAnchorDecoder, actionName, commandEncoder, decodeAccountCommunityView, decodeDraftRecoveryView, decodeMediaControlView, decodeMediaQualityView, decodePasskeyManagementView, decodeResult, decodeScheduledListView, decodeServiceIntegrationView, decodeSessionInventoryView, decodeSessionRecoveryView, decodeSessionRevocationView, decodeWebAuthnView)
 
 {-| Typed, reference-only commands for browser-private roadmap services.
 There is deliberately no constructor for a raw line, file body, bearer,
@@ -13,6 +13,7 @@ import Wire
 
 type Action
     = ListSessionIntents
+    | ListSessionCredentials
     | NewSessionAttachment
     | ResumeSession String Bool
     | RetrySession String Bool
@@ -112,7 +113,7 @@ type Action
     | GroupBootstrapApprove String
     | GroupBootstrapCancel String
     | GroupAuthorPlan String Int String
-    | GroupAuthorCommit String String
+    | GroupAuthorCommit String
     | GroupRemoveDevice String String String Int String
     | GroupBackupExport String Int String String String
     | GroupBackupImport String String String String
@@ -142,6 +143,7 @@ type Action
     | MediaScreenStop String
     | MediaWebRtcRun String String
     | MediaWebRtcStop String
+    | AnchorRecent
     | AnchorViewed String (Maybe String) (Maybe String)
     | AnchorLoad String
     | PushEnable String
@@ -492,6 +494,7 @@ actionName : Action -> String
 actionName action =
     case action of
         ListSessionIntents -> "list"
+        ListSessionCredentials -> "list"
         NewSessionAttachment -> "new-attachment"
         ResumeSession _ _ -> "resume"
         RetrySession _ _ -> "retry"
@@ -591,7 +594,7 @@ actionName action =
         GroupBootstrapApprove _ -> "bootstrap-approve"
         GroupBootstrapCancel _ -> "bootstrap-cancel"
         GroupAuthorPlan _ _ _ -> "author-plan"
-        GroupAuthorCommit _ _ -> "author-commit"
+        GroupAuthorCommit _ -> "author-commit"
         GroupRemoveDevice _ _ _ _ _ -> "remove-device"
         GroupBackupExport _ _ _ _ _ -> "backup-export"
         GroupBackupImport _ _ _ _ -> "backup-import"
@@ -621,6 +624,7 @@ actionName action =
         MediaScreenStop _ -> "screen-stop"
         MediaWebRtcRun _ _ -> "webrtc-run"
         MediaWebRtcStop _ -> "webrtc-stop"
+        AnchorRecent -> "recent"
         AnchorViewed _ _ _ -> "viewed"
         AnchorLoad _ -> "load"
         PushEnable _ -> "push-enable"
@@ -642,6 +646,7 @@ commandEncoder command =
         ( domain, payload ) =
             case command.action of
                 ListSessionIntents -> ( "tab-intent", Encode.object [] )
+                ListSessionCredentials -> ( "session", Encode.object [] )
                 NewSessionAttachment -> ( "session", Encode.object [] )
                 ResumeSession ref legacy -> ( "session", Encode.object ([ ( "credentialRef", Encode.string ref ) ] ++ (if legacy then [ ( "acceptLegacyNewAttachment", Encode.bool True ) ] else [])) )
                 RetrySession ref legacy -> ( "session", Encode.object ([ ( "credentialRef", Encode.string ref ) ] ++ (if legacy then [ ( "acceptLegacyNewAttachment", Encode.bool True ) ] else [])) )
@@ -769,7 +774,7 @@ commandEncoder command =
                 GroupBootstrapApprove previewRef -> ( "group", Encode.object [ ( "previewRef", Encode.string previewRef ), ( "confirm", Encode.bool True ) ] )
                 GroupBootstrapCancel previewRef -> ( "group", Encode.object [ ( "previewRef", Encode.string previewRef ) ] )
                 GroupAuthorPlan conversationId epoch commitHash -> ( "group", Encode.object [ ( "conversationId", Encode.string conversationId ), ( "expectedEpoch", Encode.int epoch ), ( "expectedCommitHash", Encode.string commitHash ), ( "excludeDevice", Encode.null ) ] )
-                GroupAuthorCommit planRef revision -> ( "group", Encode.object [ ( "planRef", Encode.string planRef ), ( "confirmMembershipRevision", Encode.string revision ), ( "confirmBackupEnabled", Encode.bool True ) ] )
+                GroupAuthorCommit planRef -> ( "group", Encode.object [ ( "planRef", Encode.string planRef ), ( "confirmBackupEnabled", Encode.bool True ) ] )
                 GroupRemoveDevice conversationId accountId deviceId epoch commitHash -> ( "group", Encode.object [ ( "conversationId", Encode.string conversationId ), ( "accountId", Encode.string accountId ), ( "deviceId", Encode.string deviceId ), ( "expectedEpoch", Encode.int epoch ), ( "expectedCommitHash", Encode.string commitHash ), ( "confirm", Encode.bool True ) ] )
                 GroupBackupExport conversationId epoch commitHash outputRef passwordRef -> ( "group", Encode.object [ ( "conversationId", Encode.string conversationId ), ( "epoch", Encode.int epoch ), ( "commitHashHex", Encode.string commitHash ), ( "outputRef", Encode.string outputRef ), ( "passwordRef", Encode.string passwordRef ) ] )
                 GroupBackupImport conversationId inputRef passwordRef networkId -> ( "group", Encode.object [ ( "conversationId", Encode.string conversationId ), ( "inputRef", Encode.string inputRef ), ( "passwordRef", Encode.string passwordRef ), ( "configuredNetworkId", Encode.string networkId ) ] )
@@ -799,6 +804,7 @@ commandEncoder command =
                 MediaScreenStop conversationId -> ( "media", Encode.object [ ( "conversationId", Encode.string conversationId ) ] )
                 MediaWebRtcRun captureRef kind -> ( "media", Encode.object [ ( "captureRef", Encode.string captureRef ), ( "kind", Encode.string kind ) ] )
                 MediaWebRtcStop experimentRef -> ( "media", Encode.object [ ( "experimentRef", Encode.string experimentRef ) ] )
+                AnchorRecent -> ( "anchor", Encode.object [] )
                 AnchorViewed conversationId messageId timestamp ->
                     ( "anchor"
                     , Encode.object
@@ -1754,6 +1760,21 @@ runtimeIdDecoder parse print label =
             )
 
 
+acceptedReadAnchorDecoder : Decode.Decoder { target : String, timestamp : String }
+acceptedReadAnchorDecoder =
+    Decode.field "kind" Decode.string
+        |> Decode.andThen
+            (\kind ->
+                if kind == "anchor" then
+                    Decode.map2 (\target timestamp -> { target = target, timestamp = timestamp })
+                        (Decode.field "conversationId" boundedText)
+                        (Decode.field "acceptedTimestamp" readMarkerTimestampDecoder)
+
+                else
+                    Decode.fail "invalid read marker observation"
+            )
+
+
 readMarkerTimestampDecoder : Decode.Decoder String
 readMarkerTimestampDecoder =
     Decode.string
@@ -1949,7 +1970,7 @@ decodeSessionItems value =
                     { ref = ref
                     , label = kind ++ " attachment from " ++ issuer
                     , state = if restorable then "restorable" else "unavailable"
-                    , extra = []
+                    , extra = [ kind ]
                     }
                 )
                 (Decode.field "credentialRef" boundedText)
@@ -2096,9 +2117,9 @@ decodeGroupItems value =
 
         planDecoder =
             Decode.map3
-                (\ref revision nextEpoch -> { ref = ref, label = "Room key update to epoch " ++ String.fromInt nextEpoch, state = "author-plan", extra = [ revision ] })
+                (\ref room nextEpoch -> { ref = ref, label = "Key update for " ++ room ++ " to epoch " ++ String.fromInt nextEpoch, state = "author-plan", extra = [] })
                 (Decode.field "planRef" boundedText)
-                (Decode.field "membershipRevision" boundedText)
+                (Decode.field "conversationId" boundedText)
                 (Decode.field "nextEpoch" Decode.int)
 
         headDecoder =
@@ -2122,38 +2143,46 @@ decodeGroupItems value =
         backup = Decode.decodeValue (Decode.at [ "backupPreview" ] (Decode.nullable backupDecoder)) value |> Result.withDefault Nothing
         plan = Decode.decodeValue (Decode.at [ "plan" ] (Decode.nullable planDecoder)) value |> Result.withDefault Nothing
         head = Decode.decodeValue headDecoder value |> Result.withDefault Nothing
-        deviceDecoder room currentEpoch currentHash =
-            Decode.map3
-                (\account device trust ->
+        deviceDecoder room headBinding =
+            Decode.map4
+                (\account device trust current ->
                     { ref = room
                     , label = "Device " ++ device ++ " on account " ++ account
-                    , state = "group-device"
-                    , extra = [ account, device, trust, String.fromInt currentEpoch, currentHash ]
+                    , state =
+                        if current then
+                            "group-current-device"
+
+                        else
+                            "group-device"
+                    , extra = account :: device :: trust :: headBinding
                     }
                 )
                 (Decode.field "accountId" boundedText)
                 (Decode.field "deviceId" boundedText)
                 (Decode.field "trusted" (Decode.string |> Decode.andThen (only [ "trusted", "untrusted", "unknown" ])))
+                (Decode.field "current" Decode.bool)
 
-        {- Removal must name the verified head, so a directory without one
-           lists no removable devices. -}
+        -- Trust review can happen before the first key arrives. Removal
+        -- additionally needs the verified epoch and commit hash.
+        removalBinding =
+            case Maybe.map .extra head of
+                Just [ epoch, commitHash ] ->
+                    if Maybe.withDefault 0 (String.toInt epoch) > 0 then
+                        [ epoch, commitHash ]
+
+                    else
+                        []
+
+                _ ->
+                    []
+
         devices =
-            case head of
-                Just verified ->
-                    case verified.extra of
-                        epochText :: currentHash :: _ ->
-                            case String.toInt epochText of
-                                Just currentEpoch ->
-                                    Decode.decodeValue (Decode.field "devices" (Decode.list (deviceDecoder verified.ref currentEpoch currentHash))) value
-                                        |> Result.withDefault []
+            case Decode.decodeValue (Decode.field "conversationId" boundedText) value of
+                Ok room ->
+                    Decode.decodeValue (Decode.field "devices" (Decode.list (deviceDecoder room removalBinding))) value
+                        |> Result.withDefault []
 
-                                Nothing ->
-                                    []
-
-                        _ ->
-                            []
-
-                Nothing ->
+                Err _ ->
                     []
 
         {- Explicit device trust review: the fingerprint is the SHA-256 of the
@@ -2541,13 +2570,13 @@ domainDecoder domain =
 
 actionDecoder : String -> Decode.Decoder String
 actionDecoder action =
-    if List.member action [ "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss", "passkey-list", "passkey-rename", "passkey-remove", "autojoin-list", "autojoin-add", "autojoin-remove", "group-list", "group-add", "group-remove", "group-primary", "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove", "begin", "present", "select", "use", "create", "lock", "load", "save", "discard", "recover", "recovery-list", "queue", "list", "flush", "cancel", "reconcile", "dispatch", "edit", "viewed", "preview", "apply", "export", "clear", "directory-refresh", "trust-preview", "trust-confirm", "author-plan", "author-commit", "enroll", "welcome-request", "remove-device", "backup-export", "backup-import", "backup-approve", "backup-cancel", "bootstrap-preview", "bootstrap-approve", "bootstrap-cancel", "worker-register", "worker-activate", "worker-cancel", "push-inspect", "push-enable", "push-disable", "push-reconcile", "notification-route", "fresh", "restore", "retire", "get", "dismiss", "inspect", "roster-refresh", "devices-refresh", "soundcheck", "join", "leave", "input", "output", "mute", "deafen", "camera-preview", "preview-attach", "preview-retire", "camera-publish", "screen-start", "screen-stop", "consent", "record", "audio-recover", "caption-prepare", "caption-start", "caption-stop", "webrtc-run", "webrtc-stop", "fingerprint-compare", "quality", "webtransport-connect", "webtransport-fallback", "reconnect-media" ] then Decode.succeed action else Decode.fail "invalid action"
+    if List.member action [ "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss", "passkey-list", "passkey-rename", "passkey-remove", "autojoin-list", "autojoin-add", "autojoin-remove", "group-list", "group-add", "group-remove", "group-primary", "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove", "begin", "present", "select", "use", "create", "lock", "load", "save", "discard", "recover", "recovery-list", "queue", "list", "flush", "cancel", "reconcile", "dispatch", "edit", "viewed", "recent", "preview", "apply", "export", "clear", "directory-refresh", "trust-preview", "trust-confirm", "author-plan", "author-commit", "enroll", "welcome-request", "remove-device", "backup-export", "backup-import", "backup-approve", "backup-cancel", "bootstrap-preview", "bootstrap-approve", "bootstrap-cancel", "worker-register", "worker-activate", "worker-cancel", "push-inspect", "push-enable", "push-disable", "push-reconcile", "notification-route", "fresh", "restore", "retire", "get", "dismiss", "inspect", "roster-refresh", "devices-refresh", "soundcheck", "join", "leave", "input", "output", "mute", "deafen", "camera-preview", "preview-attach", "preview-retire", "camera-publish", "screen-start", "screen-stop", "consent", "record", "audio-recover", "caption-prepare", "caption-start", "caption-stop", "webrtc-run", "webrtc-stop", "fingerprint-compare", "quality", "webtransport-connect", "webtransport-fallback", "reconnect-media" ] then Decode.succeed action else Decode.fail "invalid action"
 
 
 validPair : String -> String -> Bool
 validPair domain action =
     case domain of
-        "session" -> List.member action [ "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss" ]
+        "session" -> List.member action [ "list", "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss" ]
         "account-security" -> List.member action [ "begin", "present", "passkey-list", "passkey-rename", "passkey-remove" ]
         "account-community" -> List.member action [ "autojoin-list", "autojoin-add", "autojoin-remove", "group-list", "group-add", "group-remove", "group-primary" ]
         "service-integration" -> List.member action [ "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove" ]
@@ -2557,7 +2586,7 @@ validPair domain action =
         "draft" -> List.member action [ "load", "save", "discard", "recover", "recovery-list" ]
         "journal" -> List.member action [ "queue", "list", "flush", "retry", "cancel", "reconcile" ]
         "scheduled" -> List.member action [ "create", "edit", "list", "cancel", "dispatch", "reconcile" ]
-        "anchor" -> List.member action [ "viewed", "load" ]
+        "anchor" -> List.member action [ "viewed", "load", "recent" ]
         "settings" -> List.member action [ "preview", "apply", "export" ]
         "storage" -> List.member action [ "export", "clear" ]
         "eviction" -> List.member action [ "preview", "apply" ]

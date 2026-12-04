@@ -19,8 +19,8 @@ import Dict
 import Invite exposing (inviteTitle)
 import Media
 import Browser
-import Html exposing (Html, a, div, main_, p, text)
-import Html.Attributes exposing (attribute, class, classList, href, id, style, tabindex)
+import Html exposing (Html, div, main_, p, text)
+import Html.Attributes exposing (attribute, class, classList, id, style, tabindex)
 import Route
 import Guides exposing (surfaceForRoute, surfaceTitle)
 import View.Connection
@@ -40,7 +40,7 @@ import View.Status
 import View.Composer exposing (composer)
 import View.Landing exposing (landing)
 import View.NotFound exposing (notFound)
-import View.PublicFrame exposing (frame)
+import View.PublicFrame exposing (frame, skipLink)
 import View.PublicInfo exposing (pageForRoute, pageTitle, route)
 import View.Stewardship exposing (stewardPanel)
 import View.Trust exposing (trustPageForRoute)
@@ -57,7 +57,7 @@ import View.Pins exposing (pinsDrawer)
 import View.Inbox
 import View.RoomHeader
 import View.Profile exposing ( moderationReview, personSafetySheet, profileCard, profileSheet )
-import View.Thread exposing (messageMenuLayer, reactionPickerLayer, thread)
+import View.Thread exposing (messageMenuLayer, reactionPickerLayer, thread, unreadJump)
 import View.Toast exposing (toaster)
 import View.Topbar exposing (callBar, reclaimDialog, reconnectBanner, sessionRecoveryBanner, topbar)
 import View.RuntimeServices
@@ -159,7 +159,7 @@ documentTitle model =
                 Nothing ->
                     case model.route of
                         Route.Landing ->
-                            "Onyx — good company. Great nights."
+                            "Onyx — IRCv3/IRCX client for Onyx Server."
 
                         Route.About ->
                             "About Onyx — rooms for your people"
@@ -211,7 +211,7 @@ shell model =
         , attribute "data-collection-open" (boolString model.clientRoomsOpen)
         , attribute "data-calls" (boolString model.callsOpen)
         ]
-        [ a [ class "site-skip", href "#onyx-main" ] [ text "Skip to content" ]
+        [ skipLink "onyx-main"
         , View.Nav.primaryNav model
         , div [ class "onyx-shell-column" ] (shellColumn model)
         , View.Nav.mobileNav model
@@ -293,6 +293,7 @@ shellColumn model =
                         [ rail model
                         , div [ class "onyx-convo" ]
                             [ View.RoomHeader.roomHeader model
+                            , unreadJump model
                             , thread model
                             , if hasConvo then
                                 composer model
@@ -339,7 +340,7 @@ narrow ones — never docked under Home or a conversation. -}
 advancedPanel : Model -> Html Msg
 advancedPanel model =
     if model.advancedOpen then
-        View.RuntimeServices.view model.runtimeDomainResult model.sessionRecoveryView model.webAuthnObservationView model.privateAccountStatus (model.runtimeDomainPending /= Nothing) model.activeChannel model.composer (model.eventClock + 1) model.accountName (Maybe.map .networkId model.runtimeOwnerStamp) model.groupBackupRoomInput (model.accountName /= Nothing) (model.calls.lifecycle /= Media.Idle) model.callSelfMuted model.callSelfDeafened model.serverNotices
+        View.RuntimeServices.view model.runtimeDomainResult model.sessionRecoveryView model.webAuthnObservationView model.privateAccountStatus (model.runtimeDomainPending /= Nothing) (App.canCreateSessionAttachment model) model.activeChannel model.composer (model.eventClock + 1) model.accountName (Maybe.map .networkId model.runtimeOwnerStamp) model.groupBackupRoomInput (model.accountName /= Nothing) (model.calls.lifecycle /= Media.Idle) model.callSelfMuted model.callSelfDeafened model.serverNotices model.eventSubscriptions
 
     else
         Html.text ""
@@ -355,7 +356,7 @@ routeHeading model =
         Nothing ->
             case model.route of
                 Route.Landing ->
-                    "Rooms, DMs, and calls for your people."
+                    "Onyx — IRCv3/IRCX client for Onyx Server."
 
                 Route.About ->
                     "Rooms for people you already like."

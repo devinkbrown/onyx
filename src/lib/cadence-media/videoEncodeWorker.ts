@@ -322,8 +322,7 @@ self.onmessage = async (event: MessageEvent) => {
         return;
       }
 
-      /* Load the WASM codec inside the worker (worker-safe path via importScripts
-       * / fetch — see OpcodecWasm.loadInWorker). */
+      /* Import the codec factory and load its WASM inside the worker. */
       let wasm: OpcodecWasm;
       try {
         wasm = await OpcodecWasm.loadInWorker(wasmUrl);

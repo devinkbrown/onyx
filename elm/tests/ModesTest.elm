@@ -55,7 +55,7 @@ suite =
                 \_ ->
                     Expect.equal True
                         (List.all (\m -> userModeAccess m == Just SelfOnly)
-                            [ 'i', 'B', 'D', 'g', 'C', 'R', 'p', 'Q', 'H' ]
+                            [ 'i', 'B', 'D', 'g', 'C', 'R', 'p', 'Q', 'H', 'G', 'Z', 'I', 'V', 'W', 'T' ]
                         )
             , test "oper cross-user paths" <|
                 \_ ->
