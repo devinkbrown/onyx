@@ -163,24 +163,27 @@ mediaControlPanel maybeSnapshot ownerCurrent activeChannel transcripts captionLa
                         Just result -> p [ attribute "role" "status", attribute "aria-live" "polite" ] [ text ("Microphone check: " ++ result.state ++ "; RMS " ++ Maybe.withDefault "unavailable" (Maybe.map String.fromFloat result.rms) ++ "; sampled frames " ++ String.fromInt result.sampledFrames ++ ".") ]
                         Nothing -> p [ attribute "role" "status" ] [ text "No microphone input check is reported." ]
                     , button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "soundcheck", attribute "data-onyx-media-conversation" "soundcheck" ] [ text "Check microphone input" ]
-                    , devicePreferences snapshot volumePercent authoringPending
                     , case exactCall snapshot of
                         Just call -> callPanel snapshot call
                         Nothing -> p [ attribute "role" "status" ] [ text "No current call for the selected conversation is reported." ]
+                    , devicePreferences snapshot volumePercent authoringPending
                     , View.CaptionControls.snapshotView snapshot.caption
-                    , View.MediaDiagnostics.snapshotView (Just snapshot.telemetry)
-                    , View.MediaInterop.snapshotView snapshot.webRtc
-                    , experimentSnapshot snapshot
                     , transcriptView activeChannel transcripts
-                    , case snapshot.experimentRef of
-                        Just experimentRef -> button [ type_ "button", disabled authoringPending, onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaWebRtcStop experimentRef)) ] [ text "Stop local loopback experiment" ]
-                        Nothing -> text ""
-                    , case activeChannel of
-                        Just room -> button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "webrtc-voice", attribute "data-onyx-media-conversation" room ] [ text "Run same-browser audio loopback" ]
-                        Nothing -> text ""
-                    , case activeChannel of
-                        Just room -> button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "webrtc-video", attribute "data-onyx-media-conversation" room ] [ text "Run same-browser video loopback" ]
-                        Nothing -> text ""
+                    , Html.details [ class "onyx-call-diagnostics" ]
+                        [ Html.summary [] [ text "Call diagnostics" ]
+                        , View.MediaDiagnostics.snapshotView (Just snapshot.telemetry)
+                        , View.MediaInterop.snapshotView snapshot.webRtc
+                        , experimentSnapshot snapshot
+                        , case snapshot.experimentRef of
+                            Just experimentRef -> button [ type_ "button", disabled authoringPending, onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaWebRtcStop experimentRef)) ] [ text "Stop local loopback experiment" ]
+                            Nothing -> text ""
+                        , case activeChannel of
+                            Just room -> button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "webrtc-voice", attribute "data-onyx-media-conversation" room ] [ text "Run same-browser audio loopback" ]
+                            Nothing -> text ""
+                        , case activeChannel of
+                            Just room -> button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "webrtc-video", attribute "data-onyx-media-conversation" room ] [ text "Run same-browser video loopback" ]
+                            Nothing -> text ""
+                        ]
                     ]
         ]
 
@@ -523,7 +526,6 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
 
             _ ->
                 text ""
-        , qualityControls
         , if presentation == HubProvisional || presentation == HubEstablished then
             div [ class "onyx-calls-controls" ]
                 [ button
@@ -576,6 +578,7 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
 
           else
             text ""
+        , qualityControls
         , p [ class "onyx-calls-note" ]
             [ span [ attribute "aria-hidden" "true" ] [ text "●" ]
             , text (actionNote presentation canReturn)

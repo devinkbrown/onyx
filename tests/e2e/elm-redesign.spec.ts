@@ -20,26 +20,37 @@ test.describe('elm redesign', () => {
     expect(errors, 'console/page errors').toEqual([]);
   });
 
-  test('landing is a protocol sheet around the real app with one primary action', async ({ page }) => {
+  test('landing opens the main room and keeps the technical reference available', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle('Onyx — IRCv3/IRCX client for Onyx Server.');
+    await expect(page).toHaveTitle('Onyx — rooms for your community');
     await expect(page.locator('#onyx-boot-splash')).toHaveCount(0);
-    await expect(page.locator('#spec-heading')).toContainText('IRCv3 / IRCX client for Onyx Server');
-    const head = page.locator('.site-sheet-head');
-    await expect(head.getByRole('link', { name: 'Open Onyx' })).toHaveAttribute('href', '/app/');
-    await expect(head.getByRole('link', { name: 'Public room #root' })).toHaveAttribute('href', '/invite?join=%23root');
-    // Product screenshots load from the build (never the live network) and decode.
-    const shots = page.locator('.site-shot-img');
-    expect(await shots.count()).toBeGreaterThanOrEqual(4);
-    const desktopShot = shots.first();
-    await desktopShot.scrollIntoViewIfNeeded();
-    await expect.poll(() => desktopShot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    expect(await desktopShot.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/^\/marketing\/room-desktop-[12]x\.(webp|jpg)$/);
-    await expect(page.locator('img[src*="mascot"]')).toHaveCount(0);
-    await expect(page.locator('.site-hero')).toHaveCount(0);
-    await expect(page.getByRole('tablist')).toHaveCount(0);
+    const hero = page.locator('.community-hero');
+    await expect(hero.getByRole('link', { name: 'Join as a guest' })).toHaveAttribute('href', '/invite/?join=%23root');
+    await expect(hero.getByRole('link', { name: 'Explore rooms' })).toHaveAttribute('href', '/community/');
+    const shot = hero.getByRole('img');
+    await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    await page.getByRole('main').getByRole('link', { name: /Technical reference/ }).click();
+    await expect(page).toHaveURL(/\/reference\/$/);
     await expect(page.getByText('2 — 179 command spellings')).toBeVisible();
-    await expect(page.getByText('for your people')).toHaveCount(0);
+  });
+
+  test('Community lists public rooms and retains #root while filtering', async ({ page }) => {
+    const now = Math.floor(Date.now() / 1000);
+    await page.route('**/stats/data/index.json', route => route.fulfill({ json: {
+      generated_at: now, network: 'Onyx', node: 'fixture', users_online: 7, network_days: [],
+      channels: [
+        { channel: '#root', topic: 'The main room', messages: 10, active_users: 2, present: 2, last_active: now, spark: [] },
+        { channel: '#garden', topic: 'Plants and seeds', messages: 2, active_users: 1, present: 1, last_active: now, spark: [] },
+      ],
+    } }));
+    await page.goto('/community/');
+    await expect(page.getByRole('link', { name: 'Join #root', exact: true })).toHaveAttribute('href', '/invite/?join=%23root');
+    const garden = page.getByRole('link', { name: 'Join #garden' });
+    await expect(garden).toHaveAttribute('href', '/invite/?join=%23garden');
+    await page.getByLabel('Search public rooms').fill('no match');
+    await expect(garden).toHaveCount(0);
+    await expect(page.getByText('No rooms match that search.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Join #root', exact: true })).toBeVisible();
   });
 
   test('masthead menu toggles and closes on Escape', async ({ page }) => {

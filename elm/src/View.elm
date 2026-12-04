@@ -38,7 +38,8 @@ import View.Invite
 import View.Onyxos
 import View.Status
 import View.Composer exposing (composer)
-import View.Landing exposing (landing)
+import View.Landing exposing (landing, reference)
+import View.Community
 import View.NotFound exposing (notFound)
 import View.PublicFrame exposing (frame, skipLink)
 import View.PublicInfo exposing (pageForRoute, pageTitle, route)
@@ -118,7 +119,10 @@ viewBody model =
                                 View.Guides.route model Guides.GuidesPage
 
                             Route.Community ->
-                                View.Guides.route model Guides.CommunityPage
+                                View.Community.route model
+
+                            Route.Reference ->
+                                [ reference model ]
 
                             Route.NotFound ->
                                 [ frame model model.navPath "Onyx page not found" Nothing [ notFound (isAppMiss model) ] ]
@@ -159,7 +163,7 @@ documentTitle model =
                 Nothing ->
                     case model.route of
                         Route.Landing ->
-                            "Onyx — IRCv3/IRCX client for Onyx Server."
+                            "Onyx — rooms for your community"
 
                         Route.About ->
                             "About Onyx — rooms for your people"
@@ -186,7 +190,10 @@ documentTitle model =
                             surfaceTitle Guides.GuidesPage
 
                         Route.Community ->
-                            surfaceTitle Guides.CommunityPage
+                            "Explore Onyx rooms"
+
+                        Route.Reference ->
+                            "Onyx technical reference"
 
                         Route.NotFound ->
                             "Route terminus — Onyx"
@@ -356,7 +363,7 @@ routeHeading model =
         Nothing ->
             case model.route of
                 Route.Landing ->
-                    "Onyx — IRCv3/IRCX client for Onyx Server."
+                    "Find your people on Onyx."
 
                 Route.About ->
                     "Rooms for people you already like."
@@ -377,7 +384,10 @@ routeHeading model =
                     "Guides — getting started"
 
                 Route.Community ->
-                    "Community — getting started"
+                    "Explore Onyx rooms"
+
+                Route.Reference ->
+                    "Onyx technical reference"
 
                 Route.Appearance ->
                     "Appearance"

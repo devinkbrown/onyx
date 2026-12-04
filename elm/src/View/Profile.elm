@@ -15,6 +15,7 @@ import Json.Decode as Decode
 import Modes
 import Moderation
 import PersonSafety
+import PrivateReport
 import Prefs
 import Services
 import Set
@@ -67,8 +68,32 @@ sheetFor model nick =
             , profileSummary shown info
             , profileStatus info
             , profileDetails shown info
+            , if App.ircCaseKey model nick /= App.ircCaseKey model model.ourNick then
+                div [ class "onyx-profile-report" ]
+                    [ reportAction model nick (Maybe.withDefault False (Maybe.map (\current -> not current.loading && current.error == Nothing && current.account == Nothing) info)) ]
+
+              else
+                text ""
             ]
         ]
+
+
+reportAction : Model -> String -> Bool -> Html Msg
+reportAction model nick guest =
+    let
+        private =
+            List.member "onyx/report" model.caps
+
+        details =
+            { nick = nick, guest = guest }
+    in
+    button
+        [ type_ "button"
+        , class "onyx-member-action"
+        , attribute "aria-label" ((if private then "Report privately: " else "Draft a public note in #root about ") ++ nick)
+        , onClick (if private then App.SafetyOpenPrivateReport details else App.SafetyOpenReport details)
+        ]
+        [ text (if private then "Report privately" else "Draft a public note") ]
 
 
 {-| Summary: avatar, display nick, services account, and the bot badge. -}
@@ -597,13 +622,7 @@ cardFor model nick channel =
                             , onClick (App.SafetyOpenBlock { nick = nick, guest = account == Nothing })
                             ]
                             [ text "Block" ]
-                    , button
-                        [ attribute "type" "button"
-                        , class "onyx-member-action"
-                        , attribute "aria-label" ("Report " ++ nick)
-                        , onClick (App.SafetyOpenReport { nick = nick, guest = account == Nothing })
-                        ]
-                        [ text "Report" ]
+                    , reportAction model nick (account == Nothing)
                     , button
                         [ attribute "type" "button"
                         , class "onyx-member-action"
@@ -1047,35 +1066,94 @@ personSafetySheet model =
                         "Block"
                         App.SafetyConfirmBlock
                         "person-block-confirm"
+                        False
 
                 PersonSafety.SafetyReport details ->
-                    safetyShell "report"
-                        (PersonSafety.reportTitle details.nick)
-                        PersonSafety.reportHonesty
-                        details.guest
-                        [ div
-                            [ class "person-safety__reasons"
-                            , attribute "role" "radiogroup"
-                            , attribute "aria-label" "What happened"
-                            ]
-                            (List.map (safetyReason sheet.reason) PersonSafety.reportReasons)
-                        , label [ class "person-safety__note-label", for "person-report-note" ]
-                            [ text "Optional note" ]
-                        , textarea
-                            [ attribute "id" "person-report-note"
-                            , class "person-safety__note"
-                            , attribute "data-testid" "person-report-note"
-                            , maxlength PersonSafety.maxReportNote
-                            , value sheet.note
-                            , onInput App.SafetyNote
-                            ]
-                            []
+                    case model.privateReport of
+                        Just report ->
+                            privateReportSheet model details sheet.reason report
+
+                        Nothing ->
+                            safetyShell "report"
+                                (PersonSafety.reportTitle details.nick)
+                                PersonSafety.reportHonesty
+                                details.guest
+                                [ div
+                                    [ class "person-safety__reasons"
+                                    , attribute "role" "radiogroup"
+                                    , attribute "aria-label" "What happened"
+                                    ]
+                                    (List.map (safetyReason sheet.reason) PersonSafety.reportReasons)
+                                , label [ class "person-safety__note-label", for "person-report-note" ]
+                                    [ text "Optional note" ]
+                                , textarea
+                                    [ attribute "id" "person-report-note"
+                                    , class "person-safety__note"
+                                    , attribute "data-testid" "person-report-note"
+                                    , maxlength PersonSafety.maxReportNote
+                                    , value sheet.note
+                                    , onInput App.SafetyNote
+                                    ]
+                                    []
+                                ]
+                                "Never mind"
+                                App.SafetyClose
+                                "Draft the note"
+                                App.SafetySubmitReport
+                                "person-report-submit"
+                                False
+
+
+privateReportSheet : Model -> { nick : String, guest : Bool } -> String -> PrivateReport.View -> Html Msg
+privateReportSheet model details reason report =
+    let
+        canSend =
+            List.member report.status [ "ready", "invalid", "retry-mismatch" ] && model.accountName /= Nothing
+
+        fieldVisible =
+            canSend || report.status == "sending"
+    in
+    safetyShell "report"
+        ("Report " ++ details.nick ++ " privately")
+        (PrivateReport.summary report)
+        details.guest
+        [ if fieldVisible then
+            div []
+                [ div
+                    [ class "person-safety__reasons"
+                    , attribute "role" "radiogroup"
+                    , attribute "aria-label" "What happened"
+                    ]
+                    (List.map (safetyReason reason)
+                        [ ( PersonSafety.Harassment, "Harassment" )
+                        , ( PersonSafety.Spam, "Spam" )
+                        , ( PersonSafety.Impersonation, "Impersonation" )
+                        , ( PersonSafety.Other, "Other" )
                         ]
-                        "Never mind"
-                        App.SafetyClose
-                        "Draft the note"
-                        App.SafetySubmitReport
-                        "person-report-submit"
+                    )
+                , label [ class "person-safety__note-label", for "onyx-private-report-note" ] [ text "Optional note for reviewers" ]
+                , input
+                    [ id "onyx-private-report-note"
+                    , class "person-safety__note"
+                    , maxlength 240
+                    , disabled (not canSend)
+                    ]
+                    []
+                ]
+
+          else if report.status == "ready" then
+            p [] [ text "Sign in to send a private report." ]
+
+          else
+            text ""
+        , p [ attribute "role" "status", class "sr-only" ] [ text (PrivateReport.summary report) ]
+        ]
+        "Close"
+        App.SafetyClose
+        "Send privately"
+        App.SafetySubmitReport
+        "person-report-submit"
+        (not canSend)
 
 
 {-| One report reason radio. -}
@@ -1099,8 +1177,8 @@ safetyReason current ( reason, labelText ) =
 
 
 {-| Shared safety dialog chrome. -}
-safetyShell : String -> String -> String -> Bool -> List (Html Msg) -> String -> Msg -> String -> Msg -> String -> Html Msg
-safetyShell kind title body guest extra dismissLabel dismissMsg confirmLabel confirmMsg confirmTestId =
+safetyShell : String -> String -> String -> Bool -> List (Html Msg) -> String -> Msg -> String -> Msg -> String -> Bool -> Html Msg
+safetyShell kind title body guest extra dismissLabel dismissMsg confirmLabel confirmMsg confirmTestId confirmDisabled =
     div [ class "person-safety", attribute "role" "presentation", attribute "data-testid" "person-safety" ]
         [ div
             [ class "person-safety__backdrop"
@@ -1140,6 +1218,7 @@ safetyShell kind title body guest extra dismissLabel dismissMsg confirmLabel con
                             [ attribute "type" "button"
                             , class "onyx-member-action onyx-member-confirm"
                             , attribute "data-testid" confirmTestId
+                            , disabled confirmDisabled
                             , onClick confirmMsg
                             ]
                             [ text confirmLabel ]

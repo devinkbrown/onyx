@@ -2404,3 +2404,26 @@ html, body {
    the last conversation rows can scroll clear of it. */
 @media (min-width: 60.01rem) { .onyx-shell:has(.guest-claim-chip) .onyx-rail { padding-bottom: 88px; } }
 @media (prefers-reduced-motion: reduce) { .onyx-shell .onyx-advanced-server > summary::before, .onyx-shell #advanced-panel summary::before { transition: none; } }
+
+@media (max-width: 47.99rem) {
+  .onyx-topbar > .onyx-conn.onyx-conn-live {
+    min-width: 44px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .onyx-conn-live .onyx-conn-state {
+    display: none;
+  }
+}
+
+.notif-center__group summary {
+  min-height: 44px;
+  padding: .65rem .8rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.notif-center__group details[open] > summary {
+  border-block-end: 1px solid var(--onyx-line);
+}

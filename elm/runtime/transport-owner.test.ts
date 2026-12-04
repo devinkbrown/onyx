@@ -265,6 +265,16 @@ describe('transport ordered line groups', () => {
     transport.dispose();
   });
 
+  it('keeps server report details out of public projection even for a stale nick', () => {
+    const { publicLines, transport, server } = fixture();
+    server(':irc.transport.test NOTICE oldnick :REPORT DETAIL receipt :sensitive note');
+    server('FAIL REPORT UNAVAILABLE :Report service unavailable');
+    const peer = ':peer!u@h NOTICE alice :Report a bug if you see one';
+    server(peer);
+    expect(publicLines).toEqual([peer]);
+    transport.dispose();
+  });
+
   it('keeps harmless unknown lines observable and quarantines sensitive-shaped unknown lines on WSS', () => {
     const { publicLines, transport, server } = fixture();
     let privateDeliveries = 0;

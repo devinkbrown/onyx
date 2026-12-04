@@ -881,3 +881,55 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
 .onyx-body, .onyx-sender, .onyx-room-name, .onyx-member-name, .onyx-member-nick,
 .onyx-profile-nick, .shell-msg-file-name, .shell-msg-file-host,
 .shell-msg-preview-site, .shell-msg-preview-title, .shell-msg-preview-desc { unicode-bidi: isolate; }
+
+.onyx-room-welcome {
+  margin: .5rem .75rem;
+  padding: .65rem .8rem;
+  border-inline-start: 3px solid var(--onyx-accent);
+  background: var(--onyx-panel-2);
+  overflow-wrap: anywhere;
+}
+
+.onyx-room-welcome p {
+  margin-block: .3rem 0;
+}
+
+.onyx-room-welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.onyx-room-welcome-actions button {
+  min-height: 44px;
+}
+
+@media (max-width: 47.99rem) {
+  .onyx-room-bar .onyx-room-count,
+  .onyx-room-bar .onyx-room-sep {
+    display: none;
+  }
+
+  .onyx-room-summary {
+    text-align: start;
+  }
+}
+
+.onyx-room-event-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+  margin-block: .6rem;
+}
+
+.onyx-room-event-form label {
+  display: grid;
+  gap: .35rem;
+}
+
+.onyx-room-hosting summary {
+  cursor: pointer;
+  min-height: 44px;
+  align-content: center;
+}

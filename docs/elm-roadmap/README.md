@@ -4,6 +4,29 @@ Newest first. Formal acceptance is recorded only in
 [`acceptance-ledger.json`](acceptance-ledger.json) (4 of 53 packages accepted:
 E00, E02, E03, E04). Runs not bound to a frozen source cut promote nothing.
 
+## Session 2026-12-04 — The #root community entrance
+
+- The homepage opens an invite to `#root`. The directory uses the public
+  room export for names and topics. The protocol reference has its own route.
+  A first visit shows the confirmed room topic and opens the room's pins.
+  The browser journey covers guest entry, a greeting, reconnect, and opening
+  the first unread reply through Home.
+- Room hosts can share an invite, set a purpose, pin a welcome, and publish
+  or cancel a timed room event. Upcoming events appear in Home and in room
+  details, where members can download a calendar entry. The public event
+  schedule still needs a host and date.
+- Private reporting discloses the configured recipient and confirms only
+  reports the server stored. An isolated Chromium WSS test signed in,
+  submitted a note, and verified that the designated reviewer could read and
+  resolve its receipt. The queue requires a staffed account on the live
+  network. The [server reporting guide](https://github.com/devinkbrown/onyx-server/blob/main/docs/reference/protocol/community-reporting.md)
+  covers configuration and review.
+- The checks passed 3,099 Elm cases, 545 runtime cases, 565 shared cases,
+  249 port cases, 40 browser smoke cases, and 145 deployment controller
+  cases. The browser audit passed 868 cases with 197 configured skips.
+  Type checking and the website deployment dry run passed. Lint reported
+  zero errors.
+
 ## Session 2026-11-28 — Attachment playback and compact conversations
 
 - The unread jump has its own strip above the transcript. It focuses

@@ -56,6 +56,8 @@ test('P0-3 inbox rows read as sentences with separate kind, context and text, an
   await expect(inbox).toBeVisible();
   await expect.soft(inbox, 'inbox dialog is modal').toHaveAttribute('aria-modal', 'true');
   const row = inbox.getByTestId('inbox-row').filter({ hasText: /call later/ }).first();
+  const group = inbox.locator('details:not([open])').filter({ hasText: /call later/ });
+  if (await group.count()) await group.locator('summary').click();
   await expect(row).toBeVisible();
   // The parts have CSS: kind/context/text are visually separated (not one run-on line).
   const gaps = await row.evaluate(el => {

@@ -306,7 +306,7 @@ viewSuite =
                 render (step (NavSelect Nav.Home) inRoom)
                     |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "bob, Direct message, 1 unread") ]
                     |> Event.simulate Event.click
-                    |> Event.expect (ChannelSelect "bob")
+                    |> Event.expect (HomeOpenUnread "bob")
         , test "Home continues the last conversation and shows unread rooms separately" <|
             \_ ->
                 let
@@ -318,7 +318,7 @@ viewSuite =
                 Expect.all
                     [ \_ -> Query.has [ Selector.text "Continue reading", Selector.text "Unread rooms" ] view
                     , \_ -> view |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "#c, Room") ] |> Event.simulate Event.click |> Event.expect (ChannelSelect "#c")
-                    , \_ -> view |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "#d, Room, 1 unread") ] |> Event.simulate Event.click |> Event.expect (ChannelSelect "#d")
+                    , \_ -> view |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "#d, Room, 1 unread") ] |> Event.simulate Event.click |> Event.expect (HomeOpenUnread "#d")
                     ]
                     ()
         , test "a restored room waits for a click and a retired owner's reply cannot reopen it" <|

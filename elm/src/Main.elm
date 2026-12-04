@@ -129,6 +129,7 @@ import Route
 import Session
 import Ids
 import RuntimeDomain
+import PrivateReport
 import Browser.Dom
 import Task
 import Time
@@ -147,6 +148,12 @@ port nodesProbed : ({ wss : String } -> msg) -> Sub msg
 
 
 port privateIdentifyRefused : ({ requestId : String, reason : String } -> msg) -> Sub msg
+
+
+port privateReportState : (PrivateReport.Observation -> msg) -> Sub msg
+
+
+port runtimePrivateReport : PrivateReport.Request -> Cmd msg
 
 
 port uploadPick : { key : String, accept : String, multiple : Bool } -> Cmd msg
@@ -1856,6 +1863,9 @@ perform key app outbound =
         App.PrivateIdentifyRequested req ->
             runtimePrivateIdentify req
 
+        App.PrivateReportRequested req ->
+            runtimePrivateReport req
+
         App.ClipboardCopy req ->
             clipboardCopy req
 
@@ -2386,6 +2396,7 @@ subscriptions model =
         , wsFrames wsFramesMessage
         , nodesProbed App.NodesProbed
         , privateIdentifyRefused App.PrivateIdentifyRefused
+        , privateReportState App.PrivateReportObserved
         , runtimeCredentialState credentialStateMessage
         , runtimeOwnerState runtimeOwnerStateMessage
         , runtimePrivateWebhookResult runtimePrivateWebhookResultMessage

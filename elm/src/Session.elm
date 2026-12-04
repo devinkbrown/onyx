@@ -768,6 +768,7 @@ actually implements. Capabilities advertised by a server remain visible in
 supportedClientCaps : List String
 supportedClientCaps =
     [ "sasl"
+    , "onyx/report"
     , "account-notify"
     , "account-tag"
     , "away-notify"

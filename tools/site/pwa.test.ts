@@ -50,7 +50,7 @@ describe('PWA manifest', () => {
     expect(publicMetadata).not.toMatch(/IRCXNet/i);
     expect(manifest.description).toMatch(/rooms, messages, and calls/i);
     expect(manifest.description).not.toMatch(/\bmesh\b/i);
-    expect(entryDocument).toContain('<title>Onyx — good company. Great nights.</title>');
+    expect(entryDocument).toContain('<title>Onyx — rooms for your community</title>');
   });
 
   it('keeps installed launches on the app route with wrapper-safe display metadata', () => {

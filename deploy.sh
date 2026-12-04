@@ -15,7 +15,7 @@
 #
 # AUTHORITY
 # ---------
-# The Vite/Solid Landing (and materialised SPA route documents) is authoritative
+# The Elm landing page (and materialised SPA route documents) is authoritative
 # for the public root and all SPA routes. /home/kain/landing is no longer the
 # public website: it may only contribute explicitly allowlisted, non-conflicting
 # legacy support resources (self-host, why, memory, …). Root documents
@@ -64,7 +64,7 @@ cd "${ROOT}"
 
 LANDING="${ONYX_LANDING:-/home/kain/landing}"
 DRY_RUN="${DEPLOY_DRY_RUN:-0}"
-AUTHORITATIVE_PUBLIC_TITLE='Onyx — good company. Great nights.'
+AUTHORITATIVE_PUBLIC_TITLE='Onyx — rooms for your community'
 
 # Explicit allowlist of legacy support paths that may be staged from landing/dist.
 # Missing entries are skipped; present entries must be regular files or directories
@@ -100,6 +100,7 @@ SPA_OWNED_BLOCKLIST=(
   agents
   guides
   community
+  reference
   privacy
   guidelines
   contact
@@ -330,6 +331,8 @@ build_elm_site() {
     || { echo "FAIL: dist/app/index.html missing after materialise" >&2; return 1; }
   test -f dist/download/index.html \
     || { echo "FAIL: dist/download/index.html missing after materialise" >&2; return 1; }
+  test -f dist/community/index.html && test -f dist/reference/index.html \
+    || { echo "FAIL: community or technical reference route missing after materialise" >&2; return 1; }
   test -f dist/404.html \
     || { echo "FAIL: dist/404.html missing after materialise" >&2; return 1; }
   test ! -e dist/404/index.html \

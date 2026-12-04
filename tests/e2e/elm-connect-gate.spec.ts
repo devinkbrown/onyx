@@ -11,7 +11,7 @@ const MOCK_WS = 'wss://connect-gate.test/ws';
 
 type Wire = { sent: string[]; socket: () => WebSocketRoute | null };
 
-async function mockWire(page: Page): Promise<Wire> {
+async function mockWire(page: Page, capabilities = ''): Promise<Wire> {
   const sent: string[] = [];
   let current: WebSocketRoute | null = null;
   await page.routeWebSocket(MOCK_WS, socket => {
@@ -27,7 +27,8 @@ async function mockWire(page: Page): Promise<Wire> {
         else if (registered) { socket.send(`:${nick}!u@h NICK ${next}`); nick = next; }
         else nick = next;
       }
-      if (line.startsWith('CAP LS')) socket.send(':server CAP * LS :');
+      if (line.startsWith('CAP LS')) socket.send(`:server CAP * LS :${capabilities}`);
+      if (line.startsWith('CAP REQ ')) socket.send(`:server CAP * ACK :${line.slice(8).replace(/^:/u, '')}`);
       if (line === 'CAP END') {
         registered = true;
         socket.send(`:server 001 ${nick} :Welcome`);
@@ -113,6 +114,36 @@ test('sign in hands the DOM-owned password to the runtime and clears it', async 
   await expect.poll(() => wire.sent).toContain('NICK alice');
   await expect(page.getByTestId('connect')).toHaveCount(0);
   await expect(page.locator('.onyx-shell')).toBeVisible();
+});
+
+test('a signed-in member can send a private report and sees only a matching server receipt', async ({ page }) => {
+  const wire = await mockWire(page, 'onyx/report');
+  await page.goto(`/app/?ws=${encodeURIComponent(MOCK_WS)}&join=%23lounge&signin=1`);
+  await expect(page.getByTestId('connect-status')).toContainText('Connected');
+  await page.getByLabel('Account name').fill('kai');
+  await page.getByLabel('Password').fill('fixture-secret-1');
+  await page.getByTestId('connect-submit').click();
+  await expect.poll(() => wire.sent).toContain('IDENTIFY kai fixture-secret-1');
+  wire.socket()!.send(':server NOTICE guest :You are now identified as kai');
+  await expect(page.getByRole('region', { name: 'Conversation' })).toHaveAttribute('data-conversation', '#lounge');
+  await page.locator('#client-members').getByRole('button', { name: /View network profile for alice/i }).click();
+  await page.getByRole('button', { name: 'Report privately: alice' }).click();
+  await expect.poll(() => wire.sent).toContain('REPORT INFO');
+  wire.socket()!.send(':server NOTICE kai :REPORT INFO Onyx community team');
+  const sheet = page.getByRole('dialog', { name: 'Report alice privately' });
+  await expect(sheet).toContainText('Onyx community team');
+  await sheet.getByLabel('Optional note for reviewers').fill('Test note for the private queue.');
+  expect(wire.sent.some(line => line.startsWith('REPORT SUBMIT'))).toBe(false);
+  await sheet.getByRole('button', { name: 'Send privately' }).click();
+  const submitted = () => wire.sent.find(line => line.startsWith('REPORT SUBMIT '));
+  await expect.poll(submitted).toMatch(/^REPORT SUBMIT [a-f0-9]{32} alice harassment :Test note for the private queue\.$/u);
+  const requestId = submitted()!.split(' ')[2];
+  const receipt = 'b'.repeat(32);
+  wire.socket()!.send(`:alice!u@h NOTICE kai :REPORT STORED ${requestId} ${receipt}`);
+  await expect(sheet).not.toContainText('Report received');
+  wire.socket()!.send(`:server NOTICE kai :REPORT STORED ${requestId} ${receipt}`);
+  await expect(sheet).toContainText(`Report received. Receipt: ${receipt}`);
+  expect(wire.sent.some(line => line.startsWith('PRIVMSG ') && line.includes('Test note'))).toBe(false);
 });
 
 test('create account confirms the name, then opens the private claim flow', async ({ page }) => {

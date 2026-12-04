@@ -20,16 +20,19 @@ name and keeps the summary and the tools on one row.
 
 import App exposing (Model, Msg(..))
 import Avatar
+import Community
 import Dict
-import Html exposing (Html, button, div, form, h2, header, input, label, p, section, span, text)
-import Html.Attributes exposing (attribute, class, classList, disabled, for, hidden, id, type_, value)
-import Html.Events exposing (custom, onClick, onInput, onSubmit)
+import FirstHour
+import Html exposing (Html, a, button, div, form, h2, header, input, label, li, ol, p, section, span, text)
+import Html.Attributes exposing (attribute, class, classList, disabled, for, hidden, href, id, name, required, type_, value)
+import Html.Events exposing (custom, onClick, onInput, onSubmit, preventDefaultOn)
 import HistoryPolicy
 import Ircx
 import Json.Decode as Decode
 import Media
 import RuntimeDomain
 import RoomPolicy
+import RoomEvent
 import Nav
 import Set
 import View.Thread
@@ -125,7 +128,46 @@ roomHeader model =
                         , tools model isRoom
                         ]
                     , details model channel isRoom
+                    , if isRoom && FirstHour.coachTip model.firstHourSeen model.firstHourHandoff FirstHour.Room /= Nothing then
+                        welcome model channel True
+
+                      else
+                        text ""
                     ]
+
+
+welcome : Model -> App.Channel -> Bool -> Html Msg
+welcome model channel dismissible =
+    let
+        description =
+            if not (String.isEmpty (String.trim channel.topic)) then
+                channel.topic
+
+            else if String.toLower channel.name == Community.mainRoom then
+                Community.mainRoomDescription
+
+            else
+                "Introduce yourself when you’re ready. Your message will be visible to people in this room."
+
+        pinned =
+            App.channelPins model channel.name
+    in
+    div [ class "onyx-room-welcome", attribute "data-testid" "room-welcome" ]
+        [ h3Label ("Welcome to " ++ channel.name)
+        , p [] [ text description ]
+        , div [ class "onyx-room-welcome-actions" ]
+            [ if List.isEmpty pinned then
+                text ""
+
+              else
+                button [ type_ "button", onClick PinnedMessagesOpen ] [ text "Read pinned messages" ]
+            , if dismissible then
+                button [ type_ "button", onClick FirstHourDismiss ] [ text "Dismiss welcome" ]
+
+              else
+                text ""
+            ]
+        ]
 
 
 {-| Long names stay whole in the DOM; CSS ellipsizes them. -}
@@ -367,7 +409,19 @@ details model channel isRoom =
         , custom "keydown" (Decode.map (\m -> { message = m, stopPropagation = True, preventDefault = True }) escapeDecoder)
         ]
         [ if isRoom then
-            topicBlock model channel
+            div []
+                [ topicBlock model channel
+                , if model.roomDetailsOpen then
+                    roomHosting model channel
+
+                  else
+                    text ""
+                , if model.roomDetailsOpen && (String.toLower channel.name == Community.mainRoom || not (List.isEmpty (App.channelPins model channel.name))) then
+                    welcome model channel False
+
+                  else
+                    text ""
+                ]
 
           else
             text ""
@@ -429,6 +483,93 @@ details model channel isRoom =
             text ""
         , div [ class "onyx-room-details-foot" ]
             [ button [ type_ "button", class "onyx-room-details-close", onClick RoomDetailsClose ] [ text "Done" ] ]
+        ]
+
+
+roomHosting : Model -> App.Channel -> Html Msg
+roomHosting model channel =
+    let
+        canHost =
+            App.isChannelOp model channel.name
+
+        canPublish =
+            canHost && model.connection == App.Live && model.isupport.ircx
+
+        event =
+            Dict.get (Ircx.channelPropertyKey channel.name) model.props.channelProps
+                |> Maybe.andThen (Dict.get "ocean.event")
+                |> Maybe.andThen (RoomEvent.upcoming model.nowMs App.sanitizeEventTitle)
+
+        inputValue field =
+            Decode.at [ "target", "elements", field, "value" ] Decode.string
+
+        submit =
+            Decode.map2
+                (\utc title -> ( RoomEventPublish { utc = utc, title = title }, True ))
+                (inputValue "event-time")
+                (inputValue "event-title")
+    in
+    section [ class "onyx-room-section onyx-room-hosting", attribute "aria-label" "Room hosting" ]
+        [ h3Label "Invite people"
+        , a [ href (Community.inviteHref channel.name) ] [ text ("Open invite for " ++ channel.name) ]
+        , if canHost then
+            Html.details [ class "onyx-room-host-checklist" ]
+                [ Html.summary [] [ text "Room setup checklist" ]
+                , ol []
+                    [ li []
+                        [ button [ type_ "button", onClick RoomTopicEditStart ]
+                            [ text (if String.isEmpty (String.trim channel.topic) then "Set the room’s purpose" else "Review the room’s purpose") ]
+                        ]
+                    , li []
+                        [ button [ type_ "button", onClick ThreadSkipToComposer ] [ text "Write a welcome and house rules" ]
+                        , p [ class "onyx-room-hint" ] [ text "Name the hosts who can help and pin the welcome from its message menu." ]
+                        ]
+                    , li [] [ a [ href (Community.inviteHref channel.name) ] [ text "Open the shareable invite" ] ]
+                    ]
+                ]
+
+          else
+            text ""
+        , case event of
+            Just upcoming ->
+                let
+                    start =
+                        App.millisToIso (toFloat upcoming.startsAt)
+
+                    url =
+                        model.origin ++ Community.inviteHref channel.name
+                in
+                div []
+                    [ h3Label "Upcoming room event"
+                    , p [] [ text upcoming.title ]
+                    , Html.time [ Html.Attributes.datetime start ] [ text (String.left 16 start |> String.replace "T" " " |> (\time -> time ++ " UTC")) ]
+                    , p [] [ text ("Starts at " ++ App.formatRowClock model.zone model.prefs.clock upcoming.startsAt ++ " in your time zone.") ]
+                    , a
+                        [ href (RoomEvent.calendarHref { room = channel.name, title = upcoming.title, utc = start, invite = url })
+                        , Html.Attributes.download "onyx-room-event.ics"
+                        ]
+                        [ text "Add to your calendar" ]
+                    ]
+
+            Nothing ->
+                text ""
+        , if canPublish then
+            Html.details []
+                [ Html.summary [] [ text "Plan a room event" ]
+                , form [ class "onyx-room-event-form", preventDefaultOn "submit" submit ]
+                    [ label [] [ text "Event name", input [ name "event-title", type_ "text", required True, Html.Attributes.maxlength App.maxEventTitleChars ] [] ]
+                    , label [] [ text "Start time (UTC)", input [ name "event-time", type_ "datetime-local", required True ] [] ]
+                    , button [ type_ "submit" ] [ text "Publish event" ]
+                    , if event /= Nothing then
+                        button [ type_ "button", onClick RoomEventCancel ] [ text "Cancel event" ]
+
+                      else
+                        text ""
+                    ]
+                ]
+
+          else
+            text ""
         ]
 
 

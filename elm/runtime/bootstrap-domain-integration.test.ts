@@ -733,7 +733,7 @@ describe('browser runtime domain envelope', () => {
     runtime.sendLine('USER fixture 0 * :Fixture');
     runtime.sendLine('CAP END');
     const sentBefore=socket.sent.length;
-    for(const line of [' SESSION TOKEN','  session resume abc','@a=b  SESSION TOKEN','@label=x  SESSION TOKEN',
+    for(const line of [' SESSION TOKEN','  session resume abc','@a=b  SESSION TOKEN','@label=x  SESSION TOKEN','REPORT INFO','@label=x  report LIST',
       ':x  MEDIA RECORD #r start',':p  SESSION DROP x','@t=1  SESSION RESUME abc',' MEDIA CONSENT #fixture on']){
       expect(runtime.sendLine(line).kind,line).toBe('blocked');
     }

@@ -66,6 +66,7 @@ type ReportReason
     = Harassment
     | Spam
     | Illegal
+    | Impersonation
     | Other
 
 
@@ -91,6 +92,9 @@ reasonToString reason =
         Illegal ->
             "illegal"
 
+        Impersonation ->
+            "impersonation"
+
         Other ->
             "other"
 
@@ -106,6 +110,9 @@ reasonFromString value =
 
         "illegal" ->
             Just Illegal
+
+        "impersonation" ->
+            Just Impersonation
 
         "other" ->
             Just Other
@@ -185,7 +192,7 @@ reportTitle nick =
 one. -}
 reportHonesty : String
 reportHonesty =
-    "This creates a draft in the shared #root report room. It is visible to people in that room or operators, not a private inbox or police report. Nothing is sent automatically."
+    "This prepares a note in #root, the main public room. If you send it, people in the room can read it. Leave out private details and evidence."
 
 
 {-| Build the composer draft lines (mirroring

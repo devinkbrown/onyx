@@ -2082,7 +2082,7 @@ suite =
                             |> Event.expect (SafetyOpenBlock { nick = "alice", guest = True })
                     , \_ ->
                         query carded
-                            |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Report alice") ]
+                            |> Query.find [ Selector.attribute (Attr.attribute "aria-label" "Draft a public note in #root about alice") ]
                             |> Event.simulate Event.click
                             |> Event.expect (SafetyOpenReport { nick = "alice", guest = True })
                     , \_ ->
@@ -2264,8 +2264,8 @@ suite =
                             |> Query.find [ Selector.class "person-safety__panel" ]
                             |> Query.has
                                 [ Selector.text "Report eve"
-                                , Selector.text "shared #root report room"
-                                , Selector.text "not a private inbox or police report"
+                                , Selector.text "#root, the main public room"
+                                , Selector.text "Leave out private details and evidence."
                                 , Selector.text "Guest"
                                 ]
                     , \_ ->
@@ -4705,11 +4705,11 @@ suite =
                     |> Event.expect (NavSelect Nav.Calls)
             ]
         , describe "landing"
-            [ test "landing renders the protocol sheet and wire sample" <|
+            [ test "technical reference renders the protocol sheet and wire sample" <|
                 \_ ->
                     let
                         q =
-                            query { blank | route = Route.Landing }
+                            query { blank | route = Route.Reference }
                     in
                     Expect.all
                         [ \_ -> Query.has [ Selector.text "IRCv3 / IRCX client for Onyx Server" ] q
@@ -4739,7 +4739,7 @@ suite =
                 \_ ->
                     View.view { blank | route = Route.Landing }
                         |> .title
-                        |> Expect.equal "Onyx — IRCv3/IRCX client for Onyx Server."
+                        |> Expect.equal "Onyx — rooms for your community"
             ]
         , describe "public frame"
             [ test "unknown routes render the 404 terminus in the frame" <|
@@ -5305,7 +5305,7 @@ suite =
                         , \_ ->
                             View.view { blank | route = Route.Community }
                                 |> .title
-                                |> Expect.equal "Onyx community — how to join and be here"
+                                |> Expect.equal "Explore Onyx rooms"
                         , \_ ->
                             q
                                 |> Query.find [ Selector.tag "h1" ]
@@ -5918,7 +5918,7 @@ suite =
                             update (Tick (Time.millisToPosix 1784203210000)) (onRoute 1784203200000 1784203210000)
 
                         ( indexed, _ ) =
-                            update (HttpResult { key = "stats-index", ok = True, status = 200, body = indexBody }) { blank | nowMs = 1784203200000 }
+                            update (HttpResult { key = "stats-index", ok = True, status = 200, body = indexBody }) { blank | route = Route.Stats, nowMs = 1784203200000 }
 
                         q =
                             query { indexed | route = Route.Stats, nowMs = 1784203200000 }

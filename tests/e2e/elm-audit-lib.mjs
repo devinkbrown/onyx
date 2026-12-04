@@ -5,7 +5,7 @@
 // self-contained (no closures over module scope).
 
 export const PUBLIC_ROUTES = [
-  '/', '/about/', '/download/', '/guides/', '/community/', '/invite/', '/invite/?join=%23root', '/status/', '/stats/', '/roadmap/',
+  '/', '/about/', '/download/', '/guides/', '/community/', '/reference/', '/invite/', '/invite/?join=%23root', '/status/', '/stats/', '/roadmap/',
   '/privacy/', '/guidelines/', '/contact/', '/accessibility/', '/glossary/', '/integrations/', '/agents/', '/onyxos/', '/appearance/',
   '/this-page-does-not-exist/', '/app/this-does-not-exist/',
 ];

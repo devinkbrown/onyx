@@ -70,14 +70,14 @@
   sync();
 })();
 </script>
-<title>Onyx — good company. Great nights.</title>
-<meta name="description" content="A place for your friends to talk, play, and catch up. Open a room in your browser." />
+<title>Onyx — rooms for your community</title>
+<meta name="description" content="Start in #root, find a public room, and join the Onyx community in your browser." />
 <link rel="canonical" href="https://eshmaki.me/" />
-<meta property="og:title" content="Onyx — good company. Great nights." />
-<meta property="og:description" content="A place for your friends to talk, play, and catch up. Open a room in your browser." />
+<meta property="og:title" content="Onyx — rooms for your community" />
+<meta property="og:description" content="Start in #root, find a public room, and join the Onyx community in your browser." />
 <meta property="og:url" content="https://eshmaki.me/" />
-<meta name="twitter:title" content="Onyx — good company. Great nights." />
-<meta name="twitter:description" content="A place for your friends to talk, play, and catch up. Open a room in your browser." />
+<meta name="twitter:title" content="Onyx — rooms for your community" />
+<meta name="twitter:description" content="Start in #root, find a public room, and join the Onyx community in your browser." />
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
@@ -369,6 +369,7 @@
       app.ports.runtimeOwnerState.send(state);
     },
     onPrivateWebhookResult: function (event) { app.ports.runtimePrivateWebhookResult.send(event); },
+    onPrivateReportState: function (state) { app.ports.privateReportState.send(state); },
     onNotificationNavigation: function (event) {
       if (app.ports.runtimeNotificationNavigation) app.ports.runtimeNotificationNavigation.send(event);
     },

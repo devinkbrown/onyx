@@ -120,7 +120,7 @@ suite =
                 in
                 Expect.all
                     [ \_ -> announced Route.Guides |> Query.has [ Selector.text "Guides — getting started" ]
-                    , \_ -> announced Route.Community |> Query.has [ Selector.text "Community — getting started" ]
+                    , \_ -> announced Route.Community |> Query.has [ Selector.text "Explore Onyx rooms" ]
                     ]
                     ()
         , test "Stats has one feed status and focusable section targets" <|

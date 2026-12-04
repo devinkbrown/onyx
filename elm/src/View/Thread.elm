@@ -134,8 +134,8 @@ thread model =
                                 dividerId =
                                     Dict.get (App.ircCaseKey model channel.name) model.viewUnreadDividerId
 
-                                parents =
-                                    App.threadParentIds channel.messages
+                                replies =
+                                    replyCounts channel.messages
 
                                 dayLabels =
                                     dayDividerLabels model predecessor rows
@@ -182,7 +182,7 @@ thread model =
                                         (\( ( prev, m ), label ) ->
                                             dividersAbove conversationKey dividerId label m
                                                 ++ [ ( threadChildKey conversationKey "message" m.id
-                                                     , messageRow model channel.name searchId prev parents m
+                                                     , messageRow model channel.name searchId prev replies m
                                                      )
                                                    ]
                                         )
@@ -436,17 +436,44 @@ loadedMessageCount model =
 `ThreadIndicator`: offered wherever the row keeps its actions —
 full and continuation rows alike, never system rows).
 -}
-threadIndicator : String -> Set Int -> App.ChatMessage -> Html Msg
-threadIndicator target parents m =
-    if Set.member m.id parents then
+replyCounts : List App.ChatMessage -> Dict.Dict String Int
+replyCounts =
+    List.foldl
+        (\message counts ->
+            case message.replyTo of
+                Just ref ->
+                    if String.isEmpty ref.id then
+                        counts
+
+                    else
+                        Dict.update ref.id (\current -> Just (Maybe.withDefault 0 current + 1)) counts
+
+                Nothing ->
+                    counts
+        )
+        Dict.empty
+
+
+threadIndicator : String -> Dict.Dict String Int -> App.ChatMessage -> Html Msg
+threadIndicator target replies m =
+    let
+        count =
+            m.msgid
+                |> Maybe.andThen (\msgid -> Dict.get msgid replies)
+                |> Maybe.withDefault 0
+
+        label =
+            String.fromInt count ++ (if count == 1 then " reply" else " replies")
+    in
+    if count > 0 then
         button
             [ type_ "button"
             , class "onyx-thread-indicator"
-            , attribute "aria-label" ("Open thread for message " ++ String.fromInt m.id)
+            , attribute "aria-label" ("Open thread for message " ++ String.fromInt m.id ++ ", " ++ label)
             , onClick (App.ThreadOpen { channel = target, parentId = m.id })
             ]
             [ span [ attribute "aria-hidden" "true" ] [ text "⌥" ]
-            , text " thread"
+            , text label
             ]
 
     else
@@ -542,6 +569,21 @@ threadPanelDialog model =
                                             , deliveryStatusNote model par
                                             ]
                                         , p [ class "onyx-thread-msg-text" ] [ text (App.displayBody par) ]
+                                        , if model.prefs.topicTools && App.isChannelName model channel.name && not (String.isEmpty par.topic) && not (par.deleted || par.redacted) then
+                                            let
+                                                followed =
+                                                    App.topicFollowedFor model channel.name par.topic
+                                            in
+                                            button
+                                                [ type_ "button"
+                                                , class "onyx-thread-reply"
+                                                , attribute "aria-pressed" (boolToString followed)
+                                                , onClick (App.FollowTopicToggle { channel = channel.name, topic = Just par.topic })
+                                                ]
+                                                [ text (if followed then "Following discussion" else "Follow discussion") ]
+
+                                          else
+                                            text ""
                                         , case par.msgid of
                                             Just _ ->
                                                 if par.deleted || par.redacted then
@@ -1415,8 +1457,8 @@ isContinuation prev m =
     prev.from == m.from && not (isSystemRow prev) && not (isSystemRow m) && abs (m.at - prev.at) < 5 * 60 * 1000
 
 
-messageRow : Model -> String -> Maybe Int -> Maybe App.ChatMessage -> Set Int -> App.ChatMessage -> Html Msg
-messageRow model target searchId prev parents m =
+messageRow : Model -> String -> Maybe Int -> Maybe App.ChatMessage -> Dict.Dict String Int -> App.ChatMessage -> Html Msg
+messageRow model target searchId prev replies m =
     let
         continuation =
             Maybe.withDefault False (Maybe.map (\previous -> isContinuation previous m) prev)
@@ -1442,7 +1484,7 @@ messageRow model target searchId prev parents m =
             App.isDeliveryUnknown model m
 
         hasThread =
-            Set.member m.id parents
+            Maybe.withDefault False (Maybe.map (\msgid -> Dict.member msgid replies) m.msgid)
 
         display =
             App.displayBody m
@@ -1472,7 +1514,7 @@ messageRow model target searchId prev parents m =
             , body = messageBody model m display
             , notes = messageNotes model m deliveryUnknown uncertainDelivery
             , boosts = boostBar model target m
-            , thread = threadIndicator target parents m
+            , thread = threadIndicator target replies m
             }
 
     else

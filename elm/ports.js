@@ -2193,6 +2193,23 @@ function fetchPublicFeed(url) {
       });
     }
 
+    if (runtime && app.ports.runtimePrivateReport && typeof runtime.privateReport === "function") {
+      app.ports.runtimePrivateReport.subscribe(function (req) {
+        if (!req || (req.action !== "info" && req.action !== "submit")) return;
+        try {
+          var owner = runtime.ownerSnapshot();
+          if (owner.ownerRef !== req.ownerRef || owner.accountGeneration !== req.accountGeneration
+            || owner.connectionGeneration !== req.connectionGeneration) return;
+          var field = req.action === "submit" && typeof document !== "undefined"
+            ? document.getElementById("onyx-private-report-note") : null;
+          var note = field && typeof field.value === "string" ? field.value : "";
+          Promise.resolve(runtime.privateReport({ ...req, note: note })).then(function (sent) {
+            if (sent && field && field.value === note) field.value = "";
+          }).catch(function () { /* report text never goes to diagnostics */ });
+        } catch (_error) { /* report text never goes to diagnostics */ }
+      });
+    }
+
     if (app.ports.pingObserved) {
       app.ports.pingObserved.subscribe(function () {
         if (keepalive) keepalive.observed();

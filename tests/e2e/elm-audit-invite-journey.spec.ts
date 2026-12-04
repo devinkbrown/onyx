@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test, type Locator, type WebSocketRoute } from '@playwright/test';
 
-const room = '#first-chat';
+const room = '#root';
+const welcome = 'Welcome to #root. Introduce yourself when you are ready.';
 const greeting = 'Hello from the invite';
 const reply = 'Glad you made it!';
 const missed = 'One more message while you were away';
@@ -19,8 +20,8 @@ test('a narrow invite keeps its primary action visible and gives roomless links 
   await page.goto(`/invite/?${query}`);
   await expect(page.getByRole('heading', { level: 1, name: `Join ${longRoom}` })).toBeVisible();
   await expect(page.getByTestId('invite-join')).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Shared by river', { exact: true })).toBeVisible();
-  await expect(page.getByText('Tonight’s discussion', { exact: true })).toBeVisible();
+  await expect(page.getByText('Inviter named in this link: river', { exact: true })).toBeVisible();
+  await expect(page.getByText('Topic from this invite: Tonight’s discussion', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 
   await page.goto('/invite/?join=%23');
@@ -31,7 +32,7 @@ test('a narrow invite keeps its primary action visible and gives roomless links 
   await expect(page).toHaveURL(/\/app\/$/);
 });
 
-test('a guest can join from an invite, chat, reconnect, and return to the history', async ({ page, context, baseURL, hasTouch }) => {
+test('a guest can join #root from the homepage, chat, reconnect, and return through Home', async ({ page, context, baseURL, hasTouch }) => {
   const activate = (control: Locator) => hasTouch ? control.tap() : control.click();
   const history: string[] = [];
   const sent: string[] = [];
@@ -42,6 +43,7 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
     history.push(row);
     return row;
   };
+  const welcomeRow = addMessage('mara', welcome);
 
   await context.route('**/*', route => new URL(route.request().url()).origin === baseURL
     ? route.continue()
@@ -72,14 +74,18 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
       if (bare === 'CAP END' && !registered) {
         registered = true;
         route.send(`:server.test 001 ${nick} :Welcome`);
-        route.send(`:server.test 005 ${nick} CASEMAPPING=rfc1459 CHANTYPES=# CHATHISTORY=200 MSGREFTYPES=msgid :supported`);
+        route.send(`:server.test 005 ${nick} CASEMAPPING=rfc1459 CHANTYPES=# CHATHISTORY=200 MSGREFTYPES=msgid IRCX :supported`);
       }
-      if (bare === `JOIN ${room}`) route.send(`:${nick}!u@h JOIN ${room}`);
+      if (bare === `JOIN ${room}`) {
+        route.send(`:${nick}!u@h JOIN ${room}`);
+        route.send(`:server.test 332 ${nick} ${room} :A welcome room for Onyx`);
+      }
       if (bare === `NAMES ${room}`) {
         route.send(`:server.test 353 ${nick} = ${room} :${nick} mara`);
         route.send(`:server.test 366 ${nick} ${room} :End of names`);
       }
       if (bare === `MODE ${room}`) route.send(`:server.test 324 ${nick} ${room} +nt`);
+      if (bare === `PROP ${room}`) route.send(`:server.test 818 ${nick} ${room} PINS :invite-1`);
       if (bare === `PROP ${room}`) route.send(`:server.test 819 ${nick} ${room} :End of properties`);
       if (bare === `MARKREAD ${room}`) route.send(`MARKREAD ${room} *`);
       if (bare.startsWith('CHATHISTORY ') && bare.split(' ')[2] === room) {
@@ -99,7 +105,9 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   const composer = page.getByLabel('Message', { exact: true });
 
-  await page.goto(invite);
+  await page.goto('/');
+  await activate(page.getByRole('link', { name: 'Join as a guest', exact: true }));
+  await expect(page.getByRole('heading', { name: 'Join #root' })).toBeVisible();
   const displayName = page.getByLabel('Display name');
   await displayName.fill('invalid name');
   await expect(page.getByRole('alert')).toHaveCount(0);
@@ -119,6 +127,15 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
   await gate.getByLabel('Display name').fill('pilotguest');
   await activate(gate.getByRole('button', { name: 'Join', exact: true }));
   await expect(conversation).toHaveAttribute('data-conversation', room);
+  await expect(page.getByTestId('room-welcome')).toContainText('Welcome to #root');
+  await expect(page.getByTestId('room-welcome')).toContainText('A welcome room for Onyx');
+  socket?.send(`@${welcomeRow}`);
+  await expect(conversation.getByText(welcome, { exact: true })).toBeVisible();
+  await activate(page.getByTestId('room-welcome').getByRole('button', { name: 'Read pinned messages' }));
+  const pins = page.getByRole('dialog', { name: /pinned messages/i });
+  await expect(pins).toContainText(welcome);
+  await activate(pins.getByRole('button', { name: /close/i }));
+  await activate(page.getByRole('button', { name: 'Dismiss welcome' }));
   await expect(composer).toBeEnabled();
   expect(sent).toContain('NICK pilotguest');
   await composer.fill(greeting);
@@ -145,8 +162,7 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
   const openUnreadRoom = async () => {
     const roomsNav = page.getByTestId('nav-rooms').locator('visible=true');
     await expect(roomsNav).toHaveAccessibleName(/1 conversation with unread/);
-    await activate(roomsNav);
-    const unreadRoom = page.locator('#client-rooms').getByRole('button', { name: /#first-chat.*1 unread message/ });
+    const unreadRoom = page.getByTestId('home').getByRole('button', { name: /#root.*1 unread/ });
     await expect(unreadRoom).toBeVisible();
     await activate(unreadRoom);
   };
@@ -175,6 +191,6 @@ test('a guest can join from an invite, chat, reconnect, and return to the histor
   await expect(displayName).toHaveValue('pilotguest');
   await displayName.press('Enter');
   await expect(conversation).toHaveAttribute('data-conversation', room);
-  const expected = [greeting, reply, missed, unread];
+  const expected = [welcome, greeting, reply, missed, unread];
   await expect(conversation.locator('.onyx-message .onyx-body')).toHaveText(expected);
 });

@@ -29,6 +29,7 @@ type Route
     | Invite
     | Guides
     | Community
+    | Reference
     | Privacy
     | Guidelines
     | Contact
@@ -54,6 +55,7 @@ parser =
         , map Invite (s "invite")
         , map Guides (s "guides")
         , map Community (s "community")
+        , map Reference (s "reference")
         , map Privacy (s "privacy")
         , map Guidelines (s "guidelines")
         , map Contact (s "contact")
@@ -104,6 +106,9 @@ toPath route =
 
         Community ->
             "/community"
+
+        Reference ->
+            "/reference"
 
         Privacy ->
             "/privacy"

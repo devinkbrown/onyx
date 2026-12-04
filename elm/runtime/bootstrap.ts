@@ -1,3 +1,4 @@
+import { createPrivateReport, type PrivateReportState } from './private-report';
 import { createCredentialOwner, type CredentialMetadata } from './credential-owner';
 import { createSessionRecoveryController, type RecoveryEvent } from './session-recovery-controller';
 import { createPrivatePasskeyManagement, type PasskeyResult, type WebAuthnOperationLease } from './private-passkey-management';
@@ -150,6 +151,7 @@ export interface BrowserRuntimeConfig {
     readonly accountGeneration: number; readonly connectionGeneration: number }; readonly frames: readonly PublicIngressFrame[] }) => void;
   readonly onConnectionState?: (state: 'offline' | 'connecting' | 'live', url: string) => void;
   readonly onCredentialState?: (state: { readonly credentials: readonly CredentialMetadata[]; readonly issuance: 'idle' | 'pending' | 'unknown'; readonly remembered: boolean }) => void;
+  readonly onPrivateReportState?: (state: PrivateReportState & { readonly ownerRef: string; readonly accountGeneration: number; readonly connectionGeneration: number }) => void;
   readonly onOwnerState?: (state: { readonly ownerRef: string; readonly networkId: string; readonly accountId: string | null; readonly accountGeneration: number; readonly connectionGeneration: number }) => void;
   readonly onFeatureReadiness?: (state: { readonly roundRef: string; readonly ownerRef: string; readonly accountGeneration: number; readonly connectionGeneration: number; readonly e2ee: boolean; readonly media: boolean; readonly newCapabilities: readonly string[] }) => void;
   readonly onCapabilityResolution?: (state: { readonly roundRef: string; readonly names: readonly string[]; readonly result: 'ack' | 'nak' | 'del'; readonly ownerRef: string; readonly accountGeneration: number; readonly connectionGeneration: number }) => void;
@@ -1462,6 +1464,25 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }
     return false;
   });
+  const privateReport = createPrivateReport({
+    isCurrent,
+    currentEndpoint: () => endpointId,
+    currentServer: () => learnedPrefix,
+    currentNick: () => currentNick,
+    available: () => negotiatedCapabilities.has('onyx/report'),
+    mint: randomHex32,
+    send(owner, line) {
+      const requestId = makeRequestId(randomRef());
+      return requestId ? transport.sendLine({ owner, requestId, line }) : { kind: 'blocked', reason: 'invalid-intent' };
+    },
+    emit(owner, state) {
+      config.onPrivateReportState?.({
+        ...state, ownerRef: owner.ownerRef, accountGeneration: Number(owner.accountGeneration),
+        connectionGeneration: Number(owner.connectionGeneration),
+      });
+    },
+  });
+  const reportIngress = transport.onPrivateIngress(event => privateReport.consume(event.payload));
   const identifyIngress=transport.onPrivateIngress(envelope=>{
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||sourceKind!=='server'||!learnedPrefix||sourceOwner.ownerRef!==owner.ownerRef
@@ -2903,6 +2924,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     acceptance.retireOwner(previous); memorySend?.retireOwner(previous);
     privateCrypto.retireOwner(previous);
     privateCrypto.groupProviders.authoring.retireOwner(previous);
+    privateReport.retire();
     accountId = next;
     saslContexts.clear();
     accountGeneration = makeAccountGeneration(Number(accountGeneration) + 1)!;
@@ -2973,6 +2995,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     integrationOperations?.retire(expected);
     clearPrivateOutHookPresentations(expected.ownerRef);
     physicalStarted=false;
+    privateReport.retire();
     retireVaultPumpsForOwner(expected);
     stopScheduledDuePump();
     workspaceInitGeneration+=1;
@@ -5150,6 +5173,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       privateCrypto.groupProviders.authoring.retireOwner(previous);
       retireRecoveryIssuanceForOwner(previous);credentials.retire(previous);
       identity.retire(previous);
+      privateReport.retire();
       networkId = target.networkId;
       endpointId = target.endpointId;
       tabIntents.dispose();
@@ -5195,14 +5219,14 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if (disposed || disposingRuntime) return { kind: 'blocked', reason: 'owner-changed' };
       if(activationBarrier)return {kind:'blocked',reason:'policy'};
       if (!validateClientLine(line).valid) return { kind: 'blocked', reason: 'invalid-intent' };
-      // SESSION is a private serialized command family. UI/raw sends cannot
-      // bypass the resume, list/drop, reconciliation, or token-issuance lease.
+      // Private command families own their socket correlation. A raw command
+      // must not supply an unrelated response to an active private request.
       // Policy must read the same command the wire will carry, so a line whose
       // command this parser cannot read fails closed instead of passing as ''.
       try {
         const parsed=parseIRCMessage(line);
         if(parsed.command==='')return {kind:'blocked',reason:'policy'};
-        if(parsed.command.toUpperCase()==='SESSION')return {kind:'blocked',reason:'policy'};
+        if(['SESSION','REPORT'].includes(parsed.command.toUpperCase()))return {kind:'blocked',reason:'policy'};
         if(parsed.command.toUpperCase()==='MEDIA'&&['ROSTER','CONSENT','RECORD'].includes((parsed.params[0]??'').toUpperCase()))
           return {kind:'blocked',reason:'policy'};
         if(!rawSendHonorsEncryption(parsed))return {kind:'blocked',reason:'policy'};
@@ -5244,6 +5268,18 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const requestId=makeRequestId(input?.requestId??randomRef());
       if(disposed||disposingRuntime||!requestId||!(input?.bytes instanceof Uint8Array)||!isCurrent(input.owner))return {kind:'blocked',reason:'owner-changed'};
       return transport.sendBinary({bytes:input.bytes,owner:input.owner,requestId});
+    },
+    async privateReport(input: { readonly action: 'info' | 'submit'; readonly flow: string; readonly ownerRef: string;
+      readonly accountGeneration: number; readonly connectionGeneration: number; readonly target: string; readonly reason: string; readonly note: string }): Promise<boolean> {
+      const owner = snapshot();
+      if (!input || !isCurrent(owner) || !/^report-[0-9]{1,16}$/u.test(input.flow)
+        || input.ownerRef !== owner.ownerRef || input.accountGeneration !== Number(owner.accountGeneration)
+        || input.connectionGeneration !== Number(owner.connectionGeneration)) return false;
+      if (input.action === 'info') privateReport.info(owner, input.flow);
+      else if (input.action === 'submit' && typeof input.target === 'string' && typeof input.reason === 'string' && typeof input.note === 'string') {
+        return privateReport.submit(owner, input.flow, input.target, input.reason, input.note);
+      }
+      return false;
     },
     privateIdentify(input: {readonly account:string;readonly password:string;readonly requestId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}): SendAdmission {
       const owner=snapshot();
@@ -5349,7 +5385,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     },
     close(): void { retirePhysicalOwner(snapshot(),true); },
     metricSnapshot: () => metrics.snapshot(),
-    dispose(): void { if (disposed || disposingRuntime) return;disposingRuntime=true;flushPublicIngress(snapshot());publicIngressBatcher?.dispose();retireNotificationClaims(snapshot());config.browserPlatform?.dispose();clearCapabilityStage();recoveryController?.dispose();recoveryTransfer=null;recoveryViews.clear();recoveryLegacyIntentKeys.clear();recoveryIssuanceKeys.clear();passkeyManagement?.dispose();for(const pending of pendingWebAuthn.values())clearPendingWebAuthn(pending);webAuthn?.dispose();sessionMeshControl?.dispose();accountCommunity?.dispose();integrationOperations?.dispose();integrationIngress?.dispose();clearPrivateOutHookPresentations();sessionOperations?.dispose();stopScheduledDuePump();abortPendingContinuations();pendingMarkerRequests.clear();markerProofs.clear();pendingAcceptanceProofs.clear();pendingWebAuthn.clear();clearWebhookPresentationForOwner();clearPrivateScheduledMessages();disposed = true;retireVaultPumpsForOwner(); captureBroker.dispose(); captureIntentRefs.clear(); captureListeners.clear(); mediaDomainUnsub();mediaControlUnsub();integrationStatusSubscription?.();mediaIngress.dispose();sessionControlIngress.dispose();accountCommunityIngress.dispose();joinedTargetIngress.dispose();acceptanceIngress.dispose();markerIngress.dispose();groupIngress.dispose();webhookIngress.dispose();accountSecurityIngress.dispose();continuationIngress.dispose();webAuthnIngress.dispose();for(const element of mediaElements.values())if(element.srcObject)element.srcObject=null;mediaElements.clear();mediaPreviewRefs.clear();mediaEngine.dispose();cadenceTransport.dispose();captions.dispose();webRtc.dispose();webTransport?.dispose();privateAccountSecurity?.dispose();privateCrypto.dispose();acceptance.dispose();memorySend?.dispose();scheduledCustody?.dispose();ownedStorage.dispose();drafts.dispose();journal.dispose();anchors.dispose();settings.dispose();backupStorage.dispose();notificationBindingRefs.clear();notificationRouteRefs.clear();notificationNavigationClaims.clear();serviceWorkerContainer?.removeEventListener('message',serviceWorkerMessages); notificationRouter?.dispose(); clearPrivateFiles(); operatorImport.dispose(); localWorkspaces.dispose(); facts?.dispose(); tabIntents.dispose(); workerLifecycle?.dispose();pushLifecycle?.dispose();pushReplies.dispose();browserLifecycleSubscription();browserLifecycle.dispose();metrics.dispose(); saslContexts.clear(); transport.dispose(); credentials.dispose(); identity.dispose(); learnedPrefix = null; tentativeServerPrefix = null; currentNick = null; caseMapping = null; mappingGeneration += 1; pendingAccountProof = null; featureRounds.clear(); activeFeatureRoundRef = null; pendingFeatureReadiness = null; pendingNewCapabilities.clear();storageSelections.clear();groupPlanRefs.clear();joinedTargetsByPhysical.clear(); for (const listener of [...disposeListeners]) { try { listener(); } catch { /* cleanup isolated */ } } disposeListeners.clear(); domainListeners.clear();sessionTokenSaslListeners.clear(); requestCache.clear(); },
+    dispose(): void { if (disposed || disposingRuntime) return;disposingRuntime=true;flushPublicIngress(snapshot());publicIngressBatcher?.dispose();retireNotificationClaims(snapshot());config.browserPlatform?.dispose();clearCapabilityStage();recoveryController?.dispose();recoveryTransfer=null;recoveryViews.clear();recoveryLegacyIntentKeys.clear();recoveryIssuanceKeys.clear();passkeyManagement?.dispose();for(const pending of pendingWebAuthn.values())clearPendingWebAuthn(pending);webAuthn?.dispose();sessionMeshControl?.dispose();accountCommunity?.dispose();integrationOperations?.dispose();integrationIngress?.dispose();clearPrivateOutHookPresentations();sessionOperations?.dispose();stopScheduledDuePump();abortPendingContinuations();pendingMarkerRequests.clear();markerProofs.clear();pendingAcceptanceProofs.clear();pendingWebAuthn.clear();clearWebhookPresentationForOwner();clearPrivateScheduledMessages();disposed = true;retireVaultPumpsForOwner(); captureBroker.dispose(); captureIntentRefs.clear(); captureListeners.clear(); mediaDomainUnsub();mediaControlUnsub();integrationStatusSubscription?.();mediaIngress.dispose();sessionControlIngress.dispose();accountCommunityIngress.dispose();joinedTargetIngress.dispose();acceptanceIngress.dispose();markerIngress.dispose();groupIngress.dispose();webhookIngress.dispose();accountSecurityIngress.dispose();continuationIngress.dispose();webAuthnIngress.dispose();for(const element of mediaElements.values())if(element.srcObject)element.srcObject=null;mediaElements.clear();mediaPreviewRefs.clear();mediaEngine.dispose();cadenceTransport.dispose();captions.dispose();webRtc.dispose();webTransport?.dispose();privateAccountSecurity?.dispose();privateCrypto.dispose();acceptance.dispose();memorySend?.dispose();scheduledCustody?.dispose();ownedStorage.dispose();drafts.dispose();journal.dispose();anchors.dispose();settings.dispose();backupStorage.dispose();notificationBindingRefs.clear();notificationRouteRefs.clear();notificationNavigationClaims.clear();serviceWorkerContainer?.removeEventListener('message',serviceWorkerMessages); notificationRouter?.dispose(); clearPrivateFiles(); operatorImport.dispose(); localWorkspaces.dispose(); facts?.dispose(); tabIntents.dispose(); workerLifecycle?.dispose();pushLifecycle?.dispose();pushReplies.dispose();reportIngress.dispose();privateReport.dispose();browserLifecycleSubscription();browserLifecycle.dispose();metrics.dispose(); saslContexts.clear(); transport.dispose(); credentials.dispose(); identity.dispose(); learnedPrefix = null; tentativeServerPrefix = null; currentNick = null; caseMapping = null; mappingGeneration += 1; pendingAccountProof = null; featureRounds.clear(); activeFeatureRoundRef = null; pendingFeatureReadiness = null; pendingNewCapabilities.clear();storageSelections.clear();groupPlanRefs.clear();joinedTargetsByPhysical.clear(); for (const listener of [...disposeListeners]) { try { listener(); } catch { /* cleanup isolated */ } } disposeListeners.clear(); domainListeners.clear();sessionTokenSaslListeners.clear(); requestCache.clear(); },
   });
   runtimeConnect=api.connect;
   publishFeatureReadiness();

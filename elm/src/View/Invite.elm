@@ -13,6 +13,7 @@ The PWA update-coordinator hold while typing stays ports-side.
 -}
 
 import App exposing (InviteCopy(..), Model, Msg(..), inviteCard, inviteSignInHref)
+import Community
 import Html exposing (Html, a, button, div, form, h1, input, label, p, section, text)
 import Html.Attributes exposing (attribute, class, disabled, href, id, maxlength, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, preventDefaultOn)
@@ -56,8 +57,7 @@ inviteDetails card =
         Just _ ->
             div [ class "invite-details" ]
                 (List.filterMap identity
-                    [ Maybe.map (\name -> p [] [ text ("Shared by " ++ name) ]) card.inviter
-                    , Maybe.map (\topic -> p [] [ text topic ]) card.topic
+                    [ Maybe.map (\name -> p [] [ text ("Inviter named in this link: " ++ name) ]) card.inviter
                     , Just (p [] [ text "Room access rules still apply."])
                     ]
                 )
@@ -146,7 +146,16 @@ view model =
         , div [ class "r-grain", attribute "aria-hidden" "true" ] []
         , section [ class "invite-door", attribute "aria-labelledby" "invite-heading" ]
             [ h1 [ id "invite-heading" ] [ text ("Join " ++ Maybe.withDefault card.network card.channel) ]
-            , p [ class "invite-lede" ] [ text (Invite.inviteWelcome card) ]
+            , p [ class "invite-lede" ]
+                [ text
+                    (if Maybe.map String.toLower card.channel == Just Community.mainRoom then
+                        Community.mainRoomDescription
+
+                     else
+                        Invite.inviteWelcome card
+                    )
+                ]
+            , Maybe.withDefault (text "") (Maybe.map (\topic -> p [] [ text ("Topic from this invite: " ++ topic) ]) card.topic)
             , joinForm model (if card.channel == Nothing then "Open Onyx" else "Join")
             , inviteDetails card
             ]

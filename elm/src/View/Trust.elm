@@ -138,7 +138,7 @@ houseRules =
     , "Do not impersonate people or this project."
     , "Keep illegal content out of the rooms."
     , "Onyx is not 911. If someone is in danger, contact local emergency services."
-    , "Report harm in the room, or open a GitHub issue that does not include exploit details."
+    , "Use Report privately from a person’s profile when it is available. You can also block the person or ask a room moderator for help. Keep private details out of public rooms and issues."
     , "We can disable accounts or rooms that break these rules."
     ]
 

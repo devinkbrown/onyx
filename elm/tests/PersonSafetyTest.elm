@@ -55,9 +55,9 @@ suite =
                                 , guest = False
                                 }
                             )
-                    , \_ -> Expect.equal True (String.contains "shared #root report room" reportHonesty)
-                    , \_ -> Expect.equal True (String.contains "not a private inbox or police report" reportHonesty)
-                    , \_ -> Expect.equal True (String.contains "Nothing is sent automatically" reportHonesty)
+                    , \_ -> Expect.equal True (String.contains "#root, the main public room" reportHonesty)
+                    , \_ -> Expect.equal True (String.contains "people in the room can read it" reportHonesty)
+                    , \_ -> Expect.equal True (String.contains "Leave out private details and evidence" reportHonesty)
                     , \_ -> Expect.equal False (String.contains "Trust & Safety" reportHonesty)
                     ]
                     ()

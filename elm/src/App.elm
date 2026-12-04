@@ -56,6 +56,7 @@ import Nav
 import Nodes
 import ConnectGate
 import PersonSafety
+import PrivateReport
 import MessageWindow
 import QuietHours
 import FirstHour
@@ -552,6 +553,7 @@ type alias Model =
     , threadPanel : Maybe { channel : String, parentId : Int }
     , moderationDesk : ModerationDeskForm
     , personSafety : Maybe { pending : PersonSafety.SafetyPending, reason : String, note : String }
+    , privateReport : Maybe PrivateReport.View
     , softIgnoreList : Set String
     , nickColorOverrides : Dict String String
     , displayNameOverrides : Dict String String
@@ -1204,6 +1206,7 @@ type Outbound
     | RuntimePrivatePasswordRequest { purpose : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int }
     | RuntimePrivateAccountFormRequest { requestId : String, kind : String, action : String, account : Maybe String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int }
     | RuntimePrivateScheduledMessageRequest { requestId : String, operationId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int, kind : String, conversationId : String, initialDueAtMs : Int, prefillFromComposer : Bool }
+    | PrivateReportRequested PrivateReport.Request
     | PrivateIdentifyRequested { account : String, requestId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int }
     | ReclaimTimerStarted { stage : String }
     | ReclaimTimersCleared
@@ -2861,6 +2864,7 @@ type Msg
     -- v3/shell-nav
     | NavSelect Nav.Id
     | HomeResumeOpen
+    | HomeOpenUnread String
     | HomeMarkAllCaughtUp
     | NavBack
     | RailFilterSet Nav.Filter
@@ -3066,6 +3070,8 @@ type Msg
     | NotificationJoin String
     | RoomPolicyChanged String RoomPolicy.Change
     | RoomDetailsToggle
+    | RoomEventPublish { utc : String, title : String }
+    | RoomEventCancel
     | RoomDetailsClose
     | RoomTopicEditStart
     | RoomTopicEditInput String
@@ -3108,6 +3114,8 @@ type Msg
     | SafetyNote String
     | SafetyConfirmBlock
     | SafetySubmitReport
+    | SafetyOpenPrivateReport { nick : String, guest : Bool }
+    | PrivateReportObserved PrivateReport.Observation
     | SafetyClose
     | IdentityOverridesReload
     | IdentityOverridesLoaded Decode.Value
@@ -3606,6 +3614,7 @@ init nick url =
     , topicDraft = ""
     , forumView = Dict.empty
     , personSafety = Nothing
+    , privateReport = Nothing
     , softIgnoreList = Set.empty
     , nickColorOverrides = Dict.empty
     , displayNameOverrides = Dict.empty
@@ -4226,6 +4235,7 @@ blank =
     , topicDraft = ""
     , forumView = Dict.empty
     , personSafety = Nothing
+    , privateReport = Nothing
     , softIgnoreList = Set.empty
     , nickColorOverrides = Dict.empty
     , displayNameOverrides = Dict.empty
@@ -42499,6 +42509,13 @@ updateRaw msg initialModel =
                 -- the stored background and any preview clears.
                 ( { navigated | backgroundCandidate = navigated.backgroundId, backgroundPreview = Nothing }, leaveOut )
 
+            else if navigated.route == Route.Community then
+                let
+                    ( withIndex, indexOut ) =
+                        requestStatsIndex False { navigated | statsRoomQuery = "" }
+                in
+                ( withIndex, indexOut ++ leaveOut )
+
             else if navigated.route == Route.Stats then
                 let
                     query =
@@ -42717,6 +42734,8 @@ updateRaw msg initialModel =
                     next =
                         { base
                             | runtimeOwnerStamp = Just stamp
+                            , privateReport = if identityChanged then Nothing else model.privateReport
+                            , personSafety = if identityChanged && model.privateReport /= Nothing then Nothing else base.personSafety
                             , accountName = stamp.accountId
                             , identifyReplyAccount = Nothing
                             , anchorLoadPending = Nothing
@@ -46130,12 +46149,12 @@ updateRaw msg initialModel =
                             Just fetchedAt ->
                                 reverted.nowMs - fetchedAt >= 30000
                 in
-                if reverted.route == Route.Stats && not reverted.statsLoading && statsStale then
+                if List.member reverted.route [ Route.Stats, Route.Community ] && not reverted.statsLoading && statsStale then
                     let
                         ( withIndex, indexOut ) =
                             requestStatsIndex False reverted
                     in
-                    if String.isEmpty withIndex.statsDetailRequested then
+                    if withIndex.route /= Route.Stats || String.isEmpty withIndex.statsDetailRequested then
                         ( withIndex, timedOut ++ dirtyVaultOut ++ indexOut )
 
                     else
@@ -46463,6 +46482,39 @@ updateRaw msg initialModel =
 
             else
                 ( model, [] )
+
+        RoomEventPublish event ->
+            case model.activeChannel of
+                Just room ->
+                    if model.connection /= Live || not (isChannelOp model room) then
+                        ( model, [] )
+
+                    else
+                        case parseEventTimeMs model.nowMs (event.utc ++ "Z") of
+                            Just unix ->
+                                if String.isEmpty (sanitizeEventTitle event.title) then
+                                    ( pushToast ToastWarning "Event not set" "Enter a name for the event." model, [] )
+
+                                else
+                                    scheduleChannelEvent model room unix event.title
+
+                            Nothing ->
+                                ( pushToast ToastWarning "Event not set" "Choose a future date and time in UTC." model, [] )
+
+                Nothing ->
+                    ( model, [] )
+
+        RoomEventCancel ->
+            case model.activeChannel of
+                Just room ->
+                    if model.connection == Live && isChannelOp model room then
+                        clearChannelEvent model room
+
+                    else
+                        ( model, [] )
+
+                Nothing ->
+                    ( model, [] )
 
         RoomDetailsToggle ->
             ( { model | roomDetailsOpen = not model.roomDetailsOpen, roomTopicDraft = Nothing }, [] )
@@ -48394,6 +48446,16 @@ updateRaw msg initialModel =
         HomeResumeOpen ->
             openHomeResume model
 
+        HomeOpenUnread room ->
+            let
+                ( selected, selectionOut ) =
+                    update (ChannelSelect room) model
+
+                ( atUnread, unreadOut ) =
+                    update ThreadJumpUnread selected
+            in
+            ( atUnread, selectionOut ++ unreadOut )
+
         HomeMarkAllCaughtUp ->
             markHomeCaughtUp model
 
@@ -50021,7 +50083,7 @@ updateRaw msg initialModel =
                                 else
                                     stored.statsInspected
                         in
-                        if String.isEmpty followed || String.toLower followed == String.toLower stored.statsDetailRequested then
+                        if stored.route /= Route.Stats || String.isEmpty followed || String.toLower followed == String.toLower stored.statsDetailRequested then
                             ( stored, [] )
 
                         else
@@ -50331,22 +50393,86 @@ updateRaw msg initialModel =
                 )
 
         SafetyOpenReport { nick, guest } ->
-            -- Staging a report draft (mirroring
-            -- `openPersonReport`); blank names stage nothing.
             if String.isEmpty (String.trim nick) then
                 ( model, [] )
 
             else
                 ( { model
-                    | personSafety =
-                        Just
-                            { pending = PersonSafety.SafetyReport { nick = String.trim nick, guest = guest }
-                            , reason = "harassment"
-                            , note = ""
-                            }
+                    | personSafety = Just { pending = PersonSafety.SafetyReport { nick = String.trim nick, guest = guest }, reason = "harassment", note = "" }
+                    , whoisTarget = Nothing
+                    , userProfileCard = Nothing
+                    , privateReport = Nothing
                   }
                 , []
                 )
+
+        SafetyOpenPrivateReport { nick, guest } ->
+            let
+                target =
+                    String.trim nick
+
+                opened =
+                    { model
+                        | personSafety =
+                            Just { pending = PersonSafety.SafetyReport { nick = target, guest = guest }, reason = "harassment", note = "" }
+                        , whoisTarget = Nothing
+                        , userProfileCard = Nothing
+                        , privateReport = Nothing
+                    }
+            in
+            if String.isEmpty target then
+                ( model, [] )
+
+            else
+                let
+                    flow =
+                        "report-" ++ String.fromInt (model.eventClock + 1)
+
+                    available =
+                        List.member "onyx/report" model.caps && model.runtimeOwnerStamp /= Nothing
+
+                    privateView =
+                        { flow = flow, status = if available then "loading" else "unavailable", recipient = Nothing, receipt = Nothing }
+
+                    outbound =
+                        case model.runtimeOwnerStamp of
+                            Just owner ->
+                                if available then
+                                    [ PrivateReportRequested { action = "info", flow = flow, target = "", reason = "", ownerRef = owner.ownerRef, accountGeneration = owner.accountGeneration, connectionGeneration = owner.connectionGeneration } ]
+
+                                else
+                                    []
+
+                            Nothing ->
+                                []
+                in
+                ( { opened | privateReport = Just privateView, eventClock = model.eventClock + 1 }, outbound )
+
+        PrivateReportObserved observation ->
+            case model.runtimeOwnerStamp of
+                Just owner ->
+                    if owner.ownerRef == observation.ownerRef
+                        && owner.accountGeneration == observation.accountGeneration
+                        && owner.connectionGeneration == observation.connectionGeneration then
+                        if Maybe.map .flow model.privateReport == Just observation.flow then
+                            ( { model | privateReport = Just { flow = observation.flow, status = observation.status, recipient = observation.recipient, receipt = observation.receipt } }, [] )
+
+                        else if observation.status == "stored" then
+                            case observation.receipt of
+                                Just receipt ->
+                                    ( pushToast ToastSuccess "Private report received" ("Receipt: " ++ receipt) model, [] )
+
+                                Nothing ->
+                                    ( model, [] )
+
+                        else
+                            ( model, [] )
+
+                    else
+                        ( model, [] )
+
+                Nothing ->
+                    ( model, [] )
 
         SafetyReason value ->
             case model.personSafety of
@@ -50365,7 +50491,7 @@ updateRaw msg initialModel =
                     ( { model | personSafety = Just { pending | note = value } }, [] )
 
         SafetyClose ->
-            ( { model | personSafety = Nothing }, [] )
+            ( { model | personSafety = Nothing, privateReport = Nothing }, [] )
 
         IdentityOverridesReload ->
             -- Reload the private journals for the current device
@@ -50398,6 +50524,7 @@ updateRaw msg initialModel =
                                     { model
                                         | ignoredUsers = parseNameBlocklist 512 128 (details.nick :: Set.toList model.ignoredUsers)
                                         , personSafety = Nothing
+                                        , privateReport = Nothing
                                     }
                             in
                             ( addToast
@@ -50434,7 +50561,26 @@ updateRaw msg initialModel =
                                     ( model, [] )
 
                                 Just parsed ->
-                                    submitParsedReport model sheet details parsed
+                                    case ( model.privateReport, model.runtimeOwnerStamp ) of
+                                        ( Just report, Just owner ) ->
+                                            if List.member report.status [ "ready", "invalid", "retry-mismatch" ] && owner.accountId /= Nothing then
+                                                ( model
+                                                , [ PrivateReportRequested
+                                                        { action = "submit", flow = report.flow, target = details.nick
+                                                        , reason = PersonSafety.reasonToString parsed, ownerRef = owner.ownerRef
+                                                        , accountGeneration = owner.accountGeneration, connectionGeneration = owner.connectionGeneration
+                                                        }
+                                                  ]
+                                                )
+
+                                            else
+                                                ( model, [] )
+
+                                        ( Nothing, _ ) ->
+                                            submitParsedReport model sheet details parsed
+
+                                        _ ->
+                                            ( model, [] )
 
                         PersonSafety.SafetyBlock _ ->
                             ( model, [] )

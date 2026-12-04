@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from '@playwright/test';
 
-const routes = ['/', '/about/', '/download/', '/install/', '/guides/', '/community/', '/status/', '/stats/', '/roadmap/', '/onyxos/', '/invite/?join=%23root', '/appearance/', '/privacy/', '/guidelines/', '/contact/', '/accessibility/', '/glossary/', '/integrations/', '/agents/'];
+const routes = ['/', '/about/', '/download/', '/install/', '/guides/', '/community/', '/reference/', '/status/', '/stats/', '/roadmap/', '/onyxos/', '/invite/?join=%23root', '/appearance/', '/privacy/', '/guidelines/', '/contact/', '/accessibility/', '/glossary/', '/integrations/', '/agents/'];
 for (const width of [320, 390, 768, 1440]) {
   test(`public pages retain their content at ${width}px`, async ({ page }) => {
     test.setTimeout(90000);
@@ -32,7 +32,7 @@ for (const width of [320, 390, 768, 1440]) {
 test('primary action is legible and public navigation stays keyboard reachable', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/');
-  const contrast = await page.locator('.site-sheet-head .site-cta-primary').evaluate(element => {
+  const contrast = await page.locator('.community-hero .site-cta-primary').evaluate(element => {
     const style = getComputedStyle(element);
     const luminance = (color: string) => {
       const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(value => {
@@ -85,7 +85,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const page = await context.newPage();
     await page.goto('/');
     await expect(page.locator('#onyx-boot-splash')).toHaveCount(0);
-    for (const selector of ['.site-sheet-lede', '.site-sheet-note', '.site-sheet-p', '.site-sheet-stat-d', '.site-sheet-index-list a', '.site-foot-links a', '.site-sheet-head .site-cta-primary']) {
+    for (const selector of ['.community-lede', '.community-kicker', '.community-return', '.community-links a', '.site-foot-links a', '.community-hero .site-cta-primary']) {
       const ratio = await page.locator(selector).first().evaluate(contrastOf);
       expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
     }
@@ -125,7 +125,7 @@ test('reduced motion disables transitions on public pages', async ({ browser }) 
   const context = await browser.newContext({ reducedMotion: 'reduce' });
   const page = await context.newPage();
   await page.goto('/');
-  const duration = await page.locator('.site-sheet-head .site-cta-primary').evaluate(element => getComputedStyle(element).transitionDuration);
+  const duration = await page.locator('.community-hero .site-cta-primary').evaluate(element => getComputedStyle(element).transitionDuration);
   expect(duration.split(',').every(value => parseFloat(value) === 0)).toBe(true);
   await context.close();
 });

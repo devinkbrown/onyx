@@ -180,7 +180,7 @@
   min-height: 0;
 }
 
-.onyx-main { grid-template-columns: 280px minmax(0, 1fr) 240px; }
+.onyx-main { grid-template-columns: 280px minmax(0, 1fr) 210px; }
 .onyx-main-home { grid-template-columns: 280px minmax(0, 1fr); }
 /* No conversation open, or a DM: no members column to reserve. */
 @media (min-width: 68.75rem) {

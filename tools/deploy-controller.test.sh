@@ -269,7 +269,7 @@ assert_eq "backup hardlink snapshot exists" "old-content" \
 
 mkdir -p "${TMP}/verify/app"
 cat >"${TMP}/verify/index.html" <<'HTML'
-<title>Onyx — good company. Great nights.</title>
+<title>Onyx — rooms for your community</title>
 HTML
 echo "app" >"${TMP}/verify/app/index.html"
 cat >"${TMP}/verify/404.html" <<'HTML'
@@ -299,8 +299,8 @@ echo "const CACHE_NAME = 'onyx-shell-vtest';" >"${TMP}/verify/sw.js"
 for wrong_title in \
   'Onyx — a room for your people' \
   'Onyx — unrelated page' \
-  'Onyx — good company! Great nights!' \
-  'Onyx — good company. Great nights. extra'; do
+  'Onyx — good company. Great nights.' \
+  'Onyx — rooms for your community extra'; do
   printf '<title>%s</title>\n' "${wrong_title}" >"${TMP}/verify/index.html"
   assert_fail "pre-deploy guard rejects ${wrong_title}" \
     verify_public_title "${TMP}/verify/index.html"
@@ -309,7 +309,7 @@ for wrong_title in \
 done
 cat >"${TMP}/verify/index.html" <<'HTML'
 <title>Onyx — a room for your people</title>
-<meta property="og:title" content="Onyx — good company. Great nights." />
+<meta property="og:title" content="Onyx — rooms for your community" />
 HTML
 assert_fail "pre-deploy guard rejects correct metadata with legacy document title" \
   verify_public_title "${TMP}/verify/index.html"
@@ -379,7 +379,7 @@ echo "-- forced verify fail path (ONYX_DEPLOY_FORCE_VERIFY_FAIL)"
 # Staged tree that WOULD pass verify if not forced
 mkdir -p "${TMP}/staged-good/app" "${TMP}/live3/out/app"
 cat >"${TMP}/staged-good/index.html" <<'HTML'
-<title>Onyx — good company. Great nights.</title>
+<title>Onyx — rooms for your community</title>
 HTML
 echo "app-new" >"${TMP}/staged-good/app/index.html"
 cat >"${TMP}/staged-good/404.html" <<'HTML'
@@ -427,7 +427,7 @@ echo "const CACHE_NAME = 'onyx-shell-oldcompat';" >"${TMP}/live-compat/out/sw.js
 echo 'LIVE-RUNTIME-STATUS' >"${TMP}/live-compat/out/onyxOS/status.json"
 
 cat >"${TMP}/staged-compat/index.html" <<'HTML'
-<title>Onyx — good company. Great nights.</title>
+<title>Onyx — rooms for your community</title>
 HTML
 echo "app-compat-new" >"${TMP}/staged-compat/app/index.html"
 cat >"${TMP}/staged-compat/404.html" <<'HTML'
@@ -475,7 +475,7 @@ echo "const CACHE_NAME = 'onyx-shell-preroll';" >"${TMP}/live-roll-assets/out/sw
 echo "pre-roll-stale" >"${TMP}/live-roll-assets/out/will-change.html"
 
 cat >"${TMP}/staged-roll-assets/index.html" <<'HTML'
-<title>Onyx — good company. Great nights.</title>
+<title>Onyx — rooms for your community</title>
 HTML
 echo "post-roll-app" >"${TMP}/staged-roll-assets/app/index.html"
 echo "const CACHE_NAME = 'onyx-shell-postroll';" >"${TMP}/staged-roll-assets/sw.js"

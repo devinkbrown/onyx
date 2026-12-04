@@ -6,9 +6,11 @@ import App exposing (Channel, Model, Msg(..))
 import Dict
 import FirstHour
 import HomeCatchUp
+import Ircx
 import Html exposing (Html, button, div, h2, h3, li, p, section, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled, id, tabindex, type_)
 import Html.Events exposing (onClick)
+import RoomEvent
 
 
 home : Model -> Html Msg
@@ -74,6 +76,7 @@ home model =
                 div [ class "onyx-empty-actions onyx-home-actions onyx-home-catch-up" ]
                     [ button [ type_ "button", onClick HomeMarkAllCaughtUp ] [ text "Mark all caught up" ] ]
             , rowGroup "home-resume" "Continue reading" resume
+            , upcomingEvents model
             , div [ class "onyx-empty-actions onyx-home-actions" ]
                 [ button [ type_ "button", onClick BrowserOpen ] [ text "Browse rooms" ]
                 , button [ type_ "button", onClick CreateRoomOpen ] [ text "Start a room" ]
@@ -81,6 +84,32 @@ home model =
                 ]
             ]
         ]
+
+
+upcomingEvents : Model -> Html Msg
+upcomingEvents model =
+    model.channels
+        |> Dict.values
+        |> List.filterMap
+            (\channel ->
+                Dict.get (Ircx.channelPropertyKey channel.name) model.props.channelProps
+                    |> Maybe.andThen (Dict.get "ocean.event")
+                    |> Maybe.andThen (RoomEvent.upcoming model.nowMs App.sanitizeEventTitle)
+                    |> Maybe.map (\event -> ( channel.name, event ))
+            )
+        |> List.sortBy (Tuple.second >> .startsAt)
+        |> List.take 4
+        |> List.map
+            (\( room, event ) ->
+                li []
+                    [ targetButton model
+                        room
+                        (event.title ++ " · " ++ (App.millisToIso (toFloat event.startsAt) |> String.left 16 |> String.replace "T" " ") ++ " UTC")
+                        False
+                        (ChannelSelect room)
+                    ]
+            )
+        |> rowGroup "home-upcoming-events" "Upcoming room events"
 
 
 conversationGroup : Model -> String -> String -> List Channel -> Html Msg
@@ -118,7 +147,15 @@ conversationRow model channel =
                 ""
 
     in
-    li [] [ targetButton model channel.name detail False (ChannelSelect channel.name) ]
+    li []
+        [ targetButton model channel.name detail False
+            (if channel.unread > 0 then
+                HomeOpenUnread channel.name
+
+             else
+                ChannelSelect channel.name
+            )
+        ]
 
 
 storedResumeRow : Model -> String -> Html Msg

@@ -180,7 +180,7 @@ inboxPanel model =
                         ]
 
                   else
-                    ul [ class "notif-center__list" ] (List.map (inboxRow model) visible)
+                    ul [ class "notif-center__list" ] (List.map (inboxGroup model) (groupConsecutive model visible))
                 ]
             ]
         ]
@@ -201,6 +201,62 @@ filterButton model filter label count =
         , onClick (InboxFilterSet filter)
         ]
         [ text (label ++ " (" ++ String.fromInt count ++ ")") ]
+
+
+groupConsecutive : Model -> List InboxNotification -> List (List InboxNotification)
+groupConsecutive model =
+    let
+        key note =
+            case ( note.kind, note.channel, note.from ) of
+                ( NotifDm, _, Just sender ) ->
+                    Just ( "dm", App.ircCaseKey model sender )
+
+                _ ->
+                    Nothing
+
+        add note groups =
+            case groups of
+                ( first :: rest ) :: remaining ->
+                    if key note /= Nothing && key note == key first then
+                        (note :: first :: rest) :: remaining
+
+                    else
+                        [ note ] :: groups
+
+                _ ->
+                    [ note ] :: groups
+    in
+    List.foldr add []
+
+
+inboxGroup : Model -> List InboxNotification -> Html Msg
+inboxGroup model notes =
+    case notes of
+        [] ->
+            text ""
+
+        [ note ] ->
+            inboxRow model note
+
+        first :: older ->
+            let
+                unread =
+                    List.length (List.filter (\note -> not (Set.member note.id model.readNotificationIds)) older)
+
+                unreadLabel =
+                    if unread > 0 then
+                        ", " ++ String.fromInt unread ++ " unread"
+
+                    else
+                        ""
+            in
+            li [ class "notif-center__group" ]
+                [ ul [ class "notif-center__list" ] [ inboxRow model first ]
+                , Html.details []
+                    [ Html.summary [] [ text ("Show " ++ String.fromInt (List.length older) ++ " earlier from " ++ notificationContext first ++ unreadLabel) ]
+                    , ul [ class "notif-center__list" ] (List.map (inboxRow model) older)
+                    ]
+                ]
 
 
 inboxRow : Model -> InboxNotification -> Html Msg

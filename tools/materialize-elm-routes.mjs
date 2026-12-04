@@ -115,9 +115,14 @@ export const ELM_ROUTE_ENTRYPOINTS = [
     description: 'Short how-tos for joining a room, inviting a friend, private messages, calls, and keeping Onyx on this device.',
   },
   {
+    route: 'reference',
+    title: 'Onyx technical reference',
+    description: 'IRCv3 and IRCX protocols, capabilities, room modes, transport and media in Onyx.',
+  },
+  {
     route: 'community',
-    title: 'Onyx community — how to join and be here',
-    description: 'How to join a room in Onyx, invite a friend, and treat each other well. The official app is the usual way in.',
+    title: 'Explore Onyx rooms',
+    description: 'Start in #root, discover public rooms, and join a conversation in your browser.',
   },
 ];
 

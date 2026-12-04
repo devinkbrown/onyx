@@ -28,7 +28,7 @@ test("no second vault, outbox, socket or crypto implementation is published", ()
 });
 
 const SUBSCRIBED = [
-  "wsConnect", "wsSend", "wsClose", "vaultPut", "vaultGet", "passkeyCreate", "passkeyGet", "passkeySettleRequest",
+  "runtimePrivateReport", "wsConnect", "wsSend", "wsClose", "vaultPut", "vaultGet", "passkeyCreate", "passkeyGet", "passkeySettleRequest",
   "dmSealRequest", "dmOpenRequest", "dmPublishKey", "roomSealRequest", "roomOpenRequest", "groupControlInstall",
   "groupDirectoryDerive", "groupWelcomeOpen", "groupPublisherProject", "groupPublisherScheduleRetry",
   "e2eeDeviceIdentityRequest", "webPushEnable", "webPushDisable", "webPushCheckActive", "webPushProbe", "webPushRecover", "mediaBinarySend",
@@ -104,3 +104,30 @@ for (const [label, runtime] of [["without a runtime", null], ["with the runtime"
     assert.deepEqual(h.sent.deviceHistoryCopyRows, [{ seq: 3, exportedAt: "", json: "[]" }]);
   });
 }
+
+
+test("private report notes are read only for the current owner and cleared after admission", async () => {
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const owner = { ownerRef: "owner", accountGeneration: 2, connectionGeneration: 3 };
+  const field = { value: "A private note" };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    getElementById: (id) => id === "onyx-private-report-note" ? field : null,
+  } });
+  const requests = [];
+  try {
+    const h = harness({ ownerSnapshot: () => owner, privateReport: (request) => { requests.push(request); return request.action === "submit"; } });
+    const intent = { ...owner, flow: "report-1", action: "submit", target: "bob", reason: "other" };
+    h.handlers.runtimePrivateReport({ ...intent, connectionGeneration: 4 });
+    assert.equal(requests.length, 0);
+    h.handlers.runtimePrivateReport({ ...intent, action: "info" });
+    assert.equal(requests[0].note, "");
+    assert.equal(field.value, "A private note");
+    h.handlers.runtimePrivateReport(intent);
+    assert.equal(requests[1].note, "A private note");
+    await Promise.resolve();
+    assert.equal(field.value, "");
+  } finally {
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else delete globalThis.document;
+  }
+});

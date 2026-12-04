@@ -35,8 +35,8 @@ suite =
                 \_ ->
                     View.view { blank | route = Route.Landing }
                         |> .title
-                        |> Expect.equal "Onyx — IRCv3/IRCX client for Onyx Server."
-            , test "one labelled main with the sheet heading" <|
+                        |> Expect.equal "Onyx — rooms for your community"
+            , test "one labelled main with the community heading" <|
                 \_ ->
                     let
                         q =
@@ -54,42 +54,35 @@ suite =
                         , \_ ->
                             q
                                 |> Query.find [ Selector.tag "h1" ]
-                                |> Query.has [ Selector.text "Onyx", Selector.text "IRCv3 / IRCX client for Onyx Server" ]
+                                |> Query.has [ Selector.text "Find your people on Onyx." ]
                         , \_ -> Query.has [ Selector.text "Skip to content" ] q
                         ]
                         ()
-            , test "every product picture is a real screenshot with alt text, WebP first" <|
+            , test "the landing previews the room with one eager WebP screenshot" <|
                 \_ ->
                     let
                         q =
                             query { blank | route = Route.Landing }
                     in
                     Expect.all
-                        [ \_ -> q |> Query.findAll [ Selector.class "site-shot-img" ] |> Query.count (Expect.atLeast 4)
-                        , \_ -> q |> Query.findAll [ Selector.tag "source", Selector.attribute (Attr.attribute "type" "image/webp") ] |> Query.count (Expect.atLeast 4)
-                        , \_ -> q |> Query.hasNot [ Selector.attribute (Attr.src "/brand/mascot-still.png") ]
-                        , \_ -> q |> Query.hasNot [ Selector.class "site-sketch" ]
-                        , \_ ->
-                            q
-                                |> Query.find [ Selector.class "site-sheet" ]
-                                |> Query.findAll [ Selector.tag "img", Selector.attribute (Attr.attribute "loading" "lazy") ]
-                                |> Query.count (Expect.atLeast 4)
+                        [ \_ -> q |> Query.findAll [ Selector.class "site-shot-img", Selector.attribute (Attr.attribute "loading" "eager") ] |> Query.count (Expect.equal 1)
+                        , \_ -> q |> Query.findAll [ Selector.tag "source", Selector.attribute (Attr.attribute "type" "image/webp") ] |> Query.count (Expect.equal 1)
                         ]
                         ()
-            , test "one primary call to action in the sheet goes to the app" <|
+            , test "the main action opens the #root invite" <|
                 \_ ->
                     query { blank | route = Route.Landing }
-                        |> Query.find [ Selector.class "site-sheet-head" ]
+                        |> Query.find [ Selector.class "community-hero" ]
                         |> Query.findAll [ Selector.class "site-cta-primary" ]
                         |> Expect.all
                             [ Query.count (Expect.equal 1)
-                            , Query.first >> Query.has [ Selector.attribute (Attr.href "/app/"), Selector.text "Open Onyx" ]
+                            , Query.first >> Query.has [ Selector.attribute (Attr.href "/invite/?join=%23root"), Selector.text "Join as a guest" ]
                             ]
-            , test "the sheet lists full server coverage without infomercial copy" <|
+            , test "technical reference keeps the protocol coverage and wire sample" <|
                 \_ ->
                     let
                         q =
-                            query { blank | route = Route.Landing }
+                            query { blank | route = Route.Reference }
                     in
                     Expect.all
                         [ \_ -> q |> Query.find [ Selector.class "site-sheet" ] |> Query.has [ Selector.text "179 command" ]
@@ -117,9 +110,9 @@ suite =
                                 |> Query.count (Expect.equal (List.length primaryNav + List.length moreNav))
                         ]
                         ()
-            , test "wire transcript is present" <|
+            , test "technical reference keeps the wire transcript" <|
                 \_ ->
-                    query { blank | route = Route.Landing }
+                    query { blank | route = Route.Reference }
                         |> Query.findAll [ Selector.class "site-sheet-wire-tag" ]
                         |> Query.count (Expect.atLeast 6)
             , test "landing footer explores the site" <|

@@ -1,20 +1,7 @@
-module View.Landing exposing (landing)
-
-{-| Public landing — protocol sheet, not infomercial.
-
-Stripped night-harbor marketing: no serif display, no amber glow, no
-hero phone float, no alternating story cards. The page reads as a
-single spec sheet for Onyx Server 0.12.0:
-
-  - Header: exact wire identity and transport.
-  - Tables: full command families, CAPs, modes, and ISUPPORT.
-  - Live wire transcript and app screenshots.
-
-One primary action (Open Onyx) and one secondary (public room) remain
-for usability; everything else is reference.
--}
+module View.Landing exposing (landing, reference)
 
 import App exposing (Model, Msg)
+import Community
 import Html exposing (Html, a, code, div, h1, h2, h3, li, main_, ol, p, section, span, strong, table, tbody, td, text, th, thead, tr, ul)
 import Html.Attributes exposing (alt, attribute, class, height, href, id, src, tabindex, width)
 import View.PublicFrame as PublicFrame
@@ -61,12 +48,44 @@ shot cfg =
         ]
 
 
-{-| The landing surface — spec sheet. -}
 landing : Model -> Html Msg
 landing model =
-    div [ class "site-landing site-sheet" ]
+    div [ class "site-landing community-landing" ]
         [ PublicFrame.skipLink "site-main"
         , PublicFrame.masthead (Just model.navMenuOpen) "/"
+        , main_ [ id "site-main", class "site-landing-main community-main", tabindex -1, attribute "aria-label" "Onyx home" ]
+            [ section [ class "community-hero", attribute "aria-labelledby" "community-hero-heading" ]
+                [ div [ class "community-hero-copy" ]
+                    [ p [ class "community-kicker" ] [ text (Community.mainRoom ++ " / Main room") ]
+                    , h1 [ id "community-hero-heading" ] [ text "Find your people on Onyx." ]
+                    , p [ class "community-lede" ] [ text Community.mainRoomDescription ]
+                    , div [ class "site-cta community-actions" ]
+                        [ a [ class "site-cta-primary", href (Community.inviteHref Community.mainRoom) ] [ text "Join as a guest" ]
+                        , a [ class "site-cta-secondary", href "/community/" ] [ text "Explore rooms" ]
+                        ]
+                    , a [ class "community-return", href "/app/" ] [ text "Already part of Onyx? Open the app" ]
+                    ]
+                , Html.figure [ class "community-product" ]
+                    [ shot { name = "room-desktop", w = 1280, h = 800, label = "An example of #root in the Onyx desktop client, with room messages and a member list.", eager = True }
+                    , Html.figcaption [] [ text "The Onyx client · example conversation" ]
+                    ]
+                ]
+            , section [ class "community-links", attribute "aria-label" "Get to know Onyx" ]
+                [ a [ href "/guides/" ] [ strong [] [ text "Get started" ], span [] [ text "Find your way around rooms, messages, and calls." ] ]
+                , a [ href "/guidelines/" ] [ strong [] [ text "House rules" ], span [] [ text "See how people are expected to treat each other here." ] ]
+                , a [ href "/reference/" ] [ strong [] [ text "Technical reference" ], span [] [ text "Explore the protocols that connect clients to Onyx Server." ] ]
+                ]
+            ]
+        , PublicFrame.footer "/" "Explore Onyx"
+        ]
+
+
+{-| The landing surface — spec sheet. -}
+reference : Model -> Html Msg
+reference model =
+    div [ class "site-landing site-sheet" ]
+        [ PublicFrame.skipLink "site-main"
+        , PublicFrame.masthead (Just model.navMenuOpen) "/reference/"
         , main_ [ id "site-main", class "site-landing-main site-sheet-main", tabindex -1, attribute "aria-label" "Onyx home" ]
             [ specHeader
             , identityStrip
@@ -81,7 +100,7 @@ landing model =
             , wireSection
             , closeSection
             ]
-        , PublicFrame.footer "/" "Explore Onyx"
+        , PublicFrame.footer "/reference/" "Explore Onyx"
         ]
 
 

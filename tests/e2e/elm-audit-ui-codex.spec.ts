@@ -144,7 +144,7 @@ test('public SPA navigation focuses main, resets scroll and updates the persiste
   await expect(announcer).toHaveAttribute('data-persisted', 'yes');
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   await page.locator('.site-brand').first().click();
-  await expect(announcer).toHaveText('Onyx — IRCv3/IRCX client for Onyx Server.');
+  await expect(announcer).toHaveText('Find your people on Onyx.');
   await expect(announcer).toHaveAttribute('data-persisted', 'yes');
 });
 

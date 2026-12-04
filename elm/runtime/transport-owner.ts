@@ -77,13 +77,18 @@ function isUnknownSensitiveEnvelope(line: string, command: string): boolean {
  * transport candidates stay private even when Cadence is unmounted. OUTHOOK
  * LIST carries its full configured URL in a NOTICE, so every OUTHOOK reply is
  * private, including late or unsolicited ones. */
-function isTransportPrivateLine(parsed: Readonly<IRCMessage>): boolean {
+function isTransportPrivateLine(parsed: Readonly<IRCMessage>, sourceKind: PrivateIngressEvent['sourceKind']): boolean {
   if (parsed.command === 'EVENT') {
     const family = parsed.params[1]?.toUpperCase();
     if (family === 'WEBAUTHN') return true;
     if (family === 'MEDIA' && PRIVATE_MEDIA_FAMILIES.has(parsed.params[2]?.toUpperCase() ?? '')) return true;
   }
-  return parsed.command === 'NOTICE' && /^OUTHOOK(?::|\s)/iu.test(parsed.params[1] ?? '');
+  if (parsed.command === 'NOTICE') {
+    const body = parsed.params[1] ?? '';
+    if (/^OUTHOOK(?::|\s)/iu.test(body)) return true;
+    if (sourceKind === 'server' && /^(?:REPORT|FAIL REPORT)(?::|\s|$)/iu.test(body)) return true;
+  }
+  return sourceKind === 'prefixless-protocol' && parsed.command === 'FAIL' && parsed.params[0] === 'REPORT';
 }
 
 /** The same line without its leading IRCv3 tag block. */
@@ -208,7 +213,7 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
         ? 'server'
         : 'user';
     const privateEnvelope = { schemaVersion: 1 as const, requestId: requestId(), owner: lineOwner, payload: { line, owner: lineOwner, sourceKind, parsed } };
-    let privatelyConsumed = isTransportPrivateLine(parsed);
+    let privatelyConsumed = isTransportPrivateLine(parsed, sourceKind);
     for (const listener of privateIngressListeners) {
       if (!stillValid() || !current(lineOwner)) return 'stop';
       try { if (listener(privateEnvelope) === true) privatelyConsumed = true; }

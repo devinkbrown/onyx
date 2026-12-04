@@ -46,7 +46,8 @@ by `navigationOrder` (About 0, Download 1). Hrefs are the canonical
 trailing-slash destinations. -}
 primaryNav : List NavItem
 primaryNav =
-    [ { label = "About", href = "/about/" }
+    [ { label = "Community", href = "/community/" }
+    , { label = "About", href = "/about/" }
     , { label = "Download", href = "/download/" }
     ]
 
@@ -69,12 +70,14 @@ moreNav =
 any other in two taps. -}
 footerLinks : List NavItem
 footerLinks =
-    [ { label = "About", href = "/about/" }
+    [ { label = "Community", href = "/community/" }
+    , { label = "About", href = "/about/" }
     , { label = "Download", href = "/download/" }
     , { label = "Guides", href = "/guides/" }
     , { label = "Public room", href = "/invite/?join=%23root" }
     , { label = "Status", href = "/status/" }
     , { label = "Roadmap", href = "/roadmap/" }
+    , { label = "Technical reference", href = "/reference/" }
     ]
 
 
