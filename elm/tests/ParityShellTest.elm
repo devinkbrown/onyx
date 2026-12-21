@@ -17,6 +17,7 @@ import Test.Html.Query as Query
 import Test.Html.Selector as Selector
 import View.Appearance
 import View.Search
+import View.Home
 import View.Thread
 
 
@@ -244,7 +245,7 @@ firstHour =
             \_ ->
                 let
                     html =
-                        View.Thread.thread (guestHandoff blank)
+                        View.Home.home (guestHandoff blank)
                             |> Query.fromHtml
                 in
                 Expect.all

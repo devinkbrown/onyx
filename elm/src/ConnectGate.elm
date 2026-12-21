@@ -36,6 +36,9 @@ gate closes when it lands (or when an account signs in).
 -}
 
 
+import Invite
+
+
 type Mode
     = Guest
     | SignIn
@@ -93,13 +96,13 @@ bodyCopy : Mode -> String
 bodyCopy mode =
     case mode of
         Guest ->
-            "Pick the name people will see. You can keep it with an account later."
+            "Choose a name or join as a guest."
 
         SignIn ->
-            "Use the account name and password you already have on this server."
+            "Use your account on this server."
 
         Register ->
-            "Choose the name to keep. Your password goes into a private form in the next step."
+            "Choose a name. Set your password next."
 
 
 {-| Where the dial stands, as the gate shows it. -}
@@ -160,10 +163,10 @@ statusLine mode current reconnectIn =
 
         Unreachable ->
             if reconnectIn > 0 then
-                "Onyx is unreachable right now. Trying again in " ++ String.fromInt reconnectIn ++ " seconds."
+                "Reconnecting in " ++ String.fromInt reconnectIn ++ " seconds."
 
             else
-                "Onyx is unreachable right now. Try again when you are ready."
+                "Can’t reach Onyx."
 
         Waiting ->
             case mode of
@@ -174,15 +177,7 @@ statusLine mode current reconnectIn =
                     "Asking the network for that name…"
 
         Ready ->
-            case mode of
-                Guest ->
-                    "Connected."
-
-                SignIn ->
-                    "Connected. Enter your account details."
-
-                Register ->
-                    "Connected. Choose the name your account will keep."
+            "Connected."
 
 
 {-| Blank is `Ok Nothing`; a bare name gains its `#`; anything with
@@ -199,19 +194,11 @@ normalizeRoom raw =
 
             else
                 "#" ++ trimmed
-
-        bad char =
-            let
-                code =
-                    Char.toCode char
-            in
-            code <= 32 || code == 127 || char == ',' || char == '\u{0007}'
     in
     if String.isEmpty trimmed then
         Ok Nothing
 
-    else if String.length prefixed < 2 || String.length prefixed > 64 || String.any bad prefixed then
-        Err "Use a room name without spaces or commas, like #lounge."
-
     else
-        Ok (Just prefixed)
+        Invite.roomName prefixed
+            |> Result.fromMaybe "Use a room name without spaces or commas, like #root."
+            |> Result.map Just

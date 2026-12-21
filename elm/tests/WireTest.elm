@@ -261,8 +261,16 @@ suite =
                     Expect.all
                         [ \_ ->
                             Expect.equal
+                                (Just ScramSha512)
+                                (selectSaslMechanism [ "PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512" ] True False)
+                        , \_ ->
+                            Expect.equal
                                 (Just ScramSha256)
                                 (selectSaslMechanism [ "PLAIN", "SCRAM-SHA-256" ] True False)
+                        , \_ ->
+                            Expect.equal
+                                "SCRAM-SHA-512"
+                                (saslMechanismName ScramSha512)
                         , \_ ->
                             Expect.equal
                                 Nothing

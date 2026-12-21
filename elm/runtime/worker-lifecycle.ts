@@ -20,8 +20,8 @@ export interface BuildCompatibility {
   readonly shellAssets: readonly { readonly path: string; readonly sha256: string }[];
   readonly publicNavigationPaths: readonly string[];
 }
-export interface StorageSchemaTuple { readonly vault: 5; readonly privateCrypto: 2; readonly platform: 1; readonly tabIntents: 1; readonly localWorkspaces: 1 }
-const EXPECTED_SCHEMAS: StorageSchemaTuple = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
+export interface StorageSchemaTuple { readonly vault: 6; readonly privateCrypto: 2; readonly platform: 1; readonly tabIntents: 1; readonly localWorkspaces: 1 }
+const EXPECTED_SCHEMAS: StorageSchemaTuple = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
 export interface ActivationIntent extends RequestContext { readonly targetBuildId: string; readonly action: 'when-safe' | 'cancel' }
 export interface WorkerStatus extends RequestContext {
   readonly status: WorkerStatusKind;

@@ -12,6 +12,8 @@ module Modes exposing
     , defaultModeToPrefix
     , defaultPrefixToMode
     , compareNicks
+    , formatModeLines
+    , chunkModeSpec
     , groupLabelFor
     , highestStatusMode
     , modeConsumesArg
@@ -978,7 +980,7 @@ modexTable =
     , { name = "NOCOMICDATA", letter = Just 'V', kind = ModexChannel, requiresOper = False, statusPrefix = Nothing }
     , { name = "FREETARGET", letter = Just 'F', kind = ModexChannel, requiresOper = False, statusPrefix = Nothing }
     , { name = "DISFORWARD", letter = Just 'D', kind = ModexChannel, requiresOper = False, statusPrefix = Nothing }
-    , { name = "FOUNDER", letter = Just 'Q', kind = ModexMember, requiresOper = False, statusPrefix = Just '~' }
+    , { name = "FOUNDER", letter = Just 'Q', kind = ModexMember, requiresOper = False, statusPrefix = Just '!' }
     , { name = "OWNER", letter = Just 'q', kind = ModexMember, requiresOper = False, statusPrefix = Just '.' }
     , { name = "HOST", letter = Just 'o', kind = ModexMember, requiresOper = False, statusPrefix = Just '@' }
     , { name = "VOICE", letter = Just 'v', kind = ModexMember, requiresOper = False, statusPrefix = Just '+' }
@@ -1139,3 +1141,123 @@ parseModexListRow row =
                     Nothing
         )
         (String.words row)
+
+
+{-| Split a channel MODE specification (`+si`, `+ob-v`, etc.) and its
+arguments into chunks containing at most `max 1 modesPerLine` mode
+changes each, honoring the server's advertised `ISUPPORT MODES` limit.
+Each returned pair is `( "+flag...", argsForChunk )`. -}
+chunkModeSpec : ArgGroups -> Set.Set Char -> Int -> String -> List String -> List ( String, List String )
+chunkModeSpec groups prefixModes modesPerLine modeSpec rawArgs =
+    let
+        limit =
+            max 1 modesPerLine
+
+        step ch state =
+            case ch of
+                '+' ->
+                    { state | adding = True }
+
+                '-' ->
+                    { state | adding = False }
+
+                _ ->
+                    let
+                        needsArg =
+                            modeConsumesArg groups prefixModes ch state.adding
+
+                        ( opArg, nextRemaining ) =
+                            if needsArg then
+                                case state.remainingArgs of
+                                    first :: rest ->
+                                        ( Just first, rest )
+
+                                    [] ->
+                                        ( Nothing, [] )
+
+                            else
+                                ( Nothing, state.remainingArgs )
+
+                        base =
+                            if state.currentCount >= limit then
+                                { acc = flushChunk state.currentOps state.currentArgs :: state.acc
+                                , ops = []
+                                , args = []
+                                , count = 0
+                                }
+
+                            else
+                                { acc = state.acc
+                                , ops = state.currentOps
+                                , args = state.currentArgs
+                                , count = state.currentCount
+                                }
+
+                        nextArgs =
+                            case opArg of
+                                Just value ->
+                                    value :: base.args
+
+                                Nothing ->
+                                    base.args
+                    in
+                    { adding = state.adding
+                    , remainingArgs = nextRemaining
+                    , currentOps = ( state.adding, ch ) :: base.ops
+                    , currentArgs = nextArgs
+                    , currentCount = base.count + 1
+                    , acc = base.acc
+                    }
+
+        finalState =
+            String.foldl step
+                { adding = True
+                , remainingArgs = rawArgs
+                , currentOps = []
+                , currentArgs = []
+                , currentCount = 0
+                , acc = []
+                }
+                modeSpec
+
+        allChunks =
+            if finalState.currentCount > 0 then
+                flushChunk finalState.currentOps finalState.currentArgs :: finalState.acc
+
+            else
+                finalState.acc
+    in
+    List.reverse allChunks
+
+
+flushChunk : List ( Bool, Char ) -> List String -> ( String, List String )
+flushChunk revOps revArgs =
+    let
+        renderOp ( adding, ch ) ( prevSign, out ) =
+            if prevSign == Just adding then
+                ( prevSign, out ++ String.fromChar ch )
+
+            else
+                ( Just adding
+                , out
+                    ++ (if adding then
+                            "+"
+
+                        else
+                            "-"
+                       )
+                    ++ String.fromChar ch
+                )
+
+        ( _, spec ) =
+            List.foldl renderOp ( Nothing, "" ) (List.reverse revOps)
+    in
+    ( spec, List.reverse revArgs )
+
+
+{-| Format one or more IRC `MODE` lines for `target`, enforcing the
+server's advertised `MODES` limit per line. -}
+formatModeLines : ArgGroups -> Set.Set Char -> Int -> String -> String -> List String -> List String
+formatModeLines groups prefixModes modesPerLine target modeSpec rawArgs =
+    chunkModeSpec groups prefixModes modesPerLine modeSpec rawArgs
+        |> List.map (\( spec, chunkArgs ) -> "MODE " ++ target ++ " " ++ spec ++ (if List.isEmpty chunkArgs then "" else " " ++ String.join " " chunkArgs))

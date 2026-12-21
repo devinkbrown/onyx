@@ -150,7 +150,7 @@ guidelinesArticle =
         , ol [ class "site-ruled site-ruled--numbered" ] (List.map (\rule -> li [] [ text rule ]) houseRules)
         , p []
             [ text "Report a security issue through GitHub’s private vulnerability reporting on this repository, as "
-            , a [ href "https://github.com/devinkbrown/onyx/blob/onyx-solid/SECURITY.md" ] [ text "SECURITY.md" ]
+            , a [ href "https://github.com/devinkbrown/onyx/blob/onyx-elm/SECURITY.md" ] [ text "SECURITY.md" ]
             , text " describes. There is no public report mailbox in this source tree."
             ]
         ]
@@ -191,7 +191,7 @@ contactArticle =
             ]
         , p []
             [ text "Security reports follow "
-            , a [ href "https://github.com/devinkbrown/onyx/blob/onyx-solid/SECURITY.md" ] [ text "SECURITY.md" ]
+            , a [ href "https://github.com/devinkbrown/onyx/blob/onyx-elm/SECURITY.md" ] [ text "SECURITY.md" ]
             , text ": use private vulnerability reporting when it is available, or open a minimal public issue that says a private contact is needed — without exploit details, payloads, or user data."
             ]
         , p []

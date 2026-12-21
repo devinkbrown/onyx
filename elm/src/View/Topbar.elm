@@ -27,6 +27,15 @@ topbar model =
             ]
         , p [ class "onyx-topbar-title", attribute "data-testid" "page-title" ] [ text (pageTitle model) ]
         , div [ class "onyx-topbar-spacer" ] []
+        , button
+            [ type_ "button"
+            , class "onyx-convo-tool"
+            , attribute "data-testid" "quickswitch-toggle"
+            , attribute "aria-label" "Quick switcher (Ctrl+K or Cmd+K)"
+            , attribute "title" "Quick switcher (Ctrl/Cmd+K)"
+            , onClick QuickSwitchToggle
+            ]
+            [ span [ class "onyx-icon", attribute "data-icon" "search", attribute "aria-hidden" "true" ] [] ]
         , -- The bell is pinned in the bar (never inside a scrolling tool
           -- row); the conversation tools live in the room header.
           inbox model

@@ -25,13 +25,24 @@ module Media exposing
     , maxReactionLength
     , maxTranscriptEntries
     , maxTranscriptTextLength
+    , mediaAbr
+    , mediaAnswer
     , mediaBreakout
+    , mediaHand
     , mediaJoin
+    , mediaLayer
     , mediaLeave
     , mediaMute
     , mediaOffer
+    , mediaPos
+    , mediaProfile
+    , mediaQuality
+    , mediaQueue
     , mediaReact
     , mediaRoster
+    , mediaSpeaking
+    , mediaStats
+    , mediaTranscript
     , MediaReaction
     )
 
@@ -526,6 +537,100 @@ post-join reconcile). -}
 mediaRoster : String -> Maybe String
 mediaRoster channel =
     Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "ROSTER", c ]) (wireToken channel)
+
+
+mediaSpeaking : String -> String -> Bool -> Maybe String
+mediaSpeaking channel kind speaking =
+    let
+        normalizedKind =
+            String.toLower (String.trim kind)
+    in
+    if List.member normalizedKind [ "voice", "audio", "video", "screen" ] then
+        Maybe.map
+            (\c -> Wire.formatIrcLine "MEDIA" [ "SPEAKING", c, normalizedKind, if speaking then "on" else "off" ])
+            (wireToken channel)
+
+    else
+        Nothing
+
+
+mediaHand : String -> Bool -> Maybe String
+mediaHand channel raised =
+    Maybe.map
+        (\c -> Wire.formatIrcLine "MEDIA" [ "HAND", c, if raised then "up" else "down" ])
+        (wireToken channel)
+
+
+mediaQueue : String -> Maybe String
+mediaQueue channel =
+    Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "QUEUE", c ]) (wireToken channel)
+
+
+mediaTranscript : String -> Maybe String
+mediaTranscript channel =
+    Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "TRANSCRIPT", c ]) (wireToken channel)
+
+
+mediaPos : String -> Int -> Int -> Maybe String
+mediaPos channel x y =
+    Maybe.map
+        (\c -> Wire.formatIrcLine "MEDIA" [ "POS", c, String.fromInt x, String.fromInt y ])
+        (wireToken channel)
+
+
+mediaStats : String -> Maybe String
+mediaStats channel =
+    Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "STATS", c ]) (wireToken channel)
+
+
+mediaQuality : String -> Maybe String
+mediaQuality channel =
+    Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "QUALITY", c ]) (wireToken channel)
+
+
+mediaProfile : String -> Maybe String
+mediaProfile channel =
+    Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "PROFILE", c ]) (wireToken channel)
+
+
+mediaAnswer : String -> List String -> Maybe String
+mediaAnswer channel codecs =
+    if List.isEmpty codecs || not (List.all validCodec codecs) then
+        Nothing
+
+    else
+        Maybe.map (\c -> Wire.formatIrcLine "MEDIA" [ "ANSWER", c, String.join "," codecs ]) (wireToken channel)
+
+
+mediaLayer : String -> Int -> Int -> Maybe String
+mediaLayer channel maxSpatial maxTemporal =
+    if maxSpatial >= 0 && maxSpatial <= 7 && maxTemporal >= 0 && maxTemporal <= 7 then
+        Maybe.map
+            (\c -> Wire.formatIrcLine "MEDIA" [ "LAYER", c, String.fromInt maxSpatial, String.fromInt maxTemporal ])
+            (wireToken channel)
+
+    else
+        Nothing
+
+
+mediaAbr : String -> { curKbps : Int, availKbps : Int, lossPct : Int, rttMs : Int } -> Maybe String
+mediaAbr channel input =
+    if input.curKbps >= 0 && input.availKbps >= 0 && input.lossPct >= 0 && input.lossPct <= 100 && input.rttMs >= 0 then
+        Maybe.map
+            (\c ->
+                Wire.formatIrcLine "MEDIA"
+                    [ "ABR"
+                    , c
+                    , String.fromInt input.curKbps
+                    , String.fromInt input.availKbps
+                    , String.fromInt input.lossPct
+                    , String.fromInt input.rttMs
+                    ]
+            )
+            (wireToken channel)
+
+    else
+        Nothing
 
 
 {-| REACT sends one voice reaction (mirroring `sendCallReaction`:

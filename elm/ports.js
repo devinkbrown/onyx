@@ -124,9 +124,12 @@
 
   var SCRAM_MIN_ITERATIONS = 4096;
   var SCRAM_MAX_ITERATIONS = 600000;
-  async function scramHmac(keyData, data) {
+  function scramParams(mech) {
+    return mech === "SCRAM-SHA-512" ? { hash: "SHA-512", bits: 512 } : { hash: "SHA-256", bits: 256 };
+  }
+  async function scramHmac(keyData, data, hashName) {
     var subtle = globalThis.crypto.subtle;
-    var key = await subtle.importKey("raw", keyData, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    var key = await subtle.importKey("raw", keyData, { name: "HMAC", hash: hashName || "SHA-256" }, false, ["sign"]);
     return new Uint8Array(await subtle.sign("HMAC", key, data));
   }
 
@@ -156,12 +159,12 @@
         if (!saslCreds.password) return null;
         return b64encodeUtf8("\0" + String(nick) + "\0" + saslCreds.password);
       },
-      scramFirst: function (nick, nonceOverride) {
+      scramFirst: function (nick, nonceOverride, mech) {
         var nonce = nonceOverride || scramNonce();
         /* RFC 5802 saslname: '=' -> '=3D' first, then ',' -> '=2C'. */
         var saslName = String(nick).replace(/=/g, "=3D").replace(/,/g, "=2C");
         var bare = "n=" + saslName + ",r=" + nonce;
-        scramExchange = { nick: String(nick), clientFirstBare: bare, nonce: nonce, expectedServerSig: undefined };
+        scramExchange = { nick: String(nick), clientFirstBare: bare, nonce: nonce, mech: mech === "SCRAM-SHA-512" ? "SCRAM-SHA-512" : "SCRAM-SHA-256", expectedServerSig: undefined };
         return { bare: bare, payload: btoa("n,," + bare) };
       },
       scramNext: async function (challengeB64) {
@@ -223,22 +226,23 @@
         try {
           var enc = new TextEncoder();
           var subtle = globalThis.crypto.subtle;
+          var params = scramParams(state.mech);
           var rawKey = await subtle.importKey("raw", enc.encode(saslCreds.password), "PBKDF2", false, ["deriveBits"]);
           var saltedBits = await subtle.deriveBits(
-            { name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: iterations },
+            { name: "PBKDF2", hash: params.hash, salt: salt, iterations: iterations },
             rawKey,
-            256
+            params.bits
           );
           var saltedPass = new Uint8Array(saltedBits);
-          var clientKey = await scramHmac(saltedPass, enc.encode("Client Key"));
-          var storedKey = new Uint8Array(await subtle.digest("SHA-256", clientKey));
+          var clientKey = await scramHmac(saltedPass, enc.encode("Client Key"), params.hash);
+          var storedKey = new Uint8Array(await subtle.digest(params.hash, clientKey));
           var withoutProof = "c=biws,r=" + serverNonce;
           var authMessage = state.clientFirstBare + "," + serverFirst + "," + withoutProof;
-          var clientSig = await scramHmac(storedKey, enc.encode(authMessage));
+          var clientSig = await scramHmac(storedKey, enc.encode(authMessage), params.hash);
           var proof = new Uint8Array(clientKey.length);
           for (var j = 0; j < proof.length; j++) proof[j] = clientKey[j] ^ clientSig[j];
-          var serverKey = await scramHmac(saltedPass, enc.encode("Server Key"));
-          var serverSig = await scramHmac(serverKey, enc.encode(authMessage));
+          var serverKey = await scramHmac(saltedPass, enc.encode("Server Key"), params.hash);
+          var serverSig = await scramHmac(serverKey, enc.encode(authMessage), params.hash);
           state.expectedServerSig = b64encodeBytes(serverSig);
           var clientFinal = withoutProof + ",p=" + b64encodeBytes(proof);
           return { kind: "send", payload: btoa(clientFinal) };
@@ -1329,7 +1333,8 @@
      path. Falls back to `uploadSendFile` where XHR is unavailable. */
   function uploadSendXhr(file, endpoint, fieldName, onProgress) {
     return new Promise(function (resolve) {
-      if (!file) {
+      var base = (typeof location !== "undefined" && location.origin) ? location.origin : null;
+      if (!file || !previewEndpointAllowed(endpoint, base)) {
         resolve({ ok: false, status: 0, body: "", contentType: null });
         return;
       }
@@ -1372,7 +1377,8 @@
 
   function uploadSendFile(file, endpoint, fieldName, fetchFn) {
     var impl = fetchFn || ((typeof fetch === "function") ? fetch : null);
-    if (!impl || !file) {
+    var base = (typeof location !== "undefined" && location.origin) ? location.origin : null;
+    if (!impl || !file || !previewEndpointAllowed(endpoint, base)) {
       return Promise.resolve({ ok: false, status: 0, body: "", contentType: null });
     }
     var form = new FormData();
@@ -3538,9 +3544,43 @@ function fetchPublicFeed(url) {
     }
     if (app.ports.searchHotkey && typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("keydown", function (e) {
-        if (!isFindHotkey(e)) return;
-        try { e.preventDefault(); } catch (err) { /* best-effort */ }
-        try { app.ports.searchHotkey.send(null); } catch (err) { /* best-effort */ }
+        if (isFindHotkey(e)) {
+          try { e.preventDefault(); } catch (err) { /* best-effort */ }
+          try { app.ports.searchHotkey.send(null); } catch (err) { /* best-effort */ }
+          return;
+        }
+        if (!e || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+        var key = typeof e.key === "string" ? e.key : "";
+        if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key.toLowerCase() === "k") {
+          var qsBtn = document.querySelector && document.querySelector('[data-testid="quickswitch-toggle"]');
+          if (qsBtn && document.querySelector(".onyx-shell")) {
+            e.preventDefault();
+            qsBtn.click();
+          }
+          return;
+        }
+        if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
+          if (document.querySelector && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+          var rows = document.querySelectorAll ? Array.prototype.slice.call(document.querySelectorAll(".onyx-rail-conversation")) : [];
+          if (rows.length === 0) return;
+          var idx = rows.findIndex(function (el) { return el.getAttribute("aria-current") === "page" || el.classList.contains("active"); });
+          var next = idx < 0 ? 0 : (idx + (key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+          if (rows[next]) { e.preventDefault(); rows[next].click(); }
+          return;
+        }
+        if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown") {
+          var target = e.target;
+          var role = target && target.getAttribute ? target.getAttribute("role") : null;
+          if (role !== "radio" && role !== "tab") return;
+          var group = target.closest ? target.closest('[role="radiogroup"], [role="tablist"]') : null;
+          if (!group) return;
+          setTimeout(function () {
+            try {
+              var active = group.querySelector('[role="' + role + '"][aria-checked="true"], [role="' + role + '"][aria-selected="true"]');
+              if (active && typeof active.focus === "function" && active !== document.activeElement) active.focus();
+            } catch (_err) { /* best-effort */ }
+          }, 0);
+        }
       });
     }
     /* Shared modal focus (mirroring `createDialogFocus`): while a
@@ -3623,7 +3663,7 @@ function fetchPublicFeed(url) {
         if (e.key === "Escape") {
           /* Close the selected visual layer through its typed Elm button
              action, rather than a competing page-level priority list. */
-          var close = root.querySelector('button[aria-label^="Close"]');
+          var close = root.querySelector('button[data-dialog-close], button[aria-label^="Close"], button[aria-label^="Cancel"]');
           if (close) {
             e.preventDefault();
             e.stopPropagation();
@@ -4490,7 +4530,7 @@ function fetchPublicFeed(url) {
           }
           return;
         }
-        if (mech === "SCRAM-SHA-256") {
+        if (mech === "SCRAM-SHA-256" || mech === "SCRAM-SHA-512") {
           var done = function (out) {
             if (!saslContext || !runtime || typeof runtime.isSaslContextCurrent !== "function"
               || !runtime.isSaslContextCurrent(saslContext)) return;
@@ -4509,9 +4549,9 @@ function fetchPublicFeed(url) {
             /* "verified" needs no reply: the trailing 903 completes login. */
           };
           if (param === "+") {
-            done({ kind: "send", payload: sasl.scramFirst(nick).payload });
+            done({ kind: "send", payload: sasl.scramFirst(nick, undefined, mech).payload });
           } else {
-            sasl.scramNext(param).then(done, function (err) {
+            sasl.scramNext(param).then(done, function (_err) {
               if (saslContext && runtime && runtime.isSaslContextCurrent(saslContext)) app.ports.saslFailed.send({ reason: "SASL authentication failed" });
             });
           }
@@ -4708,7 +4748,7 @@ function fetchPublicFeed(url) {
           try {
             parsed = new URL(href, (typeof location !== "undefined" && location.href) ? location.href : undefined);
           } catch (err) { return; }
-          if (parsed.protocol !== "https:" && parsed.protocol !== "http:" && parsed.protocol !== "blob:") return;
+          if (parsed.protocol !== "https:" && parsed.protocol !== "blob:") return;
           var anchor = document.createElement("a");
           anchor.href = parsed.href;
           anchor.download = req && req.name ? String(req.name) : "image";
@@ -5034,10 +5074,18 @@ function fetchPublicFeed(url) {
     }
 
     app.ports.passkeyCreate.subscribe(function (req) {
+      if (privateRuntimeRequired) {
+        try { app.ports.passkeyError.send({ message: "Passkey registration is handled by the private runtime." }); } catch (_err) { /* port gone */ }
+        return;
+      }
       runCreate(app, req);
     });
 
     app.ports.passkeyGet.subscribe(function (req) {
+      if (privateRuntimeRequired) {
+        try { app.ports.passkeyError.send({ message: "Passkey sign-in is handled by the private runtime." }); } catch (_err) { /* port gone */ }
+        return;
+      }
       runGet(app, req);
     });
 

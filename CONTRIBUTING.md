@@ -102,8 +102,7 @@ is production. Builds and tests write to `dist/` or `/tmp`.
 `./deploy.sh` (or `DEPLOY_DRY_RUN=1 ./deploy.sh` to build and check only):
 
 1. Validates `ONYX_LIVE_OUT` (absolute, basename `out`, not a symlink).
-2. Builds the Elm site into `dist/` (`ONYX_CLIENT=elm` is the default; `solid`
-   fails because its sources are gone) and checks `index.html`, `app.js`,
+2. Builds the Elm site into `dist/` and checks `index.html`, `app.js`,
    `ports.js`, `sw.js`, route documents and a flat `404.html`.
 3. Verifies the service-worker build envelope.
 4. Stages allowlisted legacy support paths from the host's landing tree.

@@ -290,6 +290,38 @@ viewSuite =
                     , \_ -> rail { inRoom | navSection = Nav.Home } |> Query.has [ Selector.text "Direct messages", Selector.text "#d" ]
                     ]
                     ()
+        , test "switching collections clears room filters and keeps the latest DM visible" <|
+            \_ ->
+                let
+                    messages =
+                        feed inRoom ":bob!u@h PRIVMSG me :newest note"
+                            |> step (RailFilterSet Nav.FilterFavorites)
+                            |> step (NavSelect Nav.Messages)
+
+                    rail =
+                        render messages |> Query.find [ Selector.id "client-rooms" ]
+                in
+                Expect.all
+                    [ \_ -> Expect.equal Nav.FilterAll messages.railFilter
+                    , \_ -> rail |> Query.hasNot [ Selector.text "Favorites" ]
+                    , \_ -> rail |> Query.has [ Selector.text "newest note" ]
+                    ]
+                    ()
+        , test "catching up preserves each conversation once, without a popup or self DM" <|
+            \_ ->
+                let
+                    caught =
+                        feed joined ":irc.example NOTICE me :server status"
+                            |> step HomeMarkAllCaughtUp
+
+                    rows =
+                        render caught |> Query.findAll [ Selector.class "onyx-home-row" ]
+                in
+                Expect.all
+                    [ \_ -> rows |> Query.count (Expect.equal 3)
+                    , \_ -> Expect.equal joined.toasts caught.toasts
+                    ]
+                    ()
         , test "Home shows the Home pane, not the conversation" <|
             \_ ->
                 let

@@ -5,50 +5,56 @@ module View.Home exposing (home)
 import App exposing (Channel, Model, Msg(..))
 import Dict
 import FirstHour
-import HomeCatchUp
 import Ircx
 import Html exposing (Html, button, div, h2, h3, li, p, section, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled, id, tabindex, type_)
 import Html.Events exposing (onClick)
+import Nav
 import RoomEvent
 
 
 home : Model -> Html Msg
 home model =
     let
-        unread =
-            HomeCatchUp.unreadConversations (App.ircCaseKey model) model.ourNick (Dict.values model.channels)
+        ( unread, read ) =
+            List.partition Nav.isUnread (App.conversations model)
 
         ( needsYou, otherRooms ) =
             List.partition (\c -> c.highlights > 0 || not (App.isChannelName model c.name)) unread
 
-        eligible name =
-            let
-                key = App.ircCaseKey model name
-            in
-            key /= App.ircCaseKey model model.ourNick
-                && not (List.any (\c -> App.ircCaseKey model c.name == key) unread)
+        key =
+            App.ircCaseKey model
 
+        target =
+            case model.activeChannel of
+                Just name ->
+                    Just name
+
+                Nothing ->
+                    model.homeResumeTarget
+
+        targetKey =
+            Maybe.map key target
+
+        ( current, otherRead ) =
+            List.partition (\c -> Just (key c.name) == targetKey) read
+
+        -- Offer a stored target until it arrives in the live list. Once
+        -- loaded, it belongs to either the unread list or the read list.
         resume =
-            case model.activeChannel |> Maybe.andThen (\name -> Dict.get (App.ircCaseKey model name) model.channels) of
-                Just channel ->
-                    if eligible channel.name then
-                        [ conversationRow model channel ]
+            case ( current, model.activeChannel, model.homeResumeTarget ) of
+                ( [], Nothing, Just name ) ->
+                    if key name /= key model.ourNick && not (Dict.member (key name) model.channels) then
+                        [ storedResumeRow model name ]
 
                     else
                         []
 
-                Nothing ->
-                    case model.homeResumeTarget of
-                        Just name ->
-                            if eligible name then
-                                [ storedResumeRow model name ]
+                _ ->
+                    List.map (conversationRow model) current
 
-                            else
-                                []
-
-                        Nothing ->
-                            []
+        recent =
+            otherRead |> List.sortBy (negate << Nav.activityAt) |> List.take 8
 
         nick =
             String.trim model.ourNick
@@ -57,7 +63,7 @@ home model =
         [ div [ class "onyx-home-inner" ]
             [ h2 [ id "home-title", tabindex -1 ]
                 [ text
-                    (if String.isEmpty nick || App.isGuestNick nick then
+                    (if String.isEmpty nick || App.isGuestNick nick || (model.accountName == Nothing && Dict.isEmpty model.channels) then
                         "Welcome to Onyx"
 
                      else
@@ -65,20 +71,26 @@ home model =
                     )
                 ]
             , coach model
+            , rowGroup "home-resume" "Continue reading" resume
             , conversationGroup model "home-needs-you" "Needs you"
                 (List.sortBy (\c -> ( negate c.highlights, negate c.unread, String.toLower c.name )) needsYou)
             , conversationGroup model "home-unread-rooms" "Unread rooms"
-                (List.sortBy (\c -> ( negate (Maybe.withDefault 0 (List.head c.messages |> Maybe.map .at)), String.toLower c.name )) otherRooms)
+                (List.sortBy (negate << Nav.activityAt) otherRooms)
             , if List.isEmpty unread then
                 text ""
 
               else
                 div [ class "onyx-empty-actions onyx-home-actions onyx-home-catch-up" ]
                     [ button [ type_ "button", onClick HomeMarkAllCaughtUp ] [ text "Mark all caught up" ] ]
-            , rowGroup "home-resume" "Continue reading" resume
+            , conversationGroup model "home-recent" "Recent conversations" recent
             , upcomingEvents model
             , div [ class "onyx-empty-actions onyx-home-actions" ]
-                [ button [ type_ "button", onClick BrowserOpen ] [ text "Browse rooms" ]
+                [ if model.connection == App.Offline then
+                    button [ type_ "button", onClick ConnectionDialogOpen ] [ text "Connect" ]
+
+                  else
+                    text ""
+                , button [ type_ "button", onClick BrowserOpen ] [ text "Browse rooms" ]
                 , button [ type_ "button", onClick CreateRoomOpen ] [ text "Start a room" ]
                 , button [ type_ "button", onClick FirstHourInvite ] [ text "Invite a friend" ]
                 ]
@@ -149,7 +161,7 @@ conversationRow model channel =
     in
     li []
         [ targetButton model channel.name detail False
-            (if channel.unread > 0 then
+            (if Nav.isUnread channel then
                 HomeOpenUnread channel.name
 
              else
@@ -162,7 +174,7 @@ storedResumeRow : Model -> String -> Html Msg
 storedResumeRow model name =
     let
         needsJoin =
-            App.isChannelName model name && not (Dict.member (App.ircCaseKey model name) model.channels)
+            App.isChannelName model name
 
         attempted =
             needsJoin && model.browserAttemptedJoin == Just (String.toLower name)

@@ -611,8 +611,17 @@ productCaps =
     , { id = "draft/chathistory", label = "Chat history", hint = "Message history sync" }
     , { id = "draft/read-marker", label = "Read markers", hint = "Multi-device read position" }
     , { id = "draft/multiline", label = "Multiline", hint = "Long messages as batches" }
-    , { id = "onyx/e2ee", label = "Onyx E2EE", hint = "Encrypted DM tags" }
+    , { id = "onyx/session-sync", label = "Session sync", hint = "Multi-device attachment sync" }
+    , { id = "onyx/bouncer", label = "Bouncer rewind", hint = "Automatic history replay" }
+    , { id = "onyx/topics", label = "Topics", hint = "Named conversation tags" }
+    , { id = "onyx/e2ee", label = "Onyx E2EE", hint = "Encrypted room & DM tags" }
+    , { id = "onyx/2fa", label = "Two-factor auth", hint = "TOTP sign-in verification" }
+    , { id = "onyx/privacy", label = "Privacy modes", hint = "Cloak & private room modes" }
     , { id = "onyx/media", label = "Onyx media", hint = "Voice and video calls" }
+    , { id = "draft/event-playback", label = "Event playback", hint = "History channel events" }
+    , { id = "draft/metadata-2", label = "Metadata", hint = "Display names and DM keys" }
+    , { id = "draft/message-editing", label = "Editing", hint = "Edit sent messages" }
+    , { id = "draft/message-redaction", label = "Redaction", hint = "Delete sent messages" }
     , { id = "draft/webpush", label = "Web Push", hint = "Closed-tab notifications" }
     ]
 
@@ -810,6 +819,14 @@ supportedClientCaps =
     , "draft/netsplit"
     , "draft/netjoin"
     , "onyx/session-sync"
+    , "onyx/bouncer"
+    , "onyx/topics"
+    , "onyx/2fa"
+    , "onyx/privacy"
+    , "draft/event-playback"
+    , "draft/account-registration"
+    , "draft/pre-away"
+    , "extended-monitor"
     , "server-time"
     , "setname"
     , "standard-replies"

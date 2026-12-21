@@ -1,26 +1,18 @@
-module View.Calls exposing (callsHub, mediaControlPanel, recordingStatus)
+module View.Calls exposing (callStage, callsHub, mediaControlPanel, recordingStatus)
 
-{-| Calls hub — Elm port of `src/shell/CallsHub.tsx` (presentation copy
-and navigation-only behavior; the voice lifecycle arrives from the
-engine bridge, which lands with the engine itself).
-
-Hard rules, mirroring the oracle:
-
-  - Opening this hub never joins, accepts, starts, or otherwise mutates
-    a call. The only controls are "Choose a room" (reveals the rail)
-    and "Return to call" (navigates, voice untouched).
-  - Ringing and provisional states are never labeled established.
-  - No join / accept / start control exists for any presentation.
-  - The last-call outcome renders only while idle; a live call always
-    wins over history, and the hub never invents it.
-
+{-| Opening Calls never starts or accepts a call. The runtime supplies the
+live state. Only an explicit gesture can start capture.
 -}
 
 import App exposing (Msg(..))
-import Html exposing (Html, button, div, h2, h3, h4, header, input, label, li, p, section, span, strong, text, ul)
-import Html.Attributes exposing (attribute, checked, class, disabled, id, step, tabindex, type_, value)
+import Avatar
+import Dict
+import Html exposing (Html, button, div, h2, h3, input, label, li, p, section, span, strong, text, ul)
+import Html.Attributes exposing (attribute, checked, class, classList, disabled, id, step, tabindex, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput)
-import Media exposing (CallHub, HubPresentation(..), TranscriptEntry)
+import Media exposing (CallHub, HubPresentation(..), MediaState, TranscriptEntry)
+import Set
+import Nav
 import RuntimeDomain
 import View.CallSetup
 import View.CaptionControls
@@ -35,18 +27,8 @@ recordingStatus maybeSnapshot ownerCurrent =
             case snapshot.call of
                 Just call ->
                     div [ class "onyx-recording-status", attribute "role" "status", attribute "aria-live" "polite", attribute "data-testid" "live-recording-status" ]
-                        [ strong [] [ text "Call recording status" ]
-                        , span []
-                            [ text
-                                (call.conversationId
-                                    ++ ": " ++ snapshot.recording.actual
-                                    ++ "; desired " ++ Maybe.withDefault "none" snapshot.recording.desiredAction
-                                    ++ "; request " ++ snapshot.recording.requestState
-                                    ++ "; consent " ++ snapshot.recording.ownConsent
-                                    ++ "; roster " ++ snapshot.recording.rosterState
-                                    ++ Maybe.withDefault "" (Maybe.map ((++) "; ") snapshot.recording.reason)
-                                )
-                            ]
+                        [ strong [] [ text ("Recording " ++ snapshot.recording.actual) ]
+                        , span [] [ text (call.conversationId ++ " · Your consent " ++ snapshot.recording.ownConsent) ]
                         ]
 
                 Nothing ->
@@ -151,7 +133,6 @@ mediaControlPanel maybeSnapshot ownerCurrent activeChannel transcripts captionLa
     in
     div [ class "onyx-media-controls", attribute "aria-label" "Media device and call controls" ]
         [ button [ type_ "button", disabled authoringPending, onClick (RuntimeDomainActionRequested RuntimeDomain.MediaInspect) ] [ text "Refresh media status" ]
-        , View.CallSetup.snapshotView currentSnapshot
         , case gestureResult of
             Just status -> p [ attribute "role" "status", attribute "aria-live" "polite" ] [ text (status.gesture ++ ": " ++ status.state ++ Maybe.withDefault "" (Maybe.map ((++) ". ") status.reason)) ]
             Nothing -> text ""
@@ -165,12 +146,16 @@ mediaControlPanel maybeSnapshot ownerCurrent activeChannel transcripts captionLa
                     , button [ type_ "button", disabled authoringPending, attribute "data-onyx-media-capture" "soundcheck", attribute "data-onyx-media-conversation" "soundcheck" ] [ text "Check microphone input" ]
                     , case exactCall snapshot of
                         Just call -> callPanel snapshot call
-                        Nothing -> p [ attribute "role" "status" ] [ text "No current call for the selected conversation is reported." ]
-                    , devicePreferences snapshot volumePercent authoringPending
+                        Nothing ->
+                            div []
+                                [ p [ attribute "role" "status" ] [ text "No current call for the selected conversation is reported." ]
+                                , devicePreferences snapshot volumePercent authoringPending
+                                ]
                     , View.CaptionControls.snapshotView snapshot.caption
                     , transcriptView activeChannel transcripts
                     , Html.details [ class "onyx-call-diagnostics" ]
                         [ Html.summary [] [ text "Call diagnostics" ]
+                        , View.CallSetup.snapshotView currentSnapshot
                         , View.MediaDiagnostics.snapshotView (Just snapshot.telemetry)
                         , View.MediaInterop.snapshotView snapshot.webRtc
                         , experimentSnapshot snapshot
@@ -191,8 +176,8 @@ mediaControlPanel maybeSnapshot ownerCurrent activeChannel transcripts captionLa
 devicePreferences : RuntimeDomain.MediaControlView -> Int -> Bool -> Html Msg
 devicePreferences snapshot volumePercent authoringPending =
     div [ class "onyx-media-device-preferences" ]
-        [ h3 [] [ text "Device preferences" ]
-        , h4 [] [ text "Microphone" ]
+        [ h2 [] [ text "Device preferences" ]
+        , h3 [] [ text "Microphone" ]
         , ul []
             (List.map
                 (\device -> li [] [ button [ type_ "button", disabled (authoringPending || snapshot.devices.selectedInputRef == Just device.ref), onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaInput { deviceRef = Just device.ref, conversationId = Nothing, callRef = Nothing, captureRef = Nothing })) ] [ text ((if snapshot.devices.selectedInputRef == Just device.ref then "Selected: " else "Use: ") ++ device.label) ] ])
@@ -212,7 +197,7 @@ devicePreferences snapshot volumePercent authoringPending =
 
             Nothing ->
                 button [ type_ "button", disabled authoringPending, onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaInput { deviceRef = Nothing, conversationId = Nothing, callRef = Nothing, captureRef = Nothing })) ] [ text "Use system microphone" ]
-        , h4 [] [ text "Speaker" ]
+        , h3 [] [ text "Speaker" ]
         , ul []
             (List.map
                 (\device -> li [] [ button [ type_ "button", disabled (authoringPending || snapshot.devices.selectedOutputRef == Just device.ref), attribute "data-onyx-media-gesture" "output-select", attribute "data-onyx-media-conversation" (Maybe.withDefault "" (Maybe.map .conversationId snapshot.call)), attribute "data-onyx-media-call-ref" (Maybe.withDefault "" (Maybe.map .callRef snapshot.call)), attribute "data-onyx-media-device-ref" device.ref, attribute "data-onyx-media-volume-percent" (String.fromInt volumePercent) ] [ text ((if snapshot.devices.selectedOutputRef == Just device.ref then "Selected: " else "Use: ") ++ device.label) ] ])
@@ -275,25 +260,6 @@ presentationWord presentation =
             "idle"
 
 
-statusLabel : HubPresentation -> String
-statusLabel presentation =
-    case presentation of
-        HubRingingIn ->
-            "Incoming"
-
-        HubRingingOut ->
-            "Outgoing"
-
-        HubProvisional ->
-            "Connecting"
-
-        HubEstablished ->
-            "In call"
-
-        HubIdle ->
-            "Idle · Pre-join"
-
-
 hubTitle : HubPresentation -> String
 hubTitle presentation =
     case presentation of
@@ -304,89 +270,122 @@ hubTitle presentation =
             "Calling…"
 
         HubProvisional ->
-            "Connecting to the call…"
+            "Connecting…"
 
         HubEstablished ->
-            "Your call is still here."
+            "In call"
 
         HubIdle ->
-            "Talk where the conversation already lives."
+            "Start a call"
 
 
-hubIntro : HubPresentation -> Maybe String -> String
-hubIntro presentation label =
-    case presentation of
-        HubRingingIn ->
-            case label of
-                Just where_ ->
-                    if String.startsWith "#" where_ then
-                        "Someone is calling you in " ++ where_ ++ ". Accept or decline from the call controls; this screen never answers for you."
+callStage : MediaState -> CallHub -> Maybe String -> Maybe String -> Bool -> Html Msg
+callStage mediaState hub activeChannel liveCallRef authoringPending =
+    let
+        presentation =
+            presentationOf hub
 
-                    else
-                        "Someone is calling you — " ++ where_ ++ ". Accept or decline from the call controls; this screen never answers for you."
+        room =
+            Media.hubRoomLabel hub
+                |> (\found ->
+                        case found of
+                            Just r ->
+                                Just r
 
-                Nothing ->
-                    "Someone is calling you. Accept or decline from the call controls; this screen never answers for you."
+                            Nothing ->
+                                activeChannel
+                   )
 
-        HubRingingOut ->
-            case label of
-                Just where_ ->
-                    "Ringing " ++ where_ ++ ". Stay here or keep browsing — Onyx will not pretend the call is established until it connects."
+        roomKey =
+            room |> Maybe.map String.toLower |> Maybe.withDefault ""
 
-                Nothing ->
-                    "Your outgoing call is still ringing. Onyx will not pretend the call is established until it connects."
+        participants =
+            if String.isEmpty roomKey then
+                []
 
-        HubProvisional ->
-            case label of
-                Just where_ ->
-                    "Joining " ++ where_ ++ "…"
+            else
+                Dict.get roomKey mediaState.participants |> Maybe.withDefault []
 
-                Nothing ->
-                    "Joining the call…"
+        speakingSet =
+            Dict.get roomKey mediaState.speaking |> Maybe.withDefault Set.empty
 
-        HubEstablished ->
-            case label of
-                Just where_ ->
-                    "Return to " ++ where_ ++ " without losing your place in the conversation."
+        mutedSet =
+            Dict.get roomKey mediaState.muted |> Maybe.withDefault Set.empty
 
-                Nothing ->
-                    "Return to your live call without losing your place in the conversation."
-
-        HubIdle ->
-            "Voice and video begin inside a room, so people arrive with the same context before, during, and after the call."
-
-
-nextStep : HubPresentation -> String
-nextStep presentation =
-    case presentation of
-        HubEstablished ->
-            " Your call is active; use the call controls for microphone, camera, and captions."
-
-        HubProvisional ->
-            " The session is connecting. Media controls appear when the call confirms a connection."
-
-        _ ->
-            " This page is a starting point. Choosing a room does not join or start a call."
-
-
-actionNote : HubPresentation -> Bool -> String
-actionNote presentation canReturn =
-    if presentation == HubEstablished then
-        "Microphone, camera, sharing, and captions stay available in the call bar."
-
-    else if canReturn then
-        "Return to the conversation while the call connects."
+        handsSet =
+            Dict.get roomKey mediaState.hands |> Maybe.withDefault Set.empty
+    in
+    if presentation /= HubEstablished && presentation /= HubProvisional then
+        text ""
 
     else
-        "Choose a room to see its call controls and live status."
+        section [ class "onyx-call-stage", attribute "aria-label" "Call video stage and participants" ]
+            [ div [ class "onyx-call-video-surface" ]
+                [ div [ class "onyx-call-remote-stage", id "onyx-call-remote-stage" ]
+                    [ span [] [ text "Remote video and screen shares appear here" ] ]
+                , div [ class "onyx-call-local-video", id "onyx-call-local-video" ]
+                    [ span [] [ text "Local camera preview" ] ]
+                ]
+            , if List.isEmpty participants then
+                p [ class "onyx-empty-small", attribute "role" "status" ] [ text "Waiting for call participants…" ]
+
+              else
+                ul [ class "onyx-call-tile-grid", attribute "aria-label" "Call participants" ]
+                    (List.map
+                        (\nick ->
+                            let
+                                isSpeaking =
+                                    Set.member nick speakingSet
+
+                                isMuted =
+                                    Set.member nick mutedSet
+
+                                hasHand =
+                                    Set.member nick handsSet
+                            in
+                            li
+                                [ classList
+                                    [ ( "onyx-call-tile", True )
+                                    , ( "onyx-call-tile--speaking", isSpeaking )
+                                    ]
+                                ]
+                                [ Avatar.view { name = nick, owner = False, size = Avatar.Md, extraClass = "", hidden = True }
+                                , div [ class "onyx-call-tile-meta" ]
+                                    [ strong [] [ text nick ]
+                                    , if isMuted then
+                                        span [ attribute "title" "Muted", attribute "aria-label" "Muted" ] [ text "Muted" ]
+
+                                      else
+                                        text ""
+                                    , if hasHand then
+                                        span [ attribute "title" "Hand raised", attribute "aria-label" "Hand raised" ] [ text "✋" ]
+
+                                      else
+                                        text ""
+                                    ]
+                                ]
+                        )
+                        participants
+                    )
+            , case ( room, liveCallRef ) of
+                ( Just where_, Just _ ) ->
+                    div [ class "onyx-call-react-bar", attribute "aria-label" "Call reactions" ]
+                        [ button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/hand up") ] [ text "Raise hand" ]
+                        , button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/hand down") ] [ text "Lower hand" ]
+                        , button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/transcript") ] [ text "Load transcript" ]
+                        , button
+                            [ type_ "button"
+                            , disabled authoringPending
+                            , onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaScreenStop where_))
+                            ]
+                            [ text "Stop screen share" ]
+                        ]
+
+                _ ->
+                    text ""
+            ]
 
 
-{-| The hub surface. `canReturn` needs a provisional-or-established
-call plus a target; otherwise the primary button reveals the rooms.
-An idle hub with an open conversation offers voice/video join (the
-join resolves through the engine feed, so a missing engine lands as
-a failed outcome); a live call offers mute + leave.
--}
 callsHub : CallHub -> Maybe String -> Maybe String -> Bool -> Bool -> Maybe RuntimeDomain.MediaQualityView -> Bool -> Bool -> Html Msg
 callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualityOwnerCurrent authoringPending =
     let
@@ -396,8 +395,8 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
         label =
             Media.hubRoomLabel hub
 
-        canReturn =
-            (presentation == HubProvisional || presentation == HubEstablished) && label /= Nothing
+        inCall =
+            presentation == HubProvisional || presentation == HubEstablished
 
         idleOutcome =
             if presentation == HubIdle then
@@ -410,8 +409,8 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
             case ( hub.lifecycle, activeChannel, qualityView ) of
                 ( Media.InCall, Just active, Just quality ) ->
                     if qualityOwnerCurrent && quality.conversationId == active then
-                        div [ class "onyx-calls-quality", attribute "aria-label" "Call quality policy" ]
-                            [ h2 [] [ text "Call quality" ]
+                        Html.details [ class "onyx-calls-quality" ]
+                            [ Html.summary [] [ text "Call quality" ]
                             , p [ attribute "role" "status", attribute "aria-live" "polite" ]
                                 [ text
                                     ("Desired policy: " ++ quality.desiredPolicy
@@ -449,23 +448,107 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
         , attribute "data-call-presentation" (presentationWord presentation)
         , attribute "aria-label" "Calls"
         ]
-        [ header [ class "onyx-calls-header" ]
-            [ div [ class "onyx-calls-kicker" ] [ text "Calls" ]
-            , p [ class "onyx-calls-status", attribute "role" "status", attribute "data-testid" "calls-hub-status" ]
-                [ span [ class "onyx-calls-pip", attribute "data-state" (presentationWord presentation) ] []
-                , span [] [ text (statusLabel presentation) ]
+        [ div [ attribute "role" "status", attribute "data-testid" "calls-hub-status" ]
+            [ h2 [ class "onyx-calls-title" ]
+                [ text (hubTitle presentation)
                 , case label of
                     Just where_ ->
-                        span [ class "onyx-calls-where" ] [ text where_ ]
+                        span [ class "onyx-calls-where" ] [ text (" " ++ where_) ]
 
                     Nothing ->
                         text ""
                 ]
-            , h2 [ class "onyx-calls-title" ] [ text (hubTitle presentation) ]
-            , p [ class "onyx-calls-intro" ] [ text (hubIntro presentation label) ]
-            , p [ class "onyx-calls-caption-disclosure" ]
-                [ text "Captions are sent as server-visible text and may be included in a server transcript or recording. Local speech recognition does not make caption text private." ]
             ]
+        , if inCall then
+            div [ class "onyx-calls-controls onyx-call-dock" ]
+                [ button
+                    [ type_ "button"
+                    , class "onyx-calls-mute"
+                    , attribute "aria-pressed" (if selfMuted then "true" else "false")
+                    , disabled (presentation /= HubEstablished)
+                    , onClick CallToggleMute
+                    ]
+                    [ text
+                        (if selfMuted then
+                            "Unmute"
+
+                         else
+                            "Mute"
+                        )
+                    ]
+                , button
+                    [ type_ "button"
+                    , class "onyx-calls-deafen"
+                    , attribute "aria-pressed" (if selfDeafened then "true" else "false")
+                    , disabled (presentation /= HubEstablished)
+                    , onClick CallToggleDeafen
+                    ]
+                    [ text
+                        (if selfDeafened then
+                            "Undeafen"
+
+                         else
+                            "Deafen"
+                        )
+                    ]
+                , case label of
+                    Just where_ ->
+                        button
+                            [ type_ "button"
+                            , class "onyx-calls-camera"
+                            , attribute "data-onyx-media-capture" "video"
+                            , attribute "data-onyx-media-conversation" where_
+                            , disabled (presentation /= HubEstablished)
+                            ]
+                            [ text "Camera" ]
+
+                    Nothing ->
+                        text ""
+                , case label of
+                    Just where_ ->
+                        case liveCallRef of
+                            Just callRef ->
+                                button
+                                    [ type_ "button"
+                                    , class "onyx-calls-screen-share"
+                                    , attribute "data-onyx-media-capture" "screen"
+                                    , attribute "data-onyx-media-conversation" where_
+                                    , attribute "data-onyx-media-call-ref" callRef
+                                    ]
+                                    [ text "Share screen" ]
+
+                            Nothing ->
+                                text ""
+
+                    Nothing ->
+                        text ""
+                , case label of
+                    Just where_ ->
+                        case liveCallRef of
+                            Just _ ->
+                                button
+                                    [ type_ "button"
+                                    , class "onyx-calls-screen-stop"
+                                    , disabled authoringPending
+                                    , onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaScreenStop where_))
+                                    ]
+                                    [ text "Stop sharing" ]
+
+                            Nothing ->
+                                text ""
+
+                    Nothing ->
+                        text ""
+                , button
+                    [ type_ "button"
+                    , class "onyx-calls-leave"
+                    , onClick CallLeave
+                    ]
+                    [ text "Leave call" ]
+                ]
+
+          else
+            text ""
         , case idleOutcome of
             Just outcome ->
                 let
@@ -479,22 +562,18 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
 
             Nothing ->
                 text ""
-        , p [ class "onyx-calls-next" ]
-            [ strong [] [ text "What happens next" ]
-            , span [] [ text (nextStep presentation) ]
-            ]
-        , case ( canReturn, label ) of
+        , case ( inCall, label ) of
             ( True, Just where_ ) ->
                 button
                     [ class "onyx-calls-primary"
                     , onClick (CallsReturnToCall where_)
                     ]
-                    [ text "Return to call" ]
+                    [ text "Back to chat" ]
 
             _ ->
                 button
                     [ class "onyx-calls-primary"
-                    , onClick CallsChooseRoom
+                    , onClick (NavSelect Nav.Rooms)
                     ]
                     [ text "Choose a room" ]
         , case ( presentation, activeChannel ) of
@@ -528,63 +607,7 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
 
             _ ->
                 text ""
-        , if presentation == HubProvisional || presentation == HubEstablished then
-            div [ class "onyx-calls-controls" ]
-                [ button
-                    [ class "onyx-calls-mute"
-                    , disabled (presentation /= HubEstablished)
-                    , onClick CallToggleMute
-                    ]
-                    [ text
-                        (if selfMuted then
-                            "Unmute"
-
-                         else
-                            "Mute"
-                        )
-                    ]
-                , button
-                    [ class "onyx-calls-deafen"
-                    , disabled (presentation /= HubEstablished)
-                    , onClick CallToggleDeafen
-                    ]
-                    [ text
-                        (if selfDeafened then
-                            "Undeafen"
-
-                         else
-                            "Deafen"
-                        )
-                    ]
-                , button
-                    [ class "onyx-calls-leave"
-                    , onClick CallLeave
-                    ]
-                    [ text "Leave call" ]
-                , case label of
-                    Just where_ ->
-                        case liveCallRef of
-                            Just callRef ->
-                                button
-                                    [ class "onyx-calls-screen-share"
-                                    , attribute "data-onyx-media-capture" "screen"
-                                    , attribute "data-onyx-media-conversation" where_
-                                    , attribute "data-onyx-media-call-ref" callRef
-                                    ]
-                                    [ text "Share screen" ]
-
-                            Nothing ->
-                                text ""
-
-                    Nothing ->
-                        text ""
-                ]
-
-          else
-            text ""
+        , p [ class "onyx-calls-caption-disclosure" ]
+            [ text "The server can read and record captions, even when your device generates them locally." ]
         , qualityControls
-        , p [ class "onyx-calls-note" ]
-            [ span [ attribute "aria-hidden" "true" ] [ text "●" ]
-            , text (actionNote presentation canReturn)
-            ]
         ]

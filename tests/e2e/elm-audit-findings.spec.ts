@@ -675,13 +675,18 @@ test('P1-18 audience selector always shows a human label (never a bare prefix ch
   }
 });
 
-test('P1-19 Calls page has one main and one h1', async ({ page }, info) => {
+test('P1-19 Calls has one main, one h1 and a reachable start on short screens', async ({ page }, info) => {
   await boot(page);
   await waitLive(page);
   await page.getByTestId('nav-calls').locator('visible=true').click();
   const report = await audit(page, isPhone(info));
   expect(report.landmarks.main).toBe(1);
   expect(report.landmarks.h1).toBe(1);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByTestId('calls-hub-status')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Choose a room' })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Choose a room' }).click();
+  await expect(page.locator('.onyx-rail').getByRole('button', { name: 'Browse rooms' })).toBeVisible();
 });
 
 test('P1-20 nav You button does not reference a missing dialog id while closed', async ({ page }) => {

@@ -22,33 +22,24 @@ to the You button when the next dialog closes.
 
 import App exposing (Model, Msg(..))
 import Avatar
-import Dict
 import Html exposing (Html, a, button, div, h2, nav, p, small, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, href, id, type_)
 import Html.Events exposing (onClick)
 import Nav
 
 
-{-| Collection totals for the nav items: how many conversations have
-something new, and whether any of them mentions you. -}
-attention : Model -> Nav.Id -> { count : Int, mention : Bool }
-attention model id =
+{-| Collection totals for the nav items: computed from a single snapshot
+of conversations rather than re-filtering per nav item and variant. -}
+attention : List App.Channel -> (String -> Bool) -> Nav.Id -> { count : Int, mention : Bool }
+attention convos isRoom id =
     let
-        inCollection channel =
-            case id of
-                Nav.Rooms ->
-                    App.isChannelName model channel.name
-
-                Nav.Messages ->
-                    not (App.isChannelName model channel.name)
-
-                _ ->
-                    False
-
         waiting =
-            model.channels
-                |> Dict.values
-                |> List.filter (\c -> inCollection c && (c.unread > 0 || c.highlights > 0))
+            if Nav.isCollection id then
+                convos
+                    |> List.filter (\c -> Nav.isUnread c && Nav.sectionFor isRoom c.name == id)
+
+            else
+                []
     in
     { count = List.length waiting, mention = List.any (\c -> c.highlights > 0) waiting }
 
@@ -82,6 +73,13 @@ navItems variant model =
 
 primaryNav : Model -> Html Msg
 primaryNav model =
+    let
+        convos =
+            App.conversations model
+
+        isRoom =
+            App.isChannelName model
+    in
     nav
         [ class "onyx-primary-nav"
         , attribute "aria-label" "Primary"
@@ -89,18 +87,25 @@ primaryNav model =
         ]
         [ a [ class "onyx-primary-nav-mark", href "/app/", attribute "aria-label" "Onyx home", attribute "data-brand-mark" "rail" ] [ span [ class "onyx-gem", attribute "aria-hidden" "true" ] [] ]
         , div [ class "onyx-primary-nav-items" ]
-            (List.map (navButton model Nav.Desktop) (navItems Nav.Desktop model))
+            (List.map (navButton model convos isRoom Nav.Desktop) (navItems Nav.Desktop model))
         ]
 
 
 mobileNav : Model -> Html Msg
 mobileNav model =
+    let
+        convos =
+            App.conversations model
+
+        isRoom =
+            App.isChannelName model
+    in
     nav
         [ class "onyx-mobile-nav"
         , attribute "aria-label" "Mobile navigation"
         , attribute "data-primary-navigation" "mobile"
         ]
-        (List.map (navButton model Nav.Mobile) (navItems Nav.Mobile model))
+        (List.map (navButton model convos isRoom Nav.Mobile) (navItems Nav.Mobile model))
 
 
 boolAttr : String -> Bool -> Html.Attribute msg
@@ -114,11 +119,11 @@ boolAttr name on =
         )
 
 
-navButton : Model -> Nav.Variant -> Nav.Item -> Html Msg
-navButton model variant item =
+navButton : Model -> List App.Channel -> (String -> Bool) -> Nav.Variant -> Nav.Item -> Html Msg
+navButton model convos isRoom variant item =
     let
         att =
-            attention model item.id
+            attention convos isRoom item.id
 
         youLabel =
             if item.id == Nav.You then

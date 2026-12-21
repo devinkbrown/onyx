@@ -8,7 +8,9 @@ import Html.Events exposing (onCheck, onClick, onInput)
 import Moderation exposing (PanelSection(..))
 import Modes
 import Prefs
+import Set
 import View.AccessDesk
+import View.RoomModes
 
 
 moderationPanel : Model -> Html Msg
@@ -590,6 +592,21 @@ protocolDisclosure model channel =
     in
     Html.details [ class "onyx-moderation-card moderation-cockpit__protocol" ]
         [ Html.summary [ attribute "tabindex" "0" ] [ text "Technical details" ]
+        , View.RoomModes.view
+            { channel = channel
+            , activeFlags =
+                raw
+                    |> String.words
+                    |> List.head
+                    |> Maybe.withDefault ""
+                    |> String.toList
+                    |> List.filter (\c -> c /= '+')
+                    |> Set.fromList
+            , privacyCapActive = List.member "onyx/privacy" model.caps
+            , onToggleFlag = \flag enable -> App.ComposerInput ("/mode " ++ channel ++ (if enable then " +" else " -") ++ String.fromChar flag)
+            , onQueryList = \mode -> App.ComposerInput ("/mode " ++ channel ++ " " ++ mode)
+            , onCompose = App.ComposerInput
+            }
         , p [] [ text "This is a read-only view of the room’s last known mode state. Changes above wait for a server reply before the interface updates." ]
         , Html.code []
             [ text

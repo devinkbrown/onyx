@@ -266,8 +266,6 @@ simpleChip ids activeId entry =
         ]
         [ span [ class "ap-theme-swatch", attribute "aria-hidden" "true" ]
             (List.map (\color -> span [ style "background" color ] []) entry.swatch)
-        , span [ class "ap-theme-swatch", attribute "aria-hidden" "true" ]
-            (List.map (\color -> span [ style "background" color ] []) entry.swatch)
         , span [ class "ap-theme-name" ] [ text entry.label ]
         ]
 

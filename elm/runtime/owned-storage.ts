@@ -73,7 +73,7 @@ export interface OwnedStorageDependencies {
 export interface OwnedRowsRequest extends RequestContext { readonly rows: readonly OwnedMessageInput[] }
 export interface OwnedTargetRequest extends RequestContext { readonly conversationId: ConversationId; readonly limit: number; readonly cursor?: string | null }
 export interface OwnedAroundRequest extends OwnedTargetRequest { readonly atMs: number }
-export interface OwnedSearchRequest extends RequestContext { readonly query: string; readonly limit: number }
+export interface OwnedSearchRequest extends RequestContext { readonly query: string; readonly limit: number; readonly mode?: 'exact' | 'semantic' | 'hybrid' }
 export interface OwnedExportRequest extends RequestContext { readonly conversationIds: readonly ConversationId[]; readonly messageIds?: readonly MessageId[] }
 export interface OwnedClearRequest extends RequestContext { readonly conversationId: ConversationId }
 export interface OwnedClearAcceptedRequest extends RequestContext { readonly conversationId: ConversationId; readonly recordIds: readonly string[] }
@@ -809,7 +809,20 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       try {
         const ownerKey = ticket.ownerKey;
         if (!ownerKey) { abort(tx); return empty('stale-owner'); }
-        const cursor = tx.objectStore(OWNED_MESSAGES).index('by-owner').openCursor(IDBKeyRange.only(ownerKey), 'prev');
+        const queryText = request.query.trim().toLocaleLowerCase();
+        const queryTerms = queryText.split(/\s+/u).filter(Boolean);
+        const searchMode = request.mode ?? 'hybrid';
+        const matchesPlain = (haystack: string): boolean => {
+          if (searchMode === 'exact') return haystack.includes(queryText);
+          const lowerTokens = haystack.split(/[^a-z0-9_#-]+/u).filter(Boolean);
+          const termMatch = queryTerms.length > 0 && queryTerms.every((term) => haystack.includes(term) || lowerTokens.some((tok) => tok.startsWith(term)));
+          return searchMode === 'semantic' ? termMatch : (haystack.includes(queryText) || termMatch);
+        };
+        const msgStore = tx.objectStore(OWNED_MESSAGES);
+        const useAtIndex = msgStore.indexNames.contains('by-owner-at');
+        const cursor = useAtIndex
+          ? msgStore.index('by-owner-at').openCursor(IDBKeyRange.bound([ownerKey, -Infinity], [ownerKey, Infinity]), 'prev')
+          : msgStore.index('by-owner').openCursor(IDBKeyRange.only(ownerKey), 'prev');
         cursor.onsuccess = () => {
           if (status !== 'ready') return;
           if (checkRequest(request) !== 'ready' || !checkScheme(ticket, scheme)) { status = 'stale-owner'; abort(tx); return; }
@@ -820,7 +833,7 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
           const row = rowFromStored(stored);
           if (row && stored.ownerKey === ownerKey && stored.scheme.revision === scheme.revision
             && row.privacy === 'plain' && !row.deleted && !row.redacted
-            && `${row.from}\n${row.body}`.toLocaleLowerCase().includes(request.query.trim().toLocaleLowerCase())) {
+            && matchesPlain(`${row.from}\n${row.body}`.toLocaleLowerCase())) {
             const target = keyContext(request.owner, ticket, row.conversationId);
             if (!target || target.targetKey !== stored.targetKey) { status = 'invalid'; abort(tx); return; }
             candidates.push({ id: entry.primaryKey, row, targetKey: stored.targetKey });
@@ -1195,7 +1208,11 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
     const expired: ExpiredCandidate[] = [];
     let status: StorageStatusCode = 'ready';
     try {
-      const cursor = tx.objectStore(OWNED_MESSAGES).index('by-owner-target').openCursor(IDBKeyRange.only([context.ownerKey, context.targetKey]));
+      const msgStore = tx.objectStore(OWNED_MESSAGES);
+      const useTargetAt = !aroundMode && msgStore.indexNames.contains('by-owner-target-at');
+      const cursor = useTargetAt
+        ? msgStore.index('by-owner-target-at').openCursor(IDBKeyRange.bound([context.ownerKey, context.targetKey, -Infinity], [context.ownerKey, context.targetKey, Infinity]), 'prev')
+        : msgStore.index('by-owner-target').openCursor(IDBKeyRange.only([context.ownerKey, context.targetKey]));
       cursor.onsuccess = () => {
         if (status !== 'ready') return;
         if (checkRequest(request) !== 'ready' || !checkScheme(ticketFor(request)!, context.scheme)) { status = 'stale-owner'; abort(tx); return; }
@@ -1209,7 +1226,10 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
             retention: resolved.snapshot, scope: resolved.scope, evaluationMs: resolved.evaluationMs, namespaceKey: retentionKeyValue.namespaceKey, metaId: retentionKeyValue.id });
           entry.continue(); return;
         }
-        if (row && stored.scheme.name === context.scheme.name && stored.scheme.revision === context.scheme.revision && !row.deleted && !row.redacted) rows.push(row);
+        if (row && stored.scheme.name === context.scheme.name && stored.scheme.revision === context.scheme.revision && !row.deleted && !row.redacted) {
+          rows.push(row);
+          if (useTargetAt && rows.length >= request.limit) return;
+        }
         entry.continue();
       };
       await done;

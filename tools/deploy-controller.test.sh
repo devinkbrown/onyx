@@ -6,9 +6,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Fixtures below stamp the legacy `onyx-shell-<version>` service worker, so
-# exercise that verifier; the Elm byte-compare path has its own case.
-export ONYX_CLIENT=solid
 DEPLOY="${ROOT}/deploy.sh"
 PASS=0
 FAIL=0
@@ -276,26 +273,17 @@ cat >"${TMP}/verify/404.html" <<'HTML'
 <title>Onyx — page not found</title>
 <meta name="robots" content="noindex, nofollow" />
 HTML
-echo "const CACHE_NAME = 'onyx-shell-vtest';" >"${TMP}/verify/sw.js"
-assert_ok "verify_live_out accepts good tree" \
-  verify_live_out "${TMP}/verify" "vtest"
+mkdir -p "${TMP}/elm-dist"
+echo 'const BUILD_ENVELOPE = {"buildId":"0123456789abcdef0123456789abcdef"};' >"${TMP}/elm-dist/sw.js"
+cp "${TMP}/elm-dist/sw.js" "${TMP}/verify/sw.js"
 assert_ok "pre-deploy title guard accepts current source title" \
   verify_public_title "${ROOT}/elm/index.html"
-# Elm: the live sw.js must be byte-identical to the staged dist/sw.js.
-elm_sw_case() {
-  local staged_dir="${TMP}/elm-dist"; mkdir -p "${staged_dir}/dist"
-  echo 'const BUILD_ENVELOPE = {"buildId":"0123456789abcdef0123456789abcdef"};' >"${staged_dir}/dist/sw.js"
-  cp "${staged_dir}/dist/sw.js" "${TMP}/verify/sw.js"
-  ( ROOT="${staged_dir}" ONYX_CLIENT=elm verify_live_out "${TMP}/verify" "vtest" )
-}
-elm_sw_mismatch_case() {
-  local staged_dir="${TMP}/elm-dist"
-  echo 'const BUILD_ENVELOPE = {"buildId":"ffffffffffffffffffffffffffffffff"};' >"${TMP}/verify/sw.js"
-  ( ROOT="${staged_dir}" ONYX_CLIENT=elm verify_live_out "${TMP}/verify" "vtest" )
-}
-assert_ok "elm post-sync verifier accepts byte-identical sw.js" elm_sw_case
-assert_fail "elm post-sync verifier rejects a different sw.js" elm_sw_mismatch_case
-echo "const CACHE_NAME = 'onyx-shell-vtest';" >"${TMP}/verify/sw.js"
+assert_ok "post-sync verifier accepts byte-identical sw.js" \
+  verify_live_out "${TMP}/verify" "${TMP}/elm-dist"
+echo 'different worker' >"${TMP}/verify/sw.js"
+assert_fail "post-sync verifier rejects a different sw.js" \
+  verify_live_out "${TMP}/verify" "${TMP}/elm-dist"
+cp "${TMP}/elm-dist/sw.js" "${TMP}/verify/sw.js"
 for wrong_title in \
   'Onyx — a room for your people' \
   'Onyx — unrelated page' \
@@ -305,7 +293,7 @@ for wrong_title in \
   assert_fail "pre-deploy guard rejects ${wrong_title}" \
     verify_public_title "${TMP}/verify/index.html"
   assert_fail "post-sync verifier rejects ${wrong_title}" \
-    verify_live_out "${TMP}/verify" "vtest"
+    verify_live_out "${TMP}/verify" "${TMP}/elm-dist"
 done
 cat >"${TMP}/verify/index.html" <<'HTML'
 <title>Onyx — a room for your people</title>
@@ -314,11 +302,11 @@ HTML
 assert_fail "pre-deploy guard rejects correct metadata with legacy document title" \
   verify_public_title "${TMP}/verify/index.html"
 assert_fail "post-sync verifier rejects correct metadata with legacy document title" \
-  verify_live_out "${TMP}/verify" "vtest"
+  verify_live_out "${TMP}/verify" "${TMP}/elm-dist"
 assert_fail "pre-deploy guard rejects missing document" \
   verify_public_title "${TMP}/verify/missing.html"
 assert_fail "verify_live_out rejects bad title" \
-  verify_live_out "${TMP}/live/out" "vtest"
+  verify_live_out "${TMP}/live/out" "${TMP}/elm-dist"
 
 echo "-- snapshot path helper"
 snap_p="$(snapshot_path_for "${TMP}/live/out" "testver-1")"
@@ -652,13 +640,14 @@ else
   PASS=$((PASS + 1))
 fi
 
-echo "-- elm client selection"
-if grep -q 'ONYX_CLIENT' "${DEPLOY}" && grep -q 'build_elm_site' "${DEPLOY}"; then
-  echo "  PASS elm client branch present in deploy.sh"
-  PASS=$((PASS + 1))
-else
-  echo "  FAIL elm client branch missing"
+echo "-- retired client"
+cp "${DEPLOY}" "${TMP}/deploy.sh"
+if DEPLOY_DRY_RUN=1 ONYX_CLIENT=solid ONYX_LIVE_OUT="${TMP}/rejected/out" \
+    bash "${TMP}/deploy.sh" >"${TMP}/rejected.log" 2>&1; then
+  echo "  FAIL retired client accepted"
   FAIL=$((FAIL + 1))
+else
+  assert_ok "retired client rejected before staging" grep -q 'only the Elm client is supported' "${TMP}/rejected.log"
 fi
 
 echo "-- dry-run non-mutation against nonexistent temp target"
@@ -705,8 +694,7 @@ if [[ "${ONYX_DEPLOY_FULL_DRY_RUN:-0}" == "1" ]]; then
       test -f "${ROOT}/dist/404.html"
     assert_fail "elm dry-run never nests 404" \
       test -e "${ROOT}/dist/404/index.html"
-    assert_ok "elm dry-run stamps service worker" \
-      bash -c "grep -q 'onyx-shell-' \"${ROOT}/dist/sw.js\" && ! grep -q '__BUILD_VERSION__' \"${ROOT}/dist/sw.js\""
+    assert_ok "elm dry-run verifies worker and shell assets" verify_elm_shell_assets "${ROOT}/dist"
     assert_ok "elm 404 carries noindex without canonical" \
       bash -c "grep -q 'noindex, nofollow' \"${ROOT}/dist/404.html\" && ! grep -q 'rel=\"canonical\"' \"${ROOT}/dist/404.html\""
     if [[ -e "${ELM_DRY_TARGET}" ]]; then

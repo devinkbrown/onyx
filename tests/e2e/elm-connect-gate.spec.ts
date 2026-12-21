@@ -175,3 +175,21 @@ test('a pinned ?nick= skips the gate', async ({ page }) => {
   await expect(page.locator('.onyx-shell')).toBeVisible();
   await expect(page.getByTestId('connect')).toHaveCount(0);
 });
+
+test('a returning member can sign in from the homepage without choosing a room', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route('**/*', route => new URL(route.request().url()).origin === baseURL
+    ? route.continue() : route.abort());
+  await page.routeWebSocket('**/*', socket => { void socket.close(); });
+  await page.goto('/');
+  const signIn = page.getByRole('link', { name: 'Sign in', exact: true });
+  await expect(signIn).toBeInViewport({ ratio: 1 });
+  await signIn.click();
+  await expect(page.getByLabel('Account name')).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
+  await page.getByTestId('connect-mode-guest').click();
+  await expect(page.getByLabel('Room')).toHaveValue('');
+  await expect(page.getByTestId('connect-submit')).toBeInViewport({ ratio: 1 });
+});

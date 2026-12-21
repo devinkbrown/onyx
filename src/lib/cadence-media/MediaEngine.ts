@@ -1649,21 +1649,34 @@ export class CadenceMediaEngine {
 
   /** Observe MEDIA control events to drive the WS media plane. EVENT MEDIA orders
    * fields as `<verb> <#chan> [detail...]`, covering caller-targeted replies
-   * (MACKEY, ROSTER) and live presence feed (JOIN, LEAVE, speaking state). */
+   * (MACKEY, ROSTER) and live presence/E2EE feed (JOIN, LEAVE, E2EE-HANDSHAKE,
+   * E2EE-GROUPKEY, E2EE-DETACH, speaking state, hands). */
   private handleMediaServerMessage(msg: IRCMessage) {
     let channel: string | undefined;
     let verb: string | undefined;
-    let arg: string | undefined;
+    let detailParams: readonly string[] = [];
     if (msg.command === 'EVENT' && (msg.params[1] ?? '').toUpperCase() === 'MEDIA') {
-      verb = msg.params[2]; channel = msg.params[3]; arg = msg.params[4];
+      verb = msg.params[2]?.toUpperCase();
+      channel = msg.params[3];
+      detailParams = msg.params.slice(4);
     } else {
       return;
     }
     // Channel tokens on EVENT lines may differ in case from activeRoom.
     if (!channel || !verb || channel.toLowerCase() !== (this.activeRoom ?? '').toLowerCase()) return;
 
+    const firstToken = detailParams[0]?.trim().split(/\s+/u)[0] ?? '';
+    const trailingFromFirst = (): string => {
+      if (detailParams.length === 0) return '';
+      if (detailParams.length === 1) {
+        const idx = detailParams[0]!.search(/\s/u);
+        return idx >= 0 ? detailParams[0]!.slice(idx + 1).trim() : '';
+      }
+      return detailParams.slice(1).join(' ');
+    };
+
     if (verb === 'MACKEY') {
-      const b64 = arg;
+      const b64 = firstToken;
       if (!b64) return;
       const macKey = decodeInlineBase64(b64, 64);
       if (!macKey) return;
@@ -1684,10 +1697,27 @@ export class CadenceMediaEngine {
         })
         .catch(() => {})
         .finally(() => macKey.fill(0));
-    } else if (verb === 'JOIN' || verb === 'ROSTER') {
-      if (arg) this.streamRouter.addParticipant(arg);
+    } else if (verb === 'JOIN') {
+      if (firstToken) {
+        this.streamRouter.addParticipant(firstToken);
+        const localNick = this.getLocalNick();
+        if (!localNick || firstToken.toLowerCase() !== localNick.toLowerCase()) {
+          this.handleMediaMessage(firstToken, channel, 'JOIN', trailingFromFirst());
+        }
+      }
+    } else if (verb === 'ROSTER') {
+      if (firstToken) this.streamRouter.addParticipant(firstToken);
     } else if (verb === 'LEAVE') {
-      if (arg) this.streamRouter.removeParticipant(arg);
+      if (firstToken) {
+        this.streamRouter.removeParticipant(firstToken);
+        this.handleMediaMessage(firstToken, channel, 'MEDIA_BYE', '');
+      }
+    } else if (verb === 'E2EE-HANDSHAKE' || verb === 'E2EE-GROUPKEY' || verb === 'E2EE-DETACH') {
+      if (firstToken) this.handleMediaMessage(firstToken, channel, verb, trailingFromFirst());
+    } else if (verb === 'SPEAKING' || verb === 'SILENT') {
+      if (firstToken) {
+        this.handleMediaMessage(firstToken, channel, 'SPEAKING', `${firstToken} ${verb === 'SPEAKING' ? '1' : '0'}`);
+      }
     }
   }
 

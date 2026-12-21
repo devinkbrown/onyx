@@ -30,7 +30,7 @@ import View.Nav
 import Nav
 import View.About
 import View.Appearance
-import View.Calls exposing (callsHub, mediaControlPanel, recordingStatus)
+import View.Calls exposing (callStage, callsHub, mediaControlPanel, recordingStatus)
 import View.Download
 import View.Guides
 import View.Stats
@@ -56,6 +56,7 @@ import View.GuestClaim exposing (guestClaim)
 import View.Account exposing (accountPanel)
 import View.Media exposing (mediaPanel)
 import View.Pins exposing (pinsDrawer)
+import View.QuickSwitch
 import View.Inbox
 import View.RoomHeader
 import View.Profile exposing ( moderationReview, personSafetySheet, profileCard, profileSheet )
@@ -253,6 +254,7 @@ shellColumn model =
             ++ [ if model.callsOpen then
                     main_ [ id "onyx-main", tabindex -1, class "onyx-main onyx-main-calls" ]
                         [ callsHub model.calls model.activeChannel ((if model.mediaControlViewOwner == model.runtimeOwnerStamp then model.mediaControlView else Nothing) |> Maybe.andThen .call |> Maybe.map .callRef) model.callSelfMuted model.callSelfDeafened model.mediaQualityView (model.mediaQualityViewOwner == model.runtimeOwnerStamp) (model.runtimeDomainPending /= Nothing)
+                        , callStage model.media model.calls model.activeChannel ((if model.mediaControlViewOwner == model.runtimeOwnerStamp then model.mediaControlView else Nothing) |> Maybe.andThen .call |> Maybe.map .callRef) (model.runtimeDomainPending /= Nothing)
                         , mediaControlPanel model.mediaControlView (model.mediaControlViewOwner == model.runtimeOwnerStamp) model.activeChannel
                             (model.activeChannel |> Maybe.map (String.toLower >> (\room -> Dict.get room model.media.transcripts |> Maybe.withDefault [])) |> Maybe.withDefault [])
                             model.mediaCaptionLanguage
@@ -334,6 +336,11 @@ shellColumn model =
                , personSafetySheet model
                , View.Connection.dialog model
                , View.Nav.youDialog model
+               , if model.quickSwitchOpen then
+                    quickSwitchModal model
+
+                 else
+                    Html.text ""
                , if model.callsOpen then
                     advancedPanel model
 
@@ -343,13 +350,49 @@ shellColumn model =
         )
 
 
+{-| Quick switcher (`Cmd/Ctrl+K`) overlay items. -}
+quickSwitchModal : Model -> Html Msg
+quickSwitchModal model =
+    let
+        convoItems =
+            App.conversations model
+                |> List.map
+                    (\ch ->
+                        { label = ch.name
+                        , kind =
+                            if App.isChannelName model ch.name then
+                                "Room"
+
+                            else
+                                "Message"
+                        , onPick = App.ChannelSelect ch.name
+                        }
+                    )
+
+        navItems =
+            [ { label = "Home", kind = "View", onPick = App.NavSelect Nav.Home }
+            , { label = "Calls", kind = "View", onPick = App.NavSelect Nav.Calls }
+            , { label = "Message Search", kind = "Tool", onPick = App.SearchOpen }
+            , { label = "Account", kind = "Settings", onPick = App.SetAccountOpen True }
+            , { label = "Advanced", kind = "Settings", onPick = App.AdvancedOpen }
+            , { label = "Notifications", kind = "Tool", onPick = App.NotificationCenterOpened }
+            ]
+    in
+    View.QuickSwitch.view
+        { query = model.quickSwitchQuery
+        , items = convoItems ++ navItems
+        , onQuery = App.QuickSwitchQuery
+        , onClose = App.QuickSwitchClose
+        }
+
+
 {-| The Advanced panel (local services and recovery), opened from You:
 a column beside the conversation on wide screens, a non-modal sheet on
 narrow ones — never docked under Home or a conversation. -}
 advancedPanel : Model -> Html Msg
 advancedPanel model =
     if model.advancedOpen then
-        View.RuntimeServices.view model.runtimeDomainResult model.sessionRecoveryView model.webAuthnObservationView model.privateAccountStatus (model.runtimeDomainPending /= Nothing) (App.canCreateSessionAttachment model) model.activeChannel model.composer (model.eventClock + 1) model.accountName (Maybe.map .networkId model.runtimeOwnerStamp) model.groupBackupRoomInput (model.accountName /= Nothing) (model.calls.lifecycle /= Media.Idle) model.callSelfMuted model.callSelfDeafened model.serverNotices model.eventSubscriptions
+        View.RuntimeServices.view model.runtimeDomainResult model.sessionRecoveryView model.webAuthnObservationView model.privateAccountStatus (model.runtimeDomainPending /= Nothing) (App.canCreateSessionAttachment model) model.activeChannel model.composer (model.eventClock + 1) model.accountName (Maybe.map .networkId model.runtimeOwnerStamp) model.groupBackupRoomInput (model.accountName /= Nothing) (model.calls.lifecycle /= Media.Idle) model.callSelfMuted model.callSelfDeafened model.isOper model.serverNotices model.eventSubscriptions
 
     else
         Html.text ""
@@ -365,7 +408,7 @@ routeHeading model =
         Nothing ->
             case model.route of
                 Route.Landing ->
-                    "Find your people on Onyx."
+                    View.Landing.heading
 
                 Route.About ->
                     "Rooms for people you already like."

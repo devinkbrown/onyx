@@ -47,6 +47,9 @@ test('brand gem and wordmark stay visible in the 48-60rem band', async ({ page }
   await expect(page.locator('.onyx-topbar > .onyx-brand')).toBeVisible();
   const box = await page.locator('.onyx-topbar > .onyx-brand').boundingBox();
   expect(box!.width).toBeGreaterThan(1);
+  await expect(page.locator('.onyx-shell .onyx-gem:visible')).toHaveCount(1);
+  await page.getByTestId('nav-calls').locator('visible=true').click();
+  await expect(page.locator('.onyx-shell .onyx-gem:visible')).toHaveCount(1);
 });
 
 test('desktop rail labels are not clipped by the rail', async ({ page }) => {
@@ -144,7 +147,7 @@ test('public SPA navigation focuses main, resets scroll and updates the persiste
   await expect(announcer).toHaveAttribute('data-persisted', 'yes');
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   await page.locator('.site-brand').first().click();
-  await expect(announcer).toHaveText('Find your people on Onyx.');
+  await expect(announcer).toHaveText('Chat in #root');
   await expect(announcer).toHaveAttribute('data-persisted', 'yes');
 });
 

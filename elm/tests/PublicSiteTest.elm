@@ -54,11 +54,11 @@ suite =
                         , \_ ->
                             q
                                 |> Query.find [ Selector.tag "h1" ]
-                                |> Query.has [ Selector.text "Find your people on Onyx." ]
+                                |> Query.has [ Selector.text "Chat in #root" ]
                         , \_ -> Query.has [ Selector.text "Skip to content" ] q
                         ]
                         ()
-            , test "the landing previews the room with one eager WebP screenshot" <|
+            , test "the landing uses one eager image with phone and desktop sources" <|
                 \_ ->
                     let
                         q =
@@ -66,7 +66,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> q |> Query.findAll [ Selector.class "site-shot-img", Selector.attribute (Attr.attribute "loading" "eager") ] |> Query.count (Expect.equal 1)
-                        , \_ -> q |> Query.findAll [ Selector.tag "source", Selector.attribute (Attr.attribute "type" "image/webp") ] |> Query.count (Expect.equal 1)
+                        , \_ -> q |> Query.findAll [ Selector.tag "source", Selector.attribute (Attr.attribute "type" "image/webp") ] |> Query.count (Expect.equal 2)
                         ]
                         ()
             , test "the main action opens the #root invite" <|

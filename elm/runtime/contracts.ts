@@ -104,6 +104,7 @@ type DomainPayloads = {
   'account-community.autojoin-list': Record<string, never>;
   'account-community.autojoin-add': { readonly channel: string };
   'account-community.autojoin-remove': { readonly channel: string; readonly confirm: true };
+  'account-community.autojoin-clear': { readonly confirm: true };
   'account-community.group-list': Record<string, never>;
   'account-community.group-add': { readonly nick: string };
   'account-community.group-remove': { readonly nick: string; readonly confirm: true };

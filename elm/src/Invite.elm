@@ -20,6 +20,8 @@ module Invite exposing
     , parseAtParam
     , parseGuestName
     , parseInviteFaces
+    , isJoinableRoomChar
+    , roomName
     , parseJoinParam
     , parseNickname
     , parseQueryParams
@@ -43,7 +45,7 @@ Divergences (documented, all on hostile input only):
   - `parseJoinParam` rejects the exact JS `\s` set (including Zs
     spaces, U+2028/2029, U+FEFF); a bare `String.trim` would miss
     the exotic ones.
-  - Length bounds count Unicode code points, not UTF-16 units.
+  - Room names use the same 64-unit limit as the connect form.
   - `parseAtParam` accepts only the strict ISO subset, never the
     looser `Date.parse` forms.
 -}
@@ -178,6 +180,7 @@ isFormSpace c =
         || c == '\u{2028}'
         || c == '\u{2029}'
         || c == '\u{202F}'
+        || c == '\u{205F}'
         || c == '\u{3000}'
         || c == '\u{FEFF}'
 
@@ -223,40 +226,41 @@ parseQueryParams query =
         (String.split "&" query)
 
 
-{-| `?join=` room: `#`/`&` prefix, 1–63 body chars, no whitespace,
-controls, DEL, or commas. Mirrors `JOIN_PARAM_RE`. -}
+{-| Query values may already be decoded. Only decode an encoded prefix,
+so a literal percent sequence in the room name survives the trip.
+-}
 parseJoinParam : Maybe String -> Maybe String
 parseJoinParam raw =
-    case Maybe.andThen strictDecode raw of
-        Nothing ->
-            Nothing
+    raw |> Maybe.andThen
+        (\value ->
+            if String.startsWith "%" value then
+                Url.percentDecode value |> Maybe.andThen roomName
 
-        Just decoded ->
-            let
-                trimmed =
-                    String.trim decoded
-            in
-            case String.toList trimmed of
-                '#' :: body ->
-                    joinBody body trimmed
-
-                '&' :: body ->
-                    joinBody body trimmed
-
-                _ ->
-                    Nothing
+            else
+                roomName value
+        )
 
 
-joinBody : List Char -> String -> Maybe String
-joinBody body whole =
-    if List.isEmpty body || List.length body > 63 then
-        Nothing
+isJoinableRoomChar : Char -> Bool
+isJoinableRoomChar c =
+    c > ' ' && c /= ',' && c /= '\u{007F}' && not (isFormSpace c)
 
-    else if List.any (\c -> isFormSpace c || c == ',' || c == '\u{007F}' || c <= '\u{001F}') body then
-        Nothing
+
+{-| A room name is text. URL decoding belongs at the link boundary. -}
+roomName : String -> Maybe String
+roomName raw =
+    let
+        name =
+            String.trim raw
+    in
+    if (String.startsWith "#" name || String.startsWith "&" name)
+        && String.length name >= 2
+        && String.length name <= 64
+        && String.all isJoinableRoomChar name then
+        Just name
 
     else
-        Just whole
+        Nothing
 
 
 {-| UTF-8 byte length of a string. -}

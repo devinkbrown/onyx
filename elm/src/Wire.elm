@@ -162,7 +162,8 @@ type alias PrefixPart =
 
 
 type SaslMechanism
-    = ScramSha256
+    = ScramSha512
+    | ScramSha256
     | Plain
     | External
     | SessionToken
@@ -1350,8 +1351,8 @@ normalizeCase value casemapping =
     String.fromList (List.map foldAscii (String.toList value))
 
 
-{-| Prefer SCRAM-SHA-256, then PLAIN, then EXTERNAL — each only when the
-client actually holds the credential it needs.
+{-| Prefer SCRAM-SHA-512, then SCRAM-SHA-256, then PLAIN, then EXTERNAL —
+each only when the client actually holds the credential it needs.
 -}
 selectSaslMechanism : List String -> Bool -> Bool -> Maybe SaslMechanism
 selectSaslMechanism offered hasPassword hasClientCert =
@@ -1359,7 +1360,10 @@ selectSaslMechanism offered hasPassword hasClientCert =
         mechs =
             offered |> List.map String.toUpper |> Set.fromList
     in
-    if Set.member "SCRAM-SHA-256" mechs && hasPassword then
+    if Set.member "SCRAM-SHA-512" mechs && hasPassword then
+        Just ScramSha512
+
+    else if Set.member "SCRAM-SHA-256" mechs && hasPassword then
         Just ScramSha256
 
     else if Set.member "PLAIN" mechs && hasPassword then
@@ -1376,6 +1380,9 @@ selectSaslMechanism offered hasPassword hasClientCert =
 saslMechanismName : SaslMechanism -> String
 saslMechanismName mech =
     case mech of
+        ScramSha512 ->
+            "SCRAM-SHA-512"
+
         ScramSha256 ->
             "SCRAM-SHA-256"
 

@@ -1,19 +1,7 @@
 module View.GuestClaim exposing (guestClaim)
 
-{-| Guest claim affordance — the in-session "keep this nick" chip and
-claim sheet mirroring `GuestClaimPrompt.tsx` (compact dismissible chip
-outside the composer column; sheet runs REGISTER → optional VERIFY →
-IDENTIFY on the live socket without disconnecting).
-
-Visibility mirrors `showChip` (guest + non-empty live nick + not
-dismissed) and `FirstHour.shouldSuppressGuestClaim` via
-`guestClaimVisible`. The sheet mirrors the prompt's two forms (register vs verify
-when `ClaimVerifying` or `verifyRequired`), verbatim copy and error
-precedence (local error, then `registerError`, then the IDENTIFY
-`accountActionError`), busy gating (submit disabled + close refused
-while pending or identifying), and the `data-testid` hooks. Focus
-trap/Escape stay with the ports layer's DOM concerns, as with the
-reclaim dialog.
+{-| A guest can register their current name without leaving the conversation.
+The runtime handles the private form and verification.
 -}
 
 import App exposing (GuestClaimPhase(..), Model, Msg(..), guestClaimMinPassword, guestClaimVisible, isGuestClaimBusy)
@@ -41,39 +29,22 @@ guestClaim model =
 
 chip : Model -> Html Msg
 chip model =
-    let
-        nick =
-            String.trim model.ourNick
-    in
-    div
-        [ class "guest-claim-chip"
-        , attribute "role" "region"
-        , attribute "aria-label" "Keep this name"
-        , attribute "data-testid" "guest-claim"
-        ]
-        [ p [ class "guest-claim-chip__text" ]
-            [ text "Keep "
-            , b [ class "guest-claim-chip__nick" ] [ text nick ]
-            , text "?"
+    div [ class "guest-claim-chip", attribute "data-testid" "guest-claim" ]
+        [ button
+            [ type_ "button"
+            , class "guest-claim-chip__keep"
+            , attribute "data-testid" "guest-claim-open"
+            , attribute "aria-haspopup" "dialog"
+            , onClick GuestClaimOpen
             ]
-        , div [ class "guest-claim-chip__actions" ]
-            [ button
-                [ type_ "button"
-                , class "guest-claim-chip__keep"
-                , attribute "data-testid" "guest-claim-open"
-                , attribute "aria-label" "Keep this name"
-                , onClick GuestClaimOpen
-                ]
-                [ text "Keep" ]
-            , button
-                [ type_ "button"
-                , class "guest-claim-chip__dismiss"
-                , attribute "aria-label" "Dismiss keep-name prompt"
-                , attribute "data-testid" "guest-claim-dismiss"
-                , onClick GuestClaimDismiss
-                ]
-                [ span [ attribute "aria-hidden" "true" ] [ text "✕" ] ]
+            [ text "Create account for ", b [] [ text (String.trim model.ourNick) ] ]
+        , button
+            [ type_ "button"
+            , attribute "aria-label" "Dismiss account prompt"
+            , attribute "data-testid" "guest-claim-dismiss"
+            , onClick GuestClaimDismiss
             ]
+            [ span [ attribute "aria-hidden" "true" ] [ text "✕" ] ]
         ]
 
 

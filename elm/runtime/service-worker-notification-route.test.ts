@@ -68,7 +68,7 @@ function makeWorker(now: { value: number }) {
   const source = readFile(fileURLToPath(new URL('../sw.js', import.meta.url)), 'utf8');
   return source.then((text) => {
     const build = { shellRef: 'a'.repeat(64), buildCompatibility: { buildId: 'b'.repeat(32), protocolVersion: 1,
-      storageSchemas: { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
+      storageSchemas: { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
       shellAssets: [{ path: '/app/', sha256: 'c'.repeat(64) }], publicNavigationPaths: ['/app/'] } };
     const code = text.replace('__ONYX_SW_BUILD_CONFIG__', JSON.stringify(build));
     runInNewContext(code, { self, indexedDB, crypto: globalThis.crypto, URL, TextEncoder, Response, Request, Date: class extends Date { static override now() { return now.value; } }, setTimeout, clearTimeout, caches: { async open() { return { async put() {} }; } }, fetch: async () => new Response('') });

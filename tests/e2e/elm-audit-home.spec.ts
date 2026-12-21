@@ -106,3 +106,28 @@ test('Home resumes the last room and catches up unread rooms and messages', asyn
   await expect(conversation.getByText('Another note for later.', { exact: true })).toBeVisible();
   await expect(conversation.getByRole('separator', { name: 'New messages' })).toHaveCount(0);
 });
+
+test('catching up keeps chats reachable and room filters stay out of Messages', async ({ page }) => {
+  const wire = await openRoot(page);
+  const go = (tab: string) => page.getByTestId('nav-' + tab).locator('visible=true').click();
+  await go('home');
+  const home = page.getByTestId('home');
+  const rows = home.locator('.onyx-home-row');
+  await expect(home.getByRole('button', { name: /nova, Direct message/ })).toBeVisible();
+  expect.soft(await home.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+  await home.getByRole('button', { name: 'Mark all caught up' }).click();
+  await expect.soft(rows).toHaveCount(6, { timeout: 1500 });
+  await expect.soft(home.getByRole('button', { name: 'nova, Direct message', exact: true })).toHaveCount(1, { timeout: 1000 });
+  await go('rooms');
+  await page.getByTestId('rail-filter-favorites').click();
+  await go('messages');
+  const rail = page.locator('#client-rooms');
+  await expect.soft(page.getByTestId('rail-filter-favorites')).toHaveCount(0, { timeout: 1000 });
+  await expect.soft(page.getByTestId('rail-filter-all')).toHaveAttribute('aria-pressed', 'true', { timeout: 1000 });
+  wire.push(':zoe!z@h PRIVMSG kai :First note', ':zoe!z@h PRIVMSG kai :Are you there?');
+  const first = rail.locator('.onyx-rail-conversation').first();
+  await expect(first).toHaveAttribute('title', 'zoe');
+  await expect(first.locator('.onyx-rail-preview')).toHaveText('Are you there?');
+  await first.click();
+  await expect(page.locator('.onyx-thread-pane')).toHaveAttribute('data-conversation', 'zoe');
+});

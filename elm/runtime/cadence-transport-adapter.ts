@@ -76,11 +76,13 @@ export function createCadenceTransportAdapter(deps: CadenceTransportAdapterDepen
     // Current Event Spine wire shape only: EVENT <nick> MEDIA <verb> <room> <detail>.
     const verb = message.params[2]?.toUpperCase();
     const room = message.params[3];
-    const argument = message.params.slice(4).join(' ');
+    const detailParams = message.params.slice(4);
     const privateReply = verb === 'MACKEY' || verb === 'NATIVE-MACKEY' || verb === 'TRANSPORT' || verb === 'NATIVE';
     if (message.command === 'EVENT' && (!recipient || recipient !== deps.currentNick())) return privateReply;
     if (!verb || !room || room.length > 128) return privateReply;
-    const normalized = { ...message, params: [recipient ?? '', 'MEDIA', verb, room, argument] };
+    // Preserve individual wire tokens so handlers can distinguish nick,
+    // attachments, target, epoch, and wrapped payloads without whitespace loss.
+    const normalized = { ...message, params: [recipient ?? '', 'MEDIA', verb, room, ...detailParams] };
     for (const handler of [...extraMessageHandlers]) {
       try { handler(normalized); } catch { /* isolate engine observers; secret stays private */ }
       if (disposed || !engine || !engineOwner || !deps.isCurrent(engineOwner)) break;

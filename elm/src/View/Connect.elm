@@ -19,6 +19,7 @@ around first" closes the gate, so nobody is trapped behind it.
 -}
 
 import App exposing (ConnectionState(..), Model, Msg(..))
+import Community
 import ConnectGate exposing (Mode(..), Phase(..))
 import Html exposing (Html, button, div, form, h1, h2, input, label, main_, nav, p, span, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, for, id, maxlength, name, placeholder, type_, value)
@@ -148,7 +149,7 @@ gate model current =
                     , onClick ConnectGateSkip
                     ]
                     [ text "Look around first" ]
-                , p [] [ text "Your recent history and drafts stay on this device. You can sign in later from You." ]
+                , p [] [ text "You can sign in later from You." ]
                 ]
             ]
         ]
@@ -239,12 +240,12 @@ fields model current busy hasError =
     case current.mode of
         Guest ->
             [ nameField "Display name"
-                ("Optional. Leave it blank to keep \u{201C}" ++ String.trim model.ourNick ++ "\u{201D}.")
+                ("Leave blank to keep \u{201C}" ++ String.trim model.ourNick ++ "\u{201D}.")
                 "nickname"
             , field
                 { id_ = "connect-room"
                 , label_ = "Room"
-                , hint = "Optional. Leave it blank to start on Home and browse rooms."
+                , hint = "Leave blank to browse rooms."
                 , input_ =
                     input
                         ([ id "connect-room"
@@ -252,7 +253,7 @@ fields model current busy hasError =
                          , class "onyx-gate-input"
                          , value current.room
                          , maxlength 64
-                         , placeholder "#lounge"
+                         , placeholder Community.mainRoom
                          , attribute "autocomplete" "off"
                          , attribute "autocapitalize" "off"
                          , attribute "spellcheck" "false"
@@ -268,7 +269,7 @@ fields model current busy hasError =
 
         SignIn ->
             [ customServerWarning model
-            , nameField "Account name" "The name you registered on this server." "username"
+            , nameField "Account name" "Use your registered name." "username"
             , field
                 { id_ = "connection-password"
                 , label_ = "Password"

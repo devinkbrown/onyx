@@ -41,10 +41,7 @@
 #                   days (default 30). Skipped while any kept build lacks one.
 #   ONYX_DEPLOY_LEGACY_ONLY  Publish exactly one allowlisted legacy route (such as
 #                   onyxOS) without rebuilding or changing the main Elm site.
-#   ONYX_CLIENT     Which client to ship: `elm` (default; tools/build-elm-site.mjs,
-#                   requires `elm` 0.19.1 on PATH) or legacy `solid` (Vite build;
-#                   its sources were removed, so it now fails closed). Either way
-#                   only dist/ is staged and only this script writes out/.
+#   ONYX_CLIENT     Only elm is supported. Other values fail before staging.
 #   ONYX_LANDING    Override path to the legacy landing tree (default: /home/kain/landing)
 #   ONYX_STAGE_RELEASE_DOWNLOADS  If 1, copy unsigned public release archives
 #                   (Windows zip + Linux/FreeBSD/OpenBSD tar.gz + macOS Intel/ARM DMGs)
@@ -309,7 +306,7 @@ ensure_web_traverse() {
   return 1
 }
 
-# Build the Elm client site into dist/, replacing any SolidJS leftovers.
+# Build the Elm client site into a clean dist/.
 # Fails closed when the Elm toolchain is missing or the staging checks fail.
 build_elm_site() {
   echo "==> building Elm client site -> dist/"
@@ -632,10 +629,10 @@ verify_public_title() {
   grep -Fq -- "<title>${expected_title}</title>" "${html}"
 }
 
-# Post-sync live verification. Args: live_out version expected_title
+# Post-sync live verification. Args: live_out staged expected_title
 verify_live_out() {
   local live_out="$1"
-  local version="$2"
+  local staged="$2"
   local title_needle="${3:-${AUTHORITATIVE_PUBLIC_TITLE}}"
 
   if [[ ! -f "${live_out}/index.html" ]]; then
@@ -667,15 +664,8 @@ verify_live_out() {
     echo "FAIL: live sw.js missing after sync" >&2
     return 1
   fi
-  if [[ "${ONYX_CLIENT:-elm}" == "elm" ]]; then
-    # Elm sw.js carries a content-addressed build envelope; the live copy must
-    # be byte-identical to the staged one.
-    if ! cmp -s "${ROOT}/dist/sw.js" "${live_out}/sw.js"; then
-      echo "FAIL: live sw.js differs from the staged Elm build" >&2
-      return 1
-    fi
-  elif ! grep -q "onyx-shell-${version}" "${live_out}/sw.js"; then
-    echo "FAIL: live sw.js version stamp mismatch (expected onyx-shell-${version})" >&2
+  if ! cmp -s "${staged}/sw.js" "${live_out}/sw.js"; then
+    echo "FAIL: live sw.js differs from the staged Elm build" >&2
     return 1
   fi
   return 0
@@ -766,7 +756,7 @@ sync_live_with_rollback() {
       sync_rc=1
       reason="post_sync_verify_forced_fail"
       echo "FAIL: post-sync verification forced failure (ONYX_DEPLOY_FORCE_VERIFY_FAIL=1)" >&2
-    elif ! verify_live_out "${live_out}" "${version}"; then
+    elif ! verify_live_out "${live_out}" "${staged}"; then
       sync_rc=1
       reason="post_sync_verify_failed"
       echo "FAIL: post-sync verification failed" >&2
@@ -905,6 +895,10 @@ deploy_main() {
   local spa_fp_before spa_fp_after
 
   validate_dry_run "${DRY_RUN}" || exit 1
+  if [[ "${ONYX_CLIENT:-elm}" != elm ]]; then
+    echo "FAIL: only the Elm client is supported" >&2
+    exit 1
+  fi
 
   live_out="$(resolve_live_out "${ROOT}")" \
     || { echo "FAIL: invalid ONYX_LIVE_OUT"; exit 1; }
@@ -927,7 +921,6 @@ deploy_main() {
 
   assert_no_spa_owned_in_landing_dist "${LANDING}/dist" || exit 1
 
-  client="${ONYX_CLIENT:-elm}"
   legacy_only="${ONYX_DEPLOY_LEGACY_ONLY:-}"
   if [[ -n "${legacy_only}" ]]; then
     allowed=0
@@ -939,10 +932,6 @@ deploy_main() {
     done
     if [[ "${allowed}" != "1" || "${legacy_only}" == */* ]]; then
       echo "FAIL: ONYX_DEPLOY_LEGACY_ONLY must name one allowlisted legacy route (got: ${legacy_only})" >&2
-      exit 1
-    fi
-    if [[ "${client}" != "elm" ]]; then
-      echo "FAIL: route-only deployment requires the existing Elm site output (ONYX_CLIENT=elm)" >&2
       exit 1
     fi
     if [[ "${ONYX_STAGE_RELEASE_DOWNLOADS:-0}" == "1" \
@@ -965,37 +954,7 @@ deploy_main() {
     mkdir -p "${ROOT}/dist"
     cp -a "${live_out}/." "${ROOT}/dist/"
   else
-    if [[ "${client}" == "elm" ]]; then
-      build_elm_site || exit 1
-    elif [[ "${client}" == "solid" ]]; then
-      echo "==> building static export -> dist/"
-      NODE_OPTIONS="--disable-warning=DEP0205" pnpm build
-    else
-      echo "FAIL: ONYX_CLIENT must be solid or elm (got: ${client})" >&2
-      exit 1
-    fi
-
-    test -f dist/index.html || { echo "FAIL: dist/index.html missing — build broken, NOT deploying"; exit 1; }
-    test -f dist/sw.js      || { echo "FAIL: dist/sw.js missing"; exit 1; }
-
-    # Guard: Vite root must still be the Solid Landing after build.
-    verify_public_title dist/index.html \
-      || { echo "FAIL: dist/index.html missing authoritative public title — refusing deploy"; exit 1; }
-
-    # The Elm builder has already materialised and hashed its route documents.
-    if [[ "${client}" == "solid" ]]; then
-      echo "==> materialising legacy SPA route entrypoints"
-      node tools/materialize-route-entrypoints.mjs dist
-    fi
-
-    test -f dist/app/index.html \
-      || { echo "FAIL: dist/app/index.html missing after materialise"; exit 1; }
-    test -f dist/download/index.html \
-      || { echo "FAIL: dist/download/index.html missing after materialise"; exit 1; }
-    test -f dist/404.html \
-      || { echo "FAIL: dist/404.html missing after materialise"; exit 1; }
-    test ! -e dist/404/index.html \
-      || { echo "FAIL: materialiser must emit flat dist/404.html, never dist/404/index.html"; exit 1; }
+    build_elm_site || exit 1
   fi
 
   # Optional: stage site-local public release artifacts (never the default).
@@ -1020,19 +979,9 @@ deploy_main() {
     echo "==> skipping release download artifact staging (set ONYX_STAGE_RELEASE_DOWNLOADS=1 to enable)"
   fi
 
-  if [[ "${ONYX_CLIENT:-elm}" == "elm" ]]; then
-    # The Elm service worker carries a content-addressed build envelope written
-    # by tools/build-elm-site.mjs. sw.js is part of the hashed shell, so it must
-    # not be rewritten here; verify the envelope was stamped instead.
-    echo "==> verifying Elm service-worker build envelope"
-    if grep -q "__ONYX_SW_BUILD_CONFIG__" dist/sw.js || ! grep -q '"buildId":"[0-9a-f]\{32\}"' dist/sw.js; then
-      echo "FAIL: Elm sw.js build envelope missing or unstamped — NOT deploying"; exit 1
-    fi
-  else
-    echo "==> stamping service-worker cache: onyx-shell-${version}"
-    sed -i "s/onyx-shell-__BUILD_VERSION__/onyx-shell-${version}/" dist/sw.js
-    grep -q "onyx-shell-${version}" dist/sw.js \
-      || { echo "FAIL: sw.js placeholder not found — check public/sw.js has 'onyx-shell-__BUILD_VERSION__'"; exit 1; }
+  echo "==> verifying Elm service-worker build envelope"
+  if grep -q "__ONYX_SW_BUILD_CONFIG__" dist/sw.js || ! grep -q '"buildId":"[0-9a-f]\{32\}"' dist/sw.js; then
+    echo "FAIL: Elm sw.js build envelope missing or unstamped — NOT deploying"; exit 1
   fi
 
   # Build legacy landing only to harvest allowlisted support resources.
@@ -1080,14 +1029,12 @@ deploy_main() {
   find dist -type d -exec chmod 0755 {} +
   find dist -type f -exec chmod 0644 {} +
 
-  if [[ "${client}" == "elm" ]]; then
-    verify_elm_shell_assets "${ROOT}/dist" || exit 1
-  fi
+  verify_elm_shell_assets "${ROOT}/dist" || exit 1
 
   if [[ "${DRY_RUN}" == "1" ]]; then
     print_would_sync "${ROOT}/dist" "${live_out}"
     echo "==> DRY RUN complete — live target untouched: ${live_out}"
-    echo "==> staged release would be onyx-shell-${version}"
+    echo "==> staged release would be ${version}"
     return 0
   fi
 
@@ -1113,7 +1060,7 @@ deploy_main() {
   if [[ -n "${legacy_only}" ]]; then
     echo "==> deployed /${legacy_only}/ only; main SPA paths preserved"
   else
-    echo "==> deployed onyx-shell-${version}"
+    echo "==> deployed ${version}"
   fi
   echo "==> live root: ${live_out}"
   echo "==> public:    https://eshmaki.me (nginx must root at the live out above)"

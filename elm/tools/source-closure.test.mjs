@@ -23,7 +23,7 @@ test('source closure binds pinned tool and workspace patch inputs without wideni
     'pnpm-workspace.yaml', '.zigversion', 'patches/@native-sdk__cli@0.6.2.patch',
     'tsconfig.json', 'eslint.config.mjs', '.github/workflows/elm-client.yml',
     'tools/build-elm-site.mjs', 'tools/materialize-elm-routes.mjs',
-    'tools/materialize-route-entrypoints.mjs', 'tools/minify-elm-script.mjs',
+    'tools/minify-elm-script.mjs',
     'tools/serve-dir.mjs', 'public/brand/mark.png', 'public/brand/mascot-still.png',
     'public/manifest.json', 'public/favicon.ico', 'public/favicon.svg',
     'public/favicon-32.png', 'public/apple-touch-icon.png', 'public/icon-192.png',

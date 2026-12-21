@@ -6,10 +6,11 @@ import Html.Attributes exposing (class, maxlength, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Json.Decode
 import RuntimeDomain
+import View.OperDesk
 
 
-view : Maybe RuntimeDomain.ResultView -> Maybe RuntimeDomain.SessionRecoveryView -> Maybe RuntimeDomain.WebAuthnView -> Maybe { action : String, phase : String, outcome : String, reason : Maybe String, targetAccount : Maybe String, requiresLogin : Bool } -> Bool -> Bool -> Maybe String -> String -> Int -> Maybe String -> Maybe String -> String -> Bool -> Bool -> Bool -> Bool -> List String -> List String -> Html Msg
-view result recoveryView webAuthnView accountStatus busy canCreateAttachment activeTarget draftText draftRevision accountName configuredNetwork backupRoomInput accountProven mediaActive muted deafened serverNotices eventSubscriptions =
+view : Maybe RuntimeDomain.ResultView -> Maybe RuntimeDomain.SessionRecoveryView -> Maybe RuntimeDomain.WebAuthnView -> Maybe { action : String, phase : String, outcome : String, reason : Maybe String, targetAccount : Maybe String, requiresLogin : Bool } -> Bool -> Bool -> Maybe String -> String -> Int -> Maybe String -> Maybe String -> String -> Bool -> Bool -> Bool -> Bool -> Bool -> List String -> List String -> Html Msg
+view result recoveryView webAuthnView accountStatus busy canCreateAttachment activeTarget draftText draftRevision accountName configuredNetwork backupRoomInput accountProven mediaActive muted deafened isOper serverNotices eventSubscriptions =
     Html.aside
         [ class "onyx-advanced"
         , Html.Attributes.id "advanced-panel"
@@ -35,111 +36,135 @@ view result recoveryView webAuthnView accountStatus busy canCreateAttachment act
         , p [ class "onyx-advanced-lede" ] [ text "Local services and recovery: attachments, devices, room encryption, backups, and notification registration for this browser." ]
         , serverMessages serverNotices
         , eventSubscriptionsView eventSubscriptions
+        , View.OperDesk.view { isOper = isOper, subscriptions = eventSubscriptions, onCommand = App.ComposerInput }
         , section [ class "runtime-services", Html.Attributes.attribute "aria-label" "Local service controls" ]
         [ h2 [] [ text "Local services" ]
         , p [] [ text "Inspect attachment, message delivery, update, and notification state. Results are scoped to this connection." ]
         , accountStatusView accountStatus
         , sessionRecoveryStatus recoveryView
         , webAuthnStatus webAuthnView
-        , div [ class "runtime-services-actions" ]
-            [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionCredentials), Html.Attributes.disabled (busy || not accountProven) ] [ text "List saved attachments" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionIntents), Html.Attributes.disabled busy ] [ text "List browser attachment intents" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListContinuations), Html.Attributes.disabled busy ] [ text "List account sign-in continuations" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check authenticator status" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-enroll" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Set up an authenticator" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Disable authenticator" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check recovery-code status" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-generate" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Generate recovery codes" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" accountName)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Register a passkey in this browser" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" accountName)), Html.Attributes.disabled (busy || accountName == Nothing) ] [ text "Sign in with a passkey" ]
-            , if accountProven then
-                button
-                    [ type_ "button", onClick App.SessionNewAttachmentRequested, Html.Attributes.disabled (busy || not canCreateAttachment) ]
-                    [ text "Create a new attachment" ]
+        , Html.details [ class "runtime-services-group" ]
+            [ Html.summary [] [ text "Account security & passkeys" ]
+            , div [ class "runtime-services-actions" ]
+                [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check authenticator status" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-enroll" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Set up an authenticator" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Disable authenticator" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check recovery-code status" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-generate" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Generate recovery codes" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" accountName)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Register a passkey in this browser" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" accountName)), Html.Attributes.disabled (busy || accountName == Nothing) ] [ text "Sign in with a passkey" ]
+                ]
+            ]
+        , Html.details [ class "runtime-services-group" ]
+            [ Html.summary [] [ text "Sessions, attachments & workspaces" ]
+            , div [ class "runtime-services-actions" ]
+                [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionCredentials), Html.Attributes.disabled (busy || not accountProven) ] [ text "List saved attachments" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionIntents), Html.Attributes.disabled busy ] [ text "List browser attachment intents" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListContinuations), Html.Attributes.disabled busy ] [ text "List account sign-in continuations" ]
+                , if accountProven then
+                    button
+                        [ type_ "button", onClick App.SessionNewAttachmentRequested, Html.Attributes.disabled (busy || not canCreateAttachment) ]
+                        [ text "Create a new attachment" ]
 
-              else
-                text ""
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewSessionAttachment), Html.Attributes.disabled busy ] [ text "Start a fresh attachment" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewTabIntent), Html.Attributes.disabled busy ] [ text "Create a separate attachment intent for this tab" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberSession True)), Html.Attributes.disabled busy ] [ text "Remember future attachment credentials on this device" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberSession False)), Html.Attributes.disabled busy ] [ text "Stop remembering future attachment credentials" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListWorkspaces), Html.Attributes.disabled busy ] [ text "List remembered local workspaces" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberWorkspace True)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Remember this proven account for local offline access" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberWorkspace False)), Html.Attributes.disabled busy ] [ text "Stop remembering future workspaces" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.LockWorkspace), Html.Attributes.disabled busy ] [ text "Lock this local workspace" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListJournal), Html.Attributes.disabled busy ] [ text "Review queued messages" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.SaveDraft (Maybe.withDefault "" activeTarget) draftText draftRevision)), Html.Attributes.disabled (busy || activeTarget == Nothing || String.isEmpty draftText) ] [ text "Save this draft on this device" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.QueueMessage (Maybe.withDefault "" activeTarget) "chat" draftText Nothing "message" Nothing)), Html.Attributes.disabled (busy || activeTarget == Nothing || String.isEmpty draftText) ] [ text "Queue as ordinary chat" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.RegisterWorker), Html.Attributes.disabled busy ] [ text "Check for updates" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.InspectPush), Html.Attributes.disabled busy ] [ text "Check notifications" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.PushReconcile), Html.Attributes.disabled busy ] [ text "Reconcile notification registration" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.PushDisable), Html.Attributes.disabled busy ] [ text "Disable notifications" ]
-            , if mediaActive then
-                button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.MediaLeave activeTarget)), Html.Attributes.disabled busy ] [ text "Leave voice or video" ]
-              else
-                text ""
-            , if mediaActive then
-                button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.MediaMute (not muted))), Html.Attributes.disabled busy ] [ text (if muted then "Unmute microphone" else "Mute microphone") ]
-              else
-                text ""
-            , if mediaActive then
-                button [ onClick App.CallToggleDeafen, Html.Attributes.disabled busy ] [ text (if deafened then "Undeafen audio" else "Deafen audio") ]
-              else
-                text ""
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupDirectoryRefresh (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Refresh trusted-device directory" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupEnroll (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Enroll this device for room encryption" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupBootstrapPreview (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Review a new room encryption checkpoint" ]
-            , p [] [ text ("Encrypted backup destination network: " ++ Maybe.withDefault "unavailable" configuredNetwork ++ ". Import adds an explicitly approved history checkpoint; it does not join a room or enable sending.") ]
-            , label []
-                [ text "Public room name in the backup"
-                , input
-                    [ type_ "text"
-                    , value backupRoomInput
-                    , placeholder (Maybe.withDefault "#room-name" activeTarget)
-                    , maxlength 512
-                    , onInput App.GroupBackupRoomInputChanged
-                    , Html.Attributes.attribute "autocomplete" "off"
-                    , Html.Attributes.attribute "spellcheck" "false"
+                  else
+                    text ""
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewSessionAttachment), Html.Attributes.disabled busy ] [ text "Start a fresh attachment" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.NewTabIntent), Html.Attributes.disabled busy ] [ text "Create a separate attachment intent for this tab" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberSession True)), Html.Attributes.disabled busy ] [ text "Remember future attachment credentials on this device" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberSession False)), Html.Attributes.disabled busy ] [ text "Stop remembering future attachment credentials" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListWorkspaces), Html.Attributes.disabled busy ] [ text "List remembered local workspaces" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberWorkspace True)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Remember this proven account for local offline access" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.RememberWorkspace False)), Html.Attributes.disabled busy ] [ text "Stop remembering future workspaces" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.LockWorkspace), Html.Attributes.disabled busy ] [ text "Lock this local workspace" ]
+                ]
+            ]
+        , Html.details [ class "runtime-services-group" ]
+            [ Html.summary [] [ text "Encrypted rooms & recovery" ]
+            , div [ class "runtime-services-actions" ]
+                [ button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupDirectoryRefresh (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Refresh trusted-device directory" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupEnroll (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Enroll this device for room encryption" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.GroupBootstrapPreview (Maybe.withDefault "" activeTarget))), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Review a new room encryption checkpoint" ]
+                , p [] [ text ("Encrypted backup destination network: " ++ Maybe.withDefault "unavailable" configuredNetwork ++ ". Import adds an explicitly approved history checkpoint; it does not join a room or enable sending.") ]
+                , label []
+                    [ text "Public room name in the backup"
+                    , input
+                        [ type_ "text"
+                        , value backupRoomInput
+                        , placeholder (Maybe.withDefault "#room-name" activeTarget)
+                        , maxlength 512
+                        , onInput App.GroupBackupRoomInputChanged
+                        , Html.Attributes.attribute "autocomplete" "off"
+                        , Html.Attributes.attribute "spellcheck" "false"
+                        ]
+                        []
                     ]
-                    []
+                , button [ onClick (App.RuntimePrivateFilePickRequested "group-backup-import"), Html.Attributes.disabled (busy || configuredNetwork == Nothing || (activeTarget == Nothing && String.isEmpty (String.trim backupRoomInput))) ] [ text "Choose encrypted room recovery backup" ]
+                , button [ onClick (App.RuntimePrivateOutputPickRequested "group-backup-export"), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Export encrypted room recovery backup" ]
                 ]
-            , button [ onClick (App.RuntimePrivateFilePickRequested "group-backup-import"), Html.Attributes.disabled (busy || configuredNetwork == Nothing || (activeTarget == Nothing && String.isEmpty (String.trim backupRoomInput))) ] [ text "Choose encrypted room recovery backup" ]
-            , button [ onClick (App.RuntimePrivateOutputPickRequested "group-backup-export"), Html.Attributes.disabled (busy || activeTarget == Nothing || not accountProven) ] [ text "Export encrypted room recovery backup" ]
-            , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ReconnectMedia), Html.Attributes.disabled busy ] [ text "Reconnect to enable voice when available" ]
-            , button [ onClick (App.RuntimePrivateFilePickRequested "operator-import"), Html.Attributes.disabled busy ] [ text "Review a private setup or diagnostics file" ]
-            , button [ onClick (App.RuntimePrivateFilePickRequested "settings-import"), Html.Attributes.disabled busy ] [ text "Preview settings from a private file" ]
-            , button [ onClick (App.RuntimePrivateOutputPickRequested "settings-export"), Html.Attributes.disabled busy ] [ text "Export allowed settings to a private file" ]
-            , button [ onClick (App.DraftLoadRequested (Maybe.withDefault "" activeTarget)), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Load saved draft into this composer" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.DraftDiscard (Maybe.withDefault "" activeTarget) draftRevision)), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Discard saved draft for this conversation" ]
-            , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.EvictionPreview (Maybe.withDefault [] (Maybe.map List.singleton activeTarget)))), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Preview local history cleanup" ]
-            , button
-                [ Html.Attributes.attribute "type" "button"
-                , Html.Attributes.attribute "data-onyx-media-capture" "voice"
-                , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
-                , Html.Attributes.disabled (busy || activeTarget == Nothing)
+            ]
+        , Html.details [ class "runtime-services-group" ]
+            [ Html.summary [] [ text "Drafts, queue, backups & storage" ]
+            , div [ class "runtime-services-actions" ]
+                [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListJournal), Html.Attributes.disabled busy ] [ text "Review queued messages" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.SaveDraft (Maybe.withDefault "" activeTarget) draftText draftRevision)), Html.Attributes.disabled (busy || activeTarget == Nothing || String.isEmpty draftText) ] [ text "Save this draft on this device" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.QueueMessage (Maybe.withDefault "" activeTarget) "chat" draftText Nothing "message" Nothing)), Html.Attributes.disabled (busy || activeTarget == Nothing || String.isEmpty draftText) ] [ text "Queue as ordinary chat" ]
+                , button [ onClick (App.DraftLoadRequested (Maybe.withDefault "" activeTarget)), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Load saved draft into this composer" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.DraftDiscard (Maybe.withDefault "" activeTarget) draftRevision)), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Discard saved draft for this conversation" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.EvictionPreview (Maybe.withDefault [] (Maybe.map List.singleton activeTarget)))), Html.Attributes.disabled (busy || activeTarget == Nothing) ] [ text "Preview local history cleanup" ]
+                , button [ onClick (App.RuntimePrivateFilePickRequested "operator-import"), Html.Attributes.disabled busy ] [ text "Review a private setup or diagnostics file" ]
+                , button [ onClick (App.RuntimePrivateFilePickRequested "settings-import"), Html.Attributes.disabled busy ] [ text "Preview settings from a private file" ]
+                , button [ onClick (App.RuntimePrivateOutputPickRequested "settings-export"), Html.Attributes.disabled busy ] [ text "Export allowed settings to a private file" ]
                 ]
-                [ text "Join voice in this conversation" ]
-            , button
-                [ Html.Attributes.attribute "type" "button"
-                , Html.Attributes.attribute "data-onyx-media-capture" "video"
-                , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
-                , Html.Attributes.disabled (busy || activeTarget == Nothing)
+            ]
+        , Html.details [ class "runtime-services-group" ]
+            [ Html.summary [] [ text "Updates, notifications & media" ]
+            , div [ class "runtime-services-actions" ]
+                [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.RegisterWorker), Html.Attributes.disabled busy ] [ text "Check for updates" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.InspectPush), Html.Attributes.disabled busy ] [ text "Check notifications" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.PushReconcile), Html.Attributes.disabled busy ] [ text "Reconcile notification registration" ]
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.PushDisable), Html.Attributes.disabled busy ] [ text "Disable notifications" ]
+                , if mediaActive then
+                    button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.MediaLeave activeTarget)), Html.Attributes.disabled busy ] [ text "Leave voice or video" ]
+                  else
+                    text ""
+                , if mediaActive then
+                    button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.MediaMute (not muted))), Html.Attributes.disabled busy ] [ text (if muted then "Unmute microphone" else "Mute microphone") ]
+                  else
+                    text ""
+                , if mediaActive then
+                    button [ onClick App.CallToggleDeafen, Html.Attributes.disabled busy ] [ text (if deafened then "Undeafen audio" else "Deafen audio") ]
+                  else
+                    text ""
+                , button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ReconnectMedia), Html.Attributes.disabled busy ] [ text "Reconnect to enable voice when available" ]
+                , button
+                    [ Html.Attributes.attribute "type" "button"
+                    , Html.Attributes.attribute "data-onyx-media-capture" "voice"
+                    , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
+                    , Html.Attributes.disabled (busy || activeTarget == Nothing)
+                    ]
+                    [ text "Join voice in this conversation" ]
+                , button
+                    [ Html.Attributes.attribute "type" "button"
+                    , Html.Attributes.attribute "data-onyx-media-capture" "video"
+                    , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
+                    , Html.Attributes.disabled (busy || activeTarget == Nothing)
+                    ]
+                    [ text "Join video in this conversation" ]
+                , button
+                    [ Html.Attributes.attribute "type" "button"
+                    , Html.Attributes.attribute "data-onyx-media-capture" "camera-preview"
+                    , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
+                    , Html.Attributes.disabled (busy || activeTarget == Nothing)
+                    ]
+                    [ text "Preview camera privately" ]
+                , button
+                    [ Html.Attributes.attribute "type" "button"
+                    , Html.Attributes.attribute "data-onyx-media-capture" "screen"
+                    , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
+                    , Html.Attributes.disabled (busy || activeTarget == Nothing)
+                    ]
+                    [ text "Share screen in this conversation" ]
                 ]
-                [ text "Join video in this conversation" ]
-            , button
-                [ Html.Attributes.attribute "type" "button"
-                , Html.Attributes.attribute "data-onyx-media-capture" "camera-preview"
-                , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
-                , Html.Attributes.disabled (busy || activeTarget == Nothing)
-                ]
-                [ text "Preview camera privately" ]
-            , button
-                [ Html.Attributes.attribute "type" "button"
-                , Html.Attributes.attribute "data-onyx-media-capture" "screen"
-                , Html.Attributes.attribute "data-onyx-media-conversation" (Maybe.withDefault "" activeTarget)
-                , Html.Attributes.disabled (busy || activeTarget == Nothing)
-                ]
-                [ text "Share screen in this conversation" ]
             ]
         , case result of
             Nothing -> p [ Html.Attributes.attribute "aria-live" "polite" ] [ text (if busy then "Request pending…" else "No local service request is pending.") ]

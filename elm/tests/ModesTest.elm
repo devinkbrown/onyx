@@ -47,6 +47,24 @@ suite =
                         [ \_ -> Expect.equal (Just '*') (Dict.get 'Y' defaultModeToPrefix)
                         , \_ -> Expect.equal (Just 'o') (Dict.get '@' defaultPrefixToMode)
                         , \_ -> Expect.equal (Just 'v') (Dict.get '+' defaultPrefixToMode)
+                        , \_ -> Expect.equal (Just '!') (lookupModexName "FOUNDER" |> Maybe.andThen .statusPrefix)
+                        ]
+                        ()
+            , test "formatModeLines enforces ISUPPORT MODES limit" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            Expect.equal
+                                [ "MODE #room +s", "MODE #room +i" ]
+                                (formatModeLines groups prefixModes 1 "#room" "+si" [])
+                        , \_ ->
+                            Expect.equal
+                                [ "MODE #room +o alice", "MODE #room -v bob" ]
+                                (formatModeLines groups prefixModes 1 "#room" "+o-v" [ "alice", "bob" ])
+                        , \_ ->
+                            Expect.equal
+                                [ "MODE #room +si" ]
+                                (formatModeLines groups prefixModes 4 "#room" "+si" [])
                         ]
                         ()
             ]

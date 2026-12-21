@@ -2,7 +2,7 @@
 /* Build replaces this token with the shell reference and exact runtime metadata. */
 const BUILD_ENVELOPE = __ONYX_SW_BUILD_CONFIG__;
 const BUILD_CONFIG = BUILD_ENVELOPE?.buildCompatibility ? {
-  schemaVersion: 1, storageSchemaVersion: 5, ...BUILD_ENVELOPE.buildCompatibility,
+  schemaVersion: 1, storageSchemaVersion: 6, ...BUILD_ENVELOPE.buildCompatibility,
 } : null;
 const SCHEMA = 1;
 const CACHE_PREFIX = 'onyx-elm-shell:';
@@ -22,7 +22,7 @@ const SHELL_CONTENT_TYPES = Object.freeze({
 });
 const clientStates = new Map();
 const jobs = new Map();
-const STORAGE_SCHEMAS = Object.freeze({ vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 });
+const STORAGE_SCHEMAS = Object.freeze({ vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 });
 
 function validStorageSchemas(value) {
   return exactKeys(value, ['vault', 'privateCrypto', 'platform', 'tabIntents', 'localWorkspaces'])
@@ -33,7 +33,7 @@ function validStorageSchemas(value) {
 
 function validConfig(value) {
   if (!exactKeys(value, ['schemaVersion', 'storageSchemaVersion', 'buildId', 'protocolVersion', 'storageSchemas', 'shellAssets', 'publicNavigationPaths'])
-    || value.schemaVersion !== SCHEMA || value.storageSchemaVersion !== 5 || typeof value.buildId !== 'string' || !value.buildId || value.buildId.length > 128
+    || value.schemaVersion !== SCHEMA || value.storageSchemaVersion !== 6 || typeof value.buildId !== 'string' || !value.buildId || value.buildId.length > 128
     || value.protocolVersion !== 1 || !validStorageSchemas(value.storageSchemas) || !Array.isArray(value.shellAssets)
     || !Array.isArray(value.publicNavigationPaths)) return false;
   for (const asset of value.shellAssets) {
@@ -55,7 +55,7 @@ function validBuildEnvelope(value) {
   return exactKeys(value, ['shellRef', 'buildCompatibility']) && typeof value.shellRef === 'string'
     && /^[a-f0-9]{64}$/u.test(value.shellRef)
     && exactKeys(value.buildCompatibility, ['buildId', 'protocolVersion', 'storageSchemas', 'shellAssets', 'publicNavigationPaths'])
-    && validConfig({ schemaVersion: 1, storageSchemaVersion: 5, ...value.buildCompatibility });
+    && validConfig({ schemaVersion: 1, storageSchemaVersion: 6, ...value.buildCompatibility });
 }
 
 function exactKeys(value, keys) {
@@ -230,16 +230,21 @@ self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     if (!validBuildEnvelope(BUILD_ENVELOPE) || !validConfig(BUILD_CONFIG)) throw new Error('Invalid build shell manifest');
     const cache = await caches.open(CACHE_NAME);
-    for (const asset of BUILD_CONFIG.shellAssets) {
-      const url = new URL(asset.path, self.location.origin);
-      if (url.origin !== self.location.origin || url.search || url.hash) throw new Error('Invalid shell asset URL');
-      const response = await fetch(url.href, { cache: 'no-store', credentials: 'same-origin' });
-      if (!response.ok || response.type === 'opaque') throw new Error(`Shell asset unavailable: ${asset.path}`);
-      const bytes = await response.clone().arrayBuffer();
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-      if (hex !== asset.sha256.toLowerCase()) throw new Error(`Shell asset hash mismatch: ${asset.path}`);
-      await cache.put(url.href, response);
+    const assets = [...BUILD_CONFIG.shellAssets];
+    const concurrency = 6;
+    for (let offset = 0; offset < assets.length; offset += concurrency) {
+      const batch = assets.slice(offset, offset + concurrency);
+      await Promise.all(batch.map(async (asset) => {
+        const url = new URL(asset.path, self.location.origin);
+        if (url.origin !== self.location.origin || url.search || url.hash) throw new Error('Invalid shell asset URL');
+        const response = await fetch(url.href, { cache: 'no-store', credentials: 'same-origin' });
+        if (!response.ok || response.type === 'opaque') throw new Error(`Shell asset unavailable: ${asset.path}`);
+        const bytes = await response.clone().arrayBuffer();
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+        if (hex !== asset.sha256.toLowerCase()) throw new Error(`Shell asset hash mismatch: ${asset.path}`);
+        await cache.put(url.href, response);
+      }));
     }
     const metadataUrl = new URL('/runtime-build.json', self.location.origin);
     const metadataResponse = await fetch(metadataUrl.href, { cache: 'no-store', credentials: 'same-origin' });

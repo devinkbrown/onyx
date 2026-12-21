@@ -129,6 +129,13 @@ suite =
                         , { property = "og:type", content = "website" }
                         ]
                         (inviteOgMeta (cardOf [ ( "join", "#general" ) ]))
+            , test "an invite preserves literal percent sequences and rejects Unicode spaces" <|
+                \_ ->
+                    let
+                        room =
+                            parseQueryParams "join=%23work%2541" |> Dict.get "join" |> parseJoinParam
+                    in
+                    Expect.equal ( Just "#work%41", Nothing ) ( room, parseJoinParam (Just "#two\u{205F}words") )
             , test "encoded channel and epoch-seconds moment canonicalise" <|
                 \_ ->
                     let

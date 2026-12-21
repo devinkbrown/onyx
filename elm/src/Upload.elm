@@ -1252,11 +1252,8 @@ buildUploadEndpoint maybeMediaUrl =
                                     Nothing ->
                                         Err "Media upload URL is invalid."
 
-                            else if String.endsWith "/upload" normalized then
-                                Ok normalized
-
                             else
-                                Ok (normalized ++ "/upload")
+                                Err "Media upload URL must include ://."
 
                         Nothing ->
                             if not (String.startsWith "/" normalized) then

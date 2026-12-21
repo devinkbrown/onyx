@@ -14,9 +14,14 @@ import { SHELL_HEADER_CSP } from './shell-csp.mjs';
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
@@ -72,11 +77,22 @@ export function createDirServer(root) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const ROOT = process.argv[2];
-  const PORT = Number(process.argv[3] ?? '8080');
+  const args = process.argv.slice(2);
+  let ROOT = null;
+  let PORT = 8080;
+  let HOST = '127.0.0.1';
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--port' && args[i + 1]) { PORT = Number(args[i + 1]); i += 1; }
+    else if (arg === '--host') {
+      if (args[i + 1] && !args[i + 1].startsWith('--')) { HOST = args[i + 1]; i += 1; }
+      else HOST = '0.0.0.0';
+    } else if (!ROOT) ROOT = arg;
+    else PORT = Number(arg);
+  }
   if (!ROOT || !Number.isFinite(PORT)) {
-    console.error('FAIL: usage: node tools/serve-dir.mjs <rootDir> <port>');
+    console.error('FAIL: usage: node tools/serve-dir.mjs <rootDir> <port> [--port N] [--host H]');
     process.exit(1);
   }
-  createDirServer(ROOT).listen(PORT, '127.0.0.1', () => console.log(`serving ${ROOT} at http://127.0.0.1:${PORT}/`));
+  createDirServer(ROOT).listen(PORT, HOST, () => console.log(`serving ${ROOT} at http://${HOST}:${PORT}/`));
 }

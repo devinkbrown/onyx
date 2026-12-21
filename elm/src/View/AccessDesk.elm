@@ -2,7 +2,7 @@ module View.AccessDesk exposing (view)
 
 import AccessDesk
 import App exposing (Model, Msg(..))
-import Html exposing (Html, button, code, div, h4, input, label, li, option, p, section, select, text, ul)
+import Html exposing (Html, button, code, div, h3, input, label, li, option, p, section, select, text, ul)
 import Html.Attributes exposing (attribute, class, disabled, for, id, selected, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Ircx
@@ -47,7 +47,7 @@ view model room =
         in
         section [ class "onyx-room-access", attribute "aria-label" "Room access rules" ]
             [ div [ class "onyx-room-access-head" ]
-                [ h4 [] [ text "Access rules" ]
+                [ h3 [] [ text "Access rules" ]
                 , button [ type_ "button", id "room-access-refresh", class "onyx-steward-btn", disabled waiting, onClick (action AccessDesk.Refresh) ]
                     [ text
                         (if desk.loaded then

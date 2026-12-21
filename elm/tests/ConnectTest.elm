@@ -163,6 +163,13 @@ guestPath =
                         update ConnectGateSubmit (withGate (\g -> { g | room = "lounge" }) armed)
                 in
                 Expect.equal ( [ "JOIN #lounge" ], Just "#lounge", Nothing ) ( lines out, next.pendingDeepLinkJoin, next.connectGate )
+        , test "room text is literal, even when it looks like a URL escape" <|
+            \_ ->
+                let
+                    ( _, out ) =
+                        update ConnectGateSubmit (withGate (\g -> { g | room = "#work%41" }) armed)
+                in
+                Expect.equal [ "JOIN #work%41" ] (lines out)
         , test "a confirmed rename then joins the chosen room" <|
             \_ ->
                 let

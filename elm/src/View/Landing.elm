@@ -1,4 +1,4 @@
-module View.Landing exposing (landing, reference)
+module View.Landing exposing (heading, landing, reference)
 
 import App exposing (Model, Msg)
 import Community
@@ -16,77 +16,90 @@ serverUrl =
     "https://github.com/devinkbrown/onyx-server"
 
 
-shot : { name : String, w : Int, h : Int, label : String, eager : Bool } -> Html msg
-shot cfg =
+type Screenshot
+    = Preview
+    | Desktop
+    | Phone String
+
+
+shot : Screenshot -> String -> Html msg
+shot screen description =
     let
-        base =
-            "/marketing/" ++ cfg.name
+        set fileName ext =
+            "/marketing/" ++ fileName ++ "-1x." ++ ext ++ " 1x, /marketing/" ++ fileName ++ "-2x." ++ ext ++ " 2x"
 
-        set ext =
-            base ++ "-1x." ++ ext ++ " 1x, " ++ base ++ "-2x." ++ ext ++ " 2x"
-    in
-    Html.node "picture"
-        []
-        [ Html.node "source" [ attribute "type" "image/webp", attribute "srcset" (set "webp") ] []
-        , Html.img
-            [ class "site-shot-img"
-            , src (base ++ "-1x.jpg")
-            , attribute "srcset" (set "jpg")
-            , width cfg.w
-            , height cfg.h
-            , alt cfg.label
-            , attribute "decoding" "async"
-            , attribute "loading"
-                (if cfg.eager then
-                    "eager"
+        ( name, w, h ) =
+            case screen of
+                Phone file ->
+                    ( file, 390, 844 )
 
-                 else
-                    "lazy"
-                )
+                _ ->
+                    ( "room-desktop", 1280, 800 )
+
+        phone =
+            Html.node "source"
+                [ attribute "media" "(max-width: 36rem)"
+                , attribute "srcset" (set "room-phone" "webp")
+                , attribute "type" "image/webp"
+                , width 390
+                , height 844
+                ]
+                []
+
+        sources =
+            [ Html.node "source" [ attribute "type" "image/webp", attribute "srcset" (set name "webp") ] []
+            , Html.img
+                [ class "site-shot-img"
+                , src ("/marketing/" ++ name ++ "-1x.jpg")
+                , attribute "srcset" (set name "jpg")
+                , width w
+                , height h
+                , alt description
+                , attribute "decoding" "async"
+                , attribute "loading" (if screen == Preview then "eager" else "lazy")
+                ]
+                []
             ]
-            []
-        ]
+    in
+    Html.node "picture" [] (if screen == Preview then phone :: sources else sources)
+
+
+heading : String
+heading =
+    "Chat in " ++ Community.mainRoom
 
 
 landing : Model -> Html Msg
 landing model =
     div [ class "site-landing community-landing" ]
         [ PublicFrame.skipLink "site-main"
-        , PublicFrame.masthead (Just model.navMenuOpen) "/"
+        , PublicFrame.masthead model "/"
         , main_ [ id "site-main", class "site-landing-main community-main", tabindex -1, attribute "aria-label" "Onyx home" ]
             [ section [ class "community-hero", attribute "aria-labelledby" "community-hero-heading" ]
                 [ div [ class "community-hero-copy" ]
-                    [ p [ class "community-kicker" ] [ text (Community.mainRoom ++ " / Main room") ]
-                    , h1 [ id "community-hero-heading" ] [ text "Find your people on Onyx." ]
+                    [ h1 [ id "community-hero-heading" ] [ text heading ]
                     , p [ class "community-lede" ] [ text Community.mainRoomDescription ]
                     , div [ class "site-cta community-actions" ]
                         [ a [ class "site-cta-primary", href (Community.inviteHref Community.mainRoom) ] [ text "Join as a guest" ]
                         , a [ class "site-cta-secondary", href "/community/" ] [ text "Explore rooms" ]
                         ]
-                    , a [ class "community-return", href "/app/" ] [ text "Already part of Onyx? Open the app" ]
                     ]
                 , Html.figure [ class "community-product" ]
-                    [ shot { name = "room-desktop", w = 1280, h = 800, label = "An example of #root in the Onyx desktop client, with room messages and a member list.", eager = True }
-                    , Html.figcaption [] [ text "The Onyx client · example conversation" ]
+                    [ shot Preview ("People arranging a voice call in " ++ Community.mainRoom ++ ".")
+                    , Html.figcaption [] [ text "Example conversation" ]
                     ]
-                ]
-            , section [ class "community-links", attribute "aria-label" "Get to know Onyx" ]
-                [ a [ href "/guides/" ] [ strong [] [ text "Get started" ], span [] [ text "Find your way around rooms, messages, and calls." ] ]
-                , a [ href "/guidelines/" ] [ strong [] [ text "House rules" ], span [] [ text "See how people are expected to treat each other here." ] ]
-                , a [ href "/reference/" ] [ strong [] [ text "Technical reference" ], span [] [ text "Explore the protocols that connect clients to Onyx Server." ] ]
                 ]
             ]
         , PublicFrame.footer "/" "Explore Onyx"
         ]
 
 
-{-| The landing surface — spec sheet. -}
 reference : Model -> Html Msg
 reference model =
     div [ class "site-landing site-sheet" ]
         [ PublicFrame.skipLink "site-main"
-        , PublicFrame.masthead (Just model.navMenuOpen) "/reference/"
-        , main_ [ id "site-main", class "site-landing-main site-sheet-main", tabindex -1, attribute "aria-label" "Onyx home" ]
+        , PublicFrame.masthead model "/reference/"
+        , main_ [ id "site-main", class "site-landing-main site-sheet-main", tabindex -1, attribute "aria-label" "Technical reference" ]
             [ specHeader
             , identityStrip
             , surfaceIndex
@@ -288,7 +301,7 @@ meshSection =
                 [ div [ class "site-device-bar", attribute "aria-hidden" "true" ]
                     [ span [] [], span [] [], span [] [], span [ class "site-device-url" ] [ text "eshmaki.me/app" ] ]
                 , div [ class "site-device-screen" ]
-                    [ shot { name = "room-desktop", w = 1280, h = 800, label = "The Onyx app on a computer: a room with messages, the room list, and members.", eager = False } ]
+                    [ shot Desktop "The Onyx app on a computer: a room with messages, the room list, and members." ]
                 ]
             ]
         ]
@@ -318,9 +331,9 @@ appShotsSection =
         [ h2 [ id "shots-heading", class "site-sheet-h2" ] [ text "7 — The app" ]
         , p [ class "site-sheet-p" ] [ text "The same client on a phone: room, encrypted DM, and inbox." ]
         , div [ class "site-sheet-shot-row" ]
-            [ div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot { name = "room-phone", w = 390, h = 844, label = "Onyx room on phone.", eager = False } ] ] ]
-            , div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot { name = "dm-phone", w = 390, h = 844, label = "Encrypted DM.", eager = False } ] ] ]
-            , div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot { name = "inbox-phone", w = 390, h = 844, label = "Inbox.", eager = False } ] ] ]
+            [ div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot (Phone "room-phone") "Onyx room on phone." ] ] ]
+            , div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot (Phone "dm-phone") "Encrypted DM." ] ] ]
+            , div [ class "site-sheet-shot-cell" ] [ div [ class "site-device site-device--phone" ] [ div [ class "site-device-screen" ] [ shot (Phone "inbox-phone") "Inbox." ] ] ]
             ]
         ]
 

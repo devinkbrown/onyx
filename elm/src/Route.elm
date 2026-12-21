@@ -4,14 +4,7 @@ module Route exposing
     , toPath
     )
 
-{-| Application routes — Elm port of the `@solidjs/router` table in
-`src/index.tsx` (`/`, `/about`, `/app`, `/appearance`, `/stats`,
-`/status`, `/roadmap`, `/invite`, `/guides`, `/community`, `/privacy`,
-`/guidelines`, `/contact`, `/accessibility`, `/glossary`, `/integrations`,
-`/agents`).
-
-Kept in sync with `ROUTE_ENTRYPOINTS` in
-`tools/materialize-route-entrypoints.mjs` the same way the TS table is.
+{-| Keep public routes in sync with ELM_ROUTE_ENTRYPOINTS in tools/materialize-elm-routes.mjs.
 -}
 
 import Url exposing (Url)

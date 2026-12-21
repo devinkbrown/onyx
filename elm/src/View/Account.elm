@@ -79,12 +79,12 @@ accountPanel model =
                             , deviceKeysSection model
                             , personasSection model
                             , if model.runtimeOwnerStamp /= Nothing then
-                                privateManagementSection "Email address" "Enter the new address and current password in a private form. Server acceptance does not verify ownership of the new address."
+                                privateManagementSection "acct-email-title" "Email address" "Enter the new address and current password in a private form. Server acceptance does not verify ownership of the new address."
                                     [ ( "account-email", "account-email", "Change email address" ) ]
                               else
                                 emailSection model
                             , if model.runtimeOwnerStamp /= Nothing then
-                                privateManagementSection "Password and account" "Passwords stay in a private browser form. A successful password change does not automatically sign this connection in again."
+                                privateManagementSection "acct-password-title" "Password and account" "Passwords stay in a private browser form. A successful password change does not automatically sign this connection in again."
                                     [ ( "account-password", "account-password", "Change password" ), ( "account-drop", "account-drop", "Delete this account" ) ]
                               else
                                 passwordSection model
@@ -160,9 +160,9 @@ privateAccountStatusView model =
                     ]
 
 
-privateManagementSection : String -> String -> List ( String, String, String ) -> Html Msg
-privateManagementSection title description forms =
-    section [ class "onyx-account-section", attribute "role" "group" ]
+privateManagementSection : String -> String -> String -> List ( String, String, String ) -> Html Msg
+privateManagementSection sectionId title description forms =
+    section [ class "onyx-account-section", id sectionId, tabindex -1, attribute "role" "group" ]
         [ h3 [ class "onyx-account-section__title" ] [ text title ]
         , p [ class "onyx-account-hint" ] [ text description ]
         , div [ class "onyx-account-actions" ]
@@ -1193,7 +1193,7 @@ personasSection model =
     section [ class "onyx-account-section", id "acct-personas-title", tabindex -1 ]
         ([ h3 [ class "onyx-account-section__title" ] [ text "Personas" ]
          , p [ class "onyx-account-hint" ]
-            [ text "Your Guise wardrobe — change the host others see, instantly and mid-session." ]
+            [ text "Host personas — change the host others see, instantly and mid-session." ]
          ]
             ++ personaRows model
             ++ personaOffers model

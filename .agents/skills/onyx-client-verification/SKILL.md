@@ -28,7 +28,7 @@ pnpm exec vitest run --config elm/vitest.runtime.config.ts elm/runtime/<file>.te
 ```
 
 ## UI / connected behavior
-- Playwright mock suite `pnpm test:e2e:elm` and the 628-check audit `pnpm test:e2e:elm:audit` (Chromium desktop/light/reduced-motion + iPhone 13/13-light/SE emulation; opt-in Firefox via `ONYX_FIREFOX_EXECUTABLE`). `pnpm test:e2e` is a broken Vite leftover.
+- Playwright mock suite `pnpm test:e2e:elm` and the UI audit `pnpm test:e2e:elm:audit` (Chromium desktop/light/reduced-motion + iPhone 13/13-light/SE emulation; opt-in Firefox via `ONYX_FIREFOX_EXECUTABLE`).
 - Connected behavior: local-server labs (`node elm/tools/lab/run.mjs … --suite foundation|sessions|history|group`). Never test against production servers.
 - Mock and emulation results are not real-device (Safari/iOS/Android) evidence.
 - Prefer `onyx-e2e` agent for critical flows (connect/join, DM/E2EE, media, search).

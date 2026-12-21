@@ -15,7 +15,7 @@ export type PendingNotificationRoute = PendingNotificationRouteBase & (
 );
 export type BrowserPlatform = ReturnType<typeof createBrowserPlatform>;
 
-const STORAGE_SCHEMAS = Object.freeze({ vault: 5 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const });
+const STORAGE_SCHEMAS = Object.freeze({ vault: 6 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const });
 const CONTROL = /[\u0000-\u001f\u007f]/u;
 const HEX_REF = /^[a-f0-9]{64}$/u;
 const UUID_REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -35,7 +35,7 @@ function normalizeCompatibility(value: unknown): BuildCompatibility | null {
   if (!exactKeys(value, COMPATIBILITY_KEYS) || typeof value.buildId !== 'string' || !/^[a-f0-9]{32}$/u.test(value.buildId)
     || value.protocolVersion !== 1 || !exactKeys(value.storageSchemas, Object.keys(STORAGE_SCHEMAS))) return null;
   const schemas = value.storageSchemas;
-  if (schemas.vault !== 5 || schemas.privateCrypto !== 2 || schemas.platform !== 1 || schemas.tabIntents !== 1 || schemas.localWorkspaces !== 1
+  if (schemas.vault !== 6 || schemas.privateCrypto !== 2 || schemas.platform !== 1 || schemas.tabIntents !== 1 || schemas.localWorkspaces !== 1
     || !Array.isArray(value.shellAssets) || value.shellAssets.length < 1 || value.shellAssets.length > 256
     || !Array.isArray(value.publicNavigationPaths) || value.publicNavigationPaths.length < 1 || value.publicNavigationPaths.length > 256) return null;
   const assets: Array<{ path: string; sha256: string }> = [];

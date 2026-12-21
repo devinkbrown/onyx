@@ -72,22 +72,30 @@ describe('Cadence private Event Spine adapter', () => {
     const sentBeforeEngineRoster = sentLines.length;
     expect(engineClient!.sendRaw('MEDIA', 'ROSTER', '#room')).toBe(false);
     expect(sentLines).toHaveLength(sentBeforeEngineRoster);
-    const observed: Array<{ readonly family: string | undefined; readonly verb: string | undefined; readonly room: string | undefined; readonly detailLength: number }> = [];
+    const observed: Array<{ readonly family: string | undefined; readonly verb: string | undefined; readonly room: string | undefined; readonly detail: readonly string[] }> = [];
     engineClient!.extraMessageHandlers.add(message => observed.push({
-      family: message.params[1], verb: message.params[2], room: message.params[3], detailLength: message.params[4]?.length ?? 0,
+      family: message.params[1], verb: message.params[2], room: message.params[3], detail: message.params.slice(4),
     }));
 
     socketListeners.get('message')?.({ data: '@time=2026-11-04T00:00:00Z :irc.example EVENT alice MEDIA MACKEY #room a2V5' });
     socketListeners.get('message')?.({ data: '@time=2026-11-04T00:00:01Z :irc.example EVENT alice MEDIA RECORD #room started' });
+    socketListeners.get('message')?.({ data: '@time=2026-11-04T00:00:02Z :irc.example EVENT alice MEDIA JOIN #room bob voice' });
+    socketListeners.get('message')?.({ data: '@time=2026-11-04T00:00:03Z :irc.example EVENT alice MEDIA E2EE-GROUPKEY #room att1 alice att2 2 :d3JhcA==' });
     // An unknown command is not reinterpreted as a media Event Spine event.
     socketListeners.get('message')?.({ data: ':irc.example FOO MEDIA #room' });
 
     expect(observed).toEqual([
-      { family: 'MEDIA', verb: 'MACKEY', room: '#room', detailLength: 4 },
-      { family: 'MEDIA', verb: 'RECORD', room: '#room', detailLength: 7 },
+      { family: 'MEDIA', verb: 'MACKEY', room: '#room', detail: ['a2V5'] },
+      { family: 'MEDIA', verb: 'RECORD', room: '#room', detail: ['started'] },
+      { family: 'MEDIA', verb: 'JOIN', room: '#room', detail: ['bob', 'voice'] },
+      { family: 'MEDIA', verb: 'E2EE-GROUPKEY', room: '#room', detail: ['att1', 'alice', 'att2', '2', 'd3JhcA=='] },
     ]);
     expect(privateRecordStatuses).toEqual(['started']);
-    expect(publicLines).toEqual([':irc.example FOO MEDIA #room']);
+    expect(publicLines).toEqual([
+      '@time=2026-11-04T00:00:02Z :irc.example EVENT alice MEDIA JOIN #room bob voice',
+      '@time=2026-11-04T00:00:03Z :irc.example EVENT alice MEDIA E2EE-GROUPKEY #room att1 alice att2 2 :d3JhcA==',
+      ':irc.example FOO MEDIA #room',
+    ]);
     mediaAdapter.dispose();
     transport.dispose();
   });

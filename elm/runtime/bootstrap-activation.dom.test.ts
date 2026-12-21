@@ -97,7 +97,7 @@ describe('runtime worker activation barrier', () => {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker } });
     Object.defineProperty(globalThis, 'MessageChannel', { configurable: true, value: PairMessageChannel });
     const buildCompatibility = { buildId: 'a'.repeat(32), protocolVersion: 1 as const,
-      storageSchemas: { vault: 5 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
+      storageSchemas: { vault: 6 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
       shellAssets: [{ path: '/app/', sha256: 'a'.repeat(64) }], publicNavigationPaths: ['/app/'] };
     const browserPlatform = {
       serviceWorker: serviceWorker as unknown as ServiceWorkerContainer,
@@ -128,7 +128,7 @@ describe('runtime worker activation barrier', () => {
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker } });
     Object.defineProperty(globalThis, 'MessageChannel', { configurable: true, value: PairMessageChannel });
     const buildCompatibility = { buildId: 'b'.repeat(32), protocolVersion: 1 as const,
-      storageSchemas: { vault: 5 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
+      storageSchemas: { vault: 6 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
       shellAssets: [{ path: '/app/', sha256: 'a'.repeat(64) }], publicNavigationPaths: ['/app/'] };
     let frozen = false;
     const browserPlatform = {

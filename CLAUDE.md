@@ -109,7 +109,7 @@ pnpm test:elm-runtime
 (cd elm && elm make src/Main.elm --output /dev/null && elm-test)
 node --test elm/*.smoke.mjs
 pnpm test:e2e:elm            # Chromium, mock socket
-pnpm test:e2e:elm:audit      # 628 checks: Chromium, light, reduced motion, iPhone 13/13-light/SE
+pnpm test:e2e:elm:audit      # Chromium, light, reduced motion, iPhone 13/13-light/SE
 bash tools/deploy-controller.test.sh   # when deploy.sh changes
 ```
 
@@ -132,7 +132,7 @@ mid-change; record results as functional, not accepted.
 ## Deploy and live verification
 
 ```bash
-./deploy.sh                                  # ONYX_CLIENT=elm by default
+./deploy.sh
 node tools/verify-live-shell.mjs https://eshmaki.me
 ```
 

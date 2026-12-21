@@ -56,29 +56,27 @@ function wire(socket) {
     else if (cmd === 'CAP' && rest[0] === 'END') {
       send(`:onyx.test 001 ${nick} :Welcome to Onyx`,
         `:onyx.test 005 ${nick} CASEMAPPING=rfc1459 CHANTYPES=#& PREFIX=(qaohv)~&@%+ NETWORK=Onyx :are supported`,
-        // Signed in, so account-only controls (the room call button) render live.
-        `:onyx.test 900 ${nick} ${nick}!u@onyx.test ${nick} :You are now logged in as ${nick}`,
-        `:${nick}!u@onyx.test JOIN #lounge`, `:${nick}!u@onyx.test JOIN #game-night`, `:${nick}!u@onyx.test JOIN #photography`,
+        `:${nick}!u@onyx.test JOIN #root`, `:${nick}!u@onyx.test JOIN #game-night`, `:${nick}!u@onyx.test JOIN #photography`,
         `@time=${at(18, 2)} :nova!n@onyx.test PRIVMSG ${nick} :are you coming to the call tonight?`,
-        `@time=${at(18, 3)} :nova!n@onyx.test PRIVMSG ${nick} :theo's starting it in #lounge at 9`,
+        `@time=${at(18, 3)} :nova!n@onyx.test PRIVMSG ${nick} :theo's starting it in #root at 9`,
         `@time=${at(18, 4)} :nova!n@onyx.test PRIVMSG ${nick} :I saved you a spot — bring the playlist 🎧`,
         `@time=${at(18, 6)} :nova!n@onyx.test PRIVMSG ${nick} :see you there ✨`);
     } else if (cmd === 'NAMES') {
       const room = rest[0];
-      const topic = room === '#lounge' ? 'Say hi, stay a while · voice call Fridays at 9' : room === '#game-night' ? 'Fridays at 9 — bring snacks' : 'Share a shot a day';
+      const topic = room === '#root' ? 'Say hello or ask a question' : room === '#game-night' ? 'Fridays at 9 — bring snacks' : 'Share a shot a day';
       send(`:onyx.test 332 ${nick} ${room} :${topic}`,
         `:onyx.test 353 ${nick} = ${room} :${nick} ${MEMBERS.join(' ')}`, `:onyx.test 366 ${nick} ${room} :End of names`);
-      if (room === '#lounge') send(
-        `@time=${at(17, 41)} :mara!m@onyx.test PRIVMSG ${room} :Morning everyone! Coffee's on ☕`,
-        `@time=${at(17, 43)} :jun!j@onyx.test PRIVMSG ${room} :Morning. Did anyone finish the book for Sunday?`,
-        `@time=${at(17, 44)} :iris!i@onyx.test PRIVMSG ${room} :Two chapters left. No spoilers please 🙏`,
-        `@time=${at(17, 52)} :theo!t@onyx.test PRIVMSG ${room} :I'm starting a voice call at 9 — same room as last week`,
-        `@time=${at(17, 53)} :sol!s@onyx.test PRIVMSG ${room} :I'm in. I'll bring the playlist`,
-        `@time=${at(17, 55)} :lena!l@onyx.test PRIVMSG ${room} :Count me in too`,
-        `@time=${at(18, 1)} :mara!m@onyx.test PRIVMSG ${room} :Perfect. See you all at 9!`);
+      if (room === '#root') send(
+        `@time=${at(17, 41)} :mara!m@onyx.test PRIVMSG ${room} :hi, first time here`,
+        `@time=${at(17, 43)} :jun!j@onyx.test PRIVMSG ${room} :hey mara, welcome in`,
+        `@time=${at(17, 44)} :iris!i@onyx.test PRIVMSG ${room} :anyone up for a call later?`,
+        `@time=${at(17, 52)} :theo!t@onyx.test PRIVMSG ${room} :I can start one here at 9`,
+        `@time=${at(17, 53)} :sol!s@onyx.test PRIVMSG ${room} :works for me`,
+        `@time=${at(17, 55)} :lena!l@onyx.test PRIVMSG ${room} :do I need to download anything?`,
+        `@time=${at(18, 1)} :jun!j@onyx.test PRIVMSG ${room} :nope, just tap the phone icon`);
     } else if (cmd === 'LIST') {
-      send(`:onyx.test 321 ${nick} Channel :Users Name`, `:onyx.test 322 ${nick} #root 42 :The front door`,
-        `:onyx.test 322 ${nick} #lounge 18 :Say hi, stay a while`, `:onyx.test 323 ${nick} :End of /LIST`);
+      send(`:onyx.test 321 ${nick} Channel :Users Name`, `:onyx.test 322 ${nick} #root 11 :Say hello or ask a question`,
+        `:onyx.test 322 ${nick} #game-night 18 :Fridays at 9`, `:onyx.test 323 ${nick} :End of /LIST`);
     } else if (cmd === 'PING') send(`:onyx.test PONG onyx.test ${rest.join(' ')}`);
   });
 }
@@ -105,12 +103,12 @@ async function tidy(page) {
   await settle(page, 500);
 }
 const scenarios = {
-  'room-desktop': { vp: { width: 1280, height: 800 }, run: async p => { await shell(p); await openRoom(p, '#lounge'); } },
-  'room-phone': { vp: { width: 390, height: 844 }, run: async p => { await shell(p); await openRoom(p, '#lounge'); } },
+  'room-desktop': { vp: { width: 1280, height: 800 }, run: async p => { await shell(p); await openRoom(p, '#root'); } },
+  'room-phone': { vp: { width: 390, height: 844 }, run: async p => { await shell(p); await openRoom(p, '#root'); } },
   'dm-phone': { vp: { width: 390, height: 844 }, run: async p => {
     await shell(p); await clickVisible(p, ['[data-testid="nav-messages"]']); await clickVisible(p, ['#client-rooms button[title="nova"]']);
   } },
-  'inbox-phone': { vp: { width: 390, height: 844 }, run: async p => { await shell(p); await openRoom(p, '#lounge'); await clickVisible(p, ['[data-testid="inbox-bell"]']); } },
+  'inbox-phone': { vp: { width: 390, height: 844 }, run: async p => { await shell(p); await openRoom(p, '#root'); await clickVisible(p, ['[data-testid="inbox-bell"]']); } },
 };
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? '/usr/bin/chromium' });
 for (const [name, sc] of Object.entries(scenarios)) {

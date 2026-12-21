@@ -99,6 +99,8 @@ test("script and data hrefs are dropped without a click", () => {
     assert.equal(h.anchors.length, 0, "no anchor is created for a refused href");
     h.saveHandler({ href: "blob:https://eshmaki.me/6f1c", name: "clip.webm" });
     h.saveHandler({ href: "http://cdn.example.test/b.png", name: "b.png" });
+    assert.equal(h.anchors.length, 1, "cleartext http: downloads are rejected");
+    h.saveHandler({ href: "https://cdn.example.test/b.png", name: "b.png" });
     assert.equal(h.anchors.length, 2);
     assert.ok(h.anchors.every((a) => a.clicked));
   } finally {

@@ -15,12 +15,20 @@ for (const width of [320, 390, 768, 1440]) {
       const geometry = await page.evaluate(() => ({
         width: innerWidth,
         document: document.documentElement.scrollWidth,
+        clipped: [...document.querySelectorAll('.site-sheet-section')]
+          .filter(section => section.scrollWidth > section.clientWidth + 1).map(section => section.id),
         overflow: [...document.querySelectorAll('main *')].filter(element => {
           const box = element.getBoundingClientRect();
           return box.width > 0 && box.right > innerWidth + 1;
         }).slice(0, 5).map(element => element.className),
       }));
+      expect(geometry.clipped, route).toEqual([]);
       expect(geometry.document, `${route}: ${geometry.overflow.join(', ')}`).toBeLessThanOrEqual(width);
+      if (route === '/') {
+        const preview = page.locator('.community-product img');
+        await expect.poll(() => preview.evaluate((image: HTMLImageElement) => image.currentSrc))
+          .toContain(width < 576 ? 'room-phone' : 'room-desktop');
+      }
       if (width === 390 && ['/', '/about/', '/invite/?join=%23root'].includes(route)) {
         await page.screenshot({ path: test.info().outputPath(`${route === '/' ? 'landing' : route.startsWith('/about') ? 'about' : 'invite'}.png`), fullPage: true });
       }
@@ -85,7 +93,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const page = await context.newPage();
     await page.goto('/');
     await expect(page.locator('#onyx-boot-splash')).toHaveCount(0);
-    for (const selector of ['.community-lede', '.community-kicker', '.community-return', '.community-links a', '.site-foot-links a', '.community-hero .site-cta-primary']) {
+    for (const selector of ['.community-lede', '.community-product figcaption', '.site-mast-open', '.site-cta-secondary', '.site-foot-links a', '.community-hero .site-cta-primary']) {
       const ratio = await page.locator(selector).first().evaluate(contrastOf);
       expect(ratio, selector).toBeGreaterThanOrEqual(4.5);
     }
@@ -161,7 +169,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     // In-app navigation is a pushState move: the tint follows the shell,
     // which matches the device scheme by default (Pearl tokens in the light).
     await page.goto('/');
-    await page.locator('.site-mast .site-mast-open').click();
+    await page.getByRole('contentinfo').getByRole('link', { name: 'Open Onyx' }).click();
     await expect(page).toHaveURL(/\/app\/$/);
     await expect.poll(async () => (await chrome()).tint).toBe(colorScheme === 'light' ? 'rgb(246, 243, 236)' : 'rgb(14, 21, 24)');
     await page.goBack();

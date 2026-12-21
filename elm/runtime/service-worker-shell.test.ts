@@ -11,7 +11,7 @@ const CACHE_NAME = `onyx-elm-shell:${BUILD_ID}`;
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const SHELL = { '/': '<!doctype html><title>root</title>', '/app/': '<!doctype html><title>app</title>', '/runtime.js': 'console.log("runtime")' } as const;
 const build = { shellRef: 'a'.repeat(64), buildCompatibility: { buildId: BUILD_ID, protocolVersion: 1,
-  storageSchemas: { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
+  storageSchemas: { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
   shellAssets: Object.entries(SHELL).map(([path, body]) => ({ path, sha256: sha(body) })), publicNavigationPaths: ['/', '/app/'] } };
 const SCHEMAS = build.buildCompatibility.storageSchemas;
 
@@ -65,11 +65,13 @@ async function makeWorker(options: { network?: Record<string, string>; clients?:
   };
   const clients = options.clients ?? [];
   let skipped = 0;
+  const notifications: { title: string; options: NotificationOptions }[] = [];
+  const opened: string[] = [];
   const self = {
     location: { origin: ORIGIN },
     addEventListener(name: string, listener: Handler) { handlers.set(name, listener); },
-    clients: { async matchAll() { return clients; }, async claim() {} },
-    registration: { async showNotification() {}, pushManager: { async getSubscription() { return null; } } },
+    clients: { async openWindow(url: string) { opened.push(url); }, async matchAll() { return clients; }, async claim() {} },
+    registration: { async showNotification(title: string, options: NotificationOptions) { notifications.push({ title, options }); }, pushManager: { async getSubscription() { return null; } } },
     async skipWaiting() { skipped += 1; },
   };
   const text = await readFile(fileURLToPath(new URL('../sw.js', import.meta.url)), 'utf8');
@@ -77,9 +79,9 @@ async function makeWorker(options: { network?: Record<string, string>; clients?:
     self, caches, fetch, crypto: globalThis.crypto, URL, TextEncoder, Response, Request, Date, setTimeout, clearTimeout,
     MessageChannel, indexedDB: undefined,
   });
-  const lifecycle = async (name: string) => {
+  const lifecycle = async (name: string, event: Record<string, unknown> = {}) => {
     let work: Promise<unknown> | undefined;
-    handlers.get(name)!({ waitUntil(value: Promise<unknown>) { work = value; } });
+    handlers.get(name)!({ ...event, waitUntil(value: Promise<unknown>) { work = value; } });
     await work;
   };
   const request = async (path: string, mode: RequestMode = 'no-cors') => {
@@ -95,7 +97,7 @@ async function makeWorker(options: { network?: Record<string, string>; clients?:
     await work;
     return replies;
   };
-  return { lifecycle, request, message, store, fetched, network, skipped: () => skipped };
+  return { lifecycle, notifications, opened, request, message, store, fetched, network, skipped: () => skipped };
 }
 
 async function installed(options: Parameters<typeof makeWorker>[0] = {}) {
@@ -106,6 +108,27 @@ async function installed(options: Parameters<typeof makeWorker>[0] = {}) {
 }
 
 describe('service worker shell integrity', () => {
+  it('ignores invalid push data and opens only the app for an unbound notification', async () => {
+    const worker = await installed();
+    const push = (payload: unknown) => worker.lifecycle('push', { data: { text: () => JSON.stringify(payload) } });
+    const dm = { type: 'dm', from: 'mara', text: 'private message' };
+    await push({ ...dm, text: 'x'.repeat(241) });
+    await push({ ...dm, url: '/other/' });
+    expect(worker.notifications).toEqual([]);
+
+    await push(dm);
+    expect(worker.notifications).toEqual([{
+      title: 'Onyx notification',
+      options: {
+        body: 'You have a new notification.',
+        tag: 'onyx:generic:dm',
+        data: { schemaVersion: 1, route: { schemaVersion: 1, kind: 'inbox' } },
+      },
+    }]);
+    await worker.lifecycle('notificationclick', { notification: { close() {}, data: worker.notifications[0]!.options.data } });
+    expect(worker.opened).toEqual([ORIGIN + '/app/']);
+  });
+
   it('re-verifies a cached shell asset and refetches when another same-origin script poisoned it', async () => {
     const worker = await installed();
     const cache = worker.store.get(CACHE_NAME)!;

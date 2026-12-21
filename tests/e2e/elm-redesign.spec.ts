@@ -29,7 +29,7 @@ test.describe('elm redesign', () => {
     await expect(hero.getByRole('link', { name: 'Explore rooms' })).toHaveAttribute('href', '/community/');
     const shot = hero.getByRole('img');
     await expect.poll(() => shot.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    await page.getByRole('main').getByRole('link', { name: /Technical reference/ }).click();
+    await page.getByRole('contentinfo').getByRole('link', { name: /Technical reference/ }).click();
     await expect(page).toHaveURL(/\/reference\/$/);
     await expect(page.getByText('2 — 179 command spellings')).toBeVisible();
   });

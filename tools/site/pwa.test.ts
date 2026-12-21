@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { ELM_ROUTE_ENTRYPOINTS } from '../materialize-elm-routes.mjs';
 
 type WebManifest = {
   description: string;
@@ -22,16 +23,12 @@ type WebManifest = {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const manifestPath = join(root, 'public', 'manifest.json');
-const serviceWorkerPath = join(root, 'public', 'sw.js');
 const deployScriptPath = join(root, 'deploy.sh');
 
 function loadManifest(): WebManifest {
   return JSON.parse(readFileSync(manifestPath, 'utf8')) as WebManifest;
 }
 
-// The root document the Elm site ships (tools/build-elm-site.mjs copies elm/index.html).
-// The per-route <head> metadata is owned by tools/materialize-route-entrypoints.mjs;
-// the retired Solid-era generator contracts (tools/build-site.mjs) were removed with it.
 let entryDocument = '';
 
 describe('PWA manifest', () => {
@@ -88,32 +85,10 @@ describe('PWA manifest', () => {
     }
   });
 
-  it('references notification icons that exist in public assets', () => {
-    const worker = readFileSync(serviceWorkerPath, 'utf8');
-    const notificationAssets = [...worker.matchAll(/(?:icon|badge):\s*'\/([^']+)'/g)]
-      .map((match) => match[1])
-      .filter((asset): asset is string => asset !== undefined);
-
-    expect(notificationAssets.length).toBeGreaterThan(0);
-    for (const asset of notificationAssets) {
-      expect(existsSync(join(root, 'public', asset))).toBe(true);
-    }
-  });
-
-  it('keeps the worker cache version contract aligned with deploy output', () => {
-    const placeholder = 'onyx-shell-__BUILD_VERSION__';
-    const worker = readFileSync(serviceWorkerPath, 'utf8');
-    const deploy = readFileSync(deployScriptPath, 'utf8');
-    const occurrences = worker.match(new RegExp(placeholder, 'g')) ?? [];
-
-    expect(occurrences).toHaveLength(1);
-    // deploy_main stamps with lowercase shell `version` (compose_version result).
-    expect(deploy).toContain('s/onyx-shell-__BUILD_VERSION__/onyx-shell-${version}/');
-    expect(deploy).toContain('grep -q "onyx-shell-${version}" dist/sw.js');
-
-    const stamped = worker.replace(placeholder, 'onyx-shell-20260716-test');
-    expect(stamped).not.toContain('__BUILD_VERSION__');
-    expect(stamped).toContain("const CACHE_NAME = 'onyx-shell-20260716-test';");
+  it('ships one worker with one build configuration', () => {
+    const worker = readFileSync(join(root, 'elm', 'sw.js'), 'utf8');
+    expect(worker.match(/__ONYX_SW_BUILD_CONFIG__/g)).toHaveLength(1);
+    expect(existsSync(join(root, 'public', 'sw.js'))).toBe(false);
   });
 
   it('fails closed before a missing community site can erase public routes', () => {
@@ -121,10 +96,7 @@ describe('PWA manifest', () => {
     // Pin deploy_main ordering: LANDING must exist before client build and live sync.
     const deployMain = deploy.indexOf('deploy_main() {');
     const landingGuard = deploy.indexOf('test -d "${LANDING}"', deployMain);
-    const clientBuild = deploy.indexOf(
-      'NODE_OPTIONS="--disable-warning=DEP0205" pnpm build',
-      deployMain,
-    );
+    const clientBuild = deploy.indexOf('build_elm_site || exit 1', deployMain);
     const liveSync = deploy.indexOf(
       'sync_live_with_rollback "${ROOT}/dist" "${live_out}" "${version}"',
       deployMain,
@@ -155,48 +127,33 @@ describe('PWA manifest', () => {
       .filter((line) => line.length > 0 && !line.startsWith('#'))
       .sort();
 
+    // The sibling site owns the onyxOS support path.
+    const routes = ELM_ROUTE_ENTRYPOINTS.map(({ route }) => route).filter(route => route !== 'onyxos');
     expect(blocklist).toEqual([
+      ...routes,
       '404.html',
-      'about',
-      'accessibility',
-      'agents',
-      'app',
-      'appearance',
       'apple-touch-icon.png',
       'assets',
       'brand',
       'codecs',
-      'community',
-      'contact',
-      'download',
       'downloads',
       'favicon-32.png',
       'favicon.ico',
       'favicon.svg',
-      'glossary',
-      'guidelines',
-      'guides',
       'icon-192-maskable.png',
       'icon-192.png',
       'icon-512-maskable.png',
       'icon-512.png',
       'index.html',
-      'install',
-      'integrations',
-      'invite',
       'manifest.json',
       'og.png',
       'opcodec_wasm.js',
       'opcodec_wasm.wasm',
-      'privacy',
-      'roadmap',
       'robots.txt',
       'screenshots',
       'sitemap.xml',
-      'stats',
-      'status',
       'sw.js',
-    ]);
+    ].sort());
     // Current collision guard contract (assert_no_spa_owned_in_landing_dist).
     expect(deploy).toContain("conflicts with SPA-owned blocklist");
     expect(deploy).toContain("must not be on the legacy allowlist");

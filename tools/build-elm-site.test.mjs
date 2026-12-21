@@ -3,7 +3,7 @@
 import { expect, it } from 'vitest';
 import { computeRuntimeShellRef } from './build-elm-site.mjs';
 
-const schemas = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
+const schemas = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
 
 it('binds the raw service worker source into a deterministic runtime shell reference', () => {
   const files = [

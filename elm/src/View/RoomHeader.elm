@@ -120,6 +120,7 @@ roomHeader model =
                                                 ]
                                                 [ text topicLine ]
                                            , span [ class "sr-only" ] [ text " — room details" ]
+                                           , span [ class "onyx-room-chevron", attribute "aria-hidden" "true" ] [ text "▾" ]
                                            ]
                                     )
                                 ]
@@ -189,7 +190,29 @@ tools model isRoom =
             class ""
         ]
         [ if isRoom then
-            callButton model
+            let
+                encryptedRoom =
+                    case model.activeChannel of
+                        Just ch ->
+                            Dict.get (Ircx.channelPropertyKey ch) model.props.channelProps
+                                |> Maybe.andThen (Dict.get "encryption-policy")
+                                |> Maybe.map ((==) "required")
+                                |> Maybe.withDefault False
+
+                        Nothing ->
+                            False
+            in
+            span [ class "onyx-room-status-pills" ]
+                [ if encryptedRoom then
+                    span [ class "onyx-room-e2ee-pill", attribute "title" "End-to-end encrypted room", attribute "aria-label" "End-to-end encrypted room" ]
+                        [ span [ class "onyx-icon", attribute "data-icon" "lock", attribute "aria-hidden" "true" ] []
+                        , text "Encrypted"
+                        ]
+
+                  else
+                    text ""
+                , callButton model
+                ]
 
           else
             text ""
@@ -232,7 +255,28 @@ tools model isRoom =
             ]
             [ icon "more" ]
         , div [ class "onyx-room-more", id "room-tools-more-list" ]
-            [ pinsToggle model
+            [ case ( isRoom, model.activeChannel ) of
+                ( True, Just ch ) ->
+                    let
+                        isStarred =
+                            Set.member (String.toLower ch) model.starredChannels || Set.member ch model.starredChannels
+                    in
+                    button
+                        [ type_ "button"
+                        , class "onyx-room-star onyx-convo-tool"
+                        , attribute "data-testid" "room-star-toggle"
+                        , attribute "aria-pressed" (boolString isStarred)
+                        , attribute "aria-label" (if isStarred then "Remove room from favorites" else "Star room as favorite")
+                        , attribute "title" (if isStarred then "Unstar room" else "Star room")
+                        , onClick (App.RoomStarToggle ch)
+                        ]
+                        [ span [ class "onyx-icon", attribute "data-icon" "star", attribute "aria-hidden" "true" ] []
+                        , span [ class "onyx-tool-label" ] [ text (if isStarred then "Unstar" else "Star") ]
+                        ]
+
+                _ ->
+                    text ""
+            , pinsToggle model
             , mediaToggle model
             ]
         ]

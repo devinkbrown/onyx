@@ -11,25 +11,13 @@ module View.PublicFrame exposing
     , trustLinks
     )
 
-{-| Shared public-route chrome in the night-harbor site language:
-sticky masthead (brand, primary navigation, Open Onyx, phone menu),
-skip link, optional context line, labelled main, route announcer, and
-a two-column footer that reaches every public page.
-
-The frame menu keeps full ARIA semantics (`aria-expanded` /
-`aria-controls` / labelled toggle), closes on navigation, and closes on
-Escape (wired in `Main.subscriptions`). On phones the menu is a panel
-under the masthead carrying the primary pair plus the secondary
-destinations (ported from the v3 public frame); on wider screens the
-primary pair sits inline and the footer carries the rest.
-
-Landing shares the stateful menu with the other public routes. The
-optional stateless masthead remains available for standalone rendering.
-
+{-| Shared navigation for the public site. The phone menu closes on
+navigation or Escape. Full navigation is also available in the footer.
 -}
 
 import App exposing (Model, Msg(..))
-import Html exposing (Html, a, button, details, div, header, img, li, main_, nav, p, span, summary, text, ul)
+import Community
+import Html exposing (Html, a, button, div, header, img, li, main_, nav, p, span, text, ul)
 import Html.Attributes exposing (alt, attribute, class, classList, height, href, id, src, tabindex, target, width)
 import Html.Events exposing (onClick)
 
@@ -57,7 +45,7 @@ menu only (the footer carries them on wider screens). -}
 moreNav : List NavItem
 moreNav =
     [ { label = "Guides", href = "/guides/" }
-    , { label = "Public room", href = "/invite/?join=%23root" }
+    , { label = "Public room", href = Community.inviteHref Community.mainRoom }
     , { label = "Status", href = "/status/" }
     , { label = "Roadmap", href = "/roadmap/" }
     , { label = "Privacy", href = "/privacy/" }
@@ -74,7 +62,7 @@ footerLinks =
     , { label = "About", href = "/about/" }
     , { label = "Download", href = "/download/" }
     , { label = "Guides", href = "/guides/" }
-    , { label = "Public room", href = "/invite/?join=%23root" }
+    , { label = "Public room", href = Community.inviteHref Community.mainRoom }
     , { label = "Status", href = "/status/" }
     , { label = "Roadmap", href = "/roadmap/" }
     , { label = "Technical reference", href = "/reference/" }
@@ -158,12 +146,12 @@ menuIcon =
     span [ class "site-menu-icon", attribute "aria-hidden" "true" ] [ span [] [], span [] [] ]
 
 
-{-| The masthead. `Just open` renders the stateful frame menu (the
-toggle dispatches `ToggleNavMenu`); `Nothing` renders the stateless
-landing variant (inline links + a `<details>` phone menu). -}
-masthead : Maybe Bool -> String -> Html Msg
-masthead menu currentPath =
+masthead : Model -> String -> Html Msg
+masthead model currentPath =
     let
+        open =
+            model.navMenuOpen
+
         primaryLinks =
             div [ class "site-nav-primary" ] (List.map (navLink currentPath) primaryNav)
 
@@ -174,52 +162,40 @@ masthead menu currentPath =
     in
     header [ class "site-mast" ]
         [ div [ class "site-mast-inner" ]
-            (case menu of
-                Just open ->
-                    [ brand currentPath
-                    , nav
-                        [ id "public-primary-navigation"
-                        , class "site-nav"
-                        , classList [ ( "is-open", open ) ]
-                        , attribute "aria-label" "Primary navigation"
-                        ]
-                        (primaryLinks :: moreLinks)
-                    , div [ class "site-mast-actions" ]
-                        [ a [ class "site-mast-open", href "/app/" ] [ text "Open Onyx" ]
-                        , button
-                            [ class "site-menu-toggle"
-                            , attribute "type" "button"
-                            , attribute "aria-expanded"
-                                (if open then
-                                    "true"
+            [ brand currentPath
+            , nav
+                [ id "public-primary-navigation"
+                , class "site-nav"
+                , classList [ ( "is-open", open ) ]
+                , attribute "aria-label" "Primary navigation"
+                ]
+                (primaryLinks :: moreLinks)
+            , div [ class "site-mast-actions" ]
+                [ if currentPath == "/" && model.connectGate /= Nothing && model.accountName == Nothing then
+                    -- The app reads the requested entry mode at startup.
+                    a [ class "site-mast-open", href "/app/?signin=1", target "_self" ] [ text "Sign in" ]
 
-                                 else
-                                    "false"
-                                )
-                            , attribute "aria-controls" "public-primary-navigation"
-                            , id "public-menu-toggle"
-                            , attribute "aria-label" "Navigation menu"
-                            , onClick ToggleNavMenu
-                            ]
-                            [ menuIcon, span [ class "site-menu-label" ] [ text "Menu" ] ]
-                        ]
-                    ]
+                  else
+                    a [ class "site-mast-open", href "/app/" ] [ text "Open Onyx" ]
 
-                Nothing ->
-                    [ brand currentPath
-                    , nav [ class "site-nav site-nav--inline", attribute "aria-label" "Primary navigation" ]
-                        [ primaryLinks ]
-                    , div [ class "site-mast-actions" ]
-                        [ a [ class "site-mast-open", href "/app/" ] [ text "Open Onyx" ]
-                        , details [ class "site-menu-details" ]
-                            [ summary [ class "site-menu-toggle", attribute "aria-label" "Navigation menu" ]
-                                [ menuIcon, span [ class "site-menu-label" ] [ text "Menu" ] ]
-                            , nav [ class "site-nav site-nav--panel", attribute "aria-label" "Site menu" ]
-                                (div [ class "site-nav-primary" ] (List.map (navLink currentPath) primaryNav) :: moreLinks)
-                            ]
-                        ]
+                , button
+                    [ class "site-menu-toggle"
+                    , attribute "type" "button"
+                    , attribute "aria-expanded"
+                        (if open then
+                            "true"
+
+                         else
+                            "false"
+                        )
+                    , attribute "aria-controls" "public-primary-navigation"
+                    , id "public-menu-toggle"
+                    , attribute "aria-label" "Navigation menu"
+                    , onClick ToggleNavMenu
                     ]
-            )
+                    [ menuIcon, span [ class "site-menu-label" ] [ text "Menu" ] ]
+                ]
+            ]
         ]
 
 
@@ -271,7 +247,7 @@ frame : Model -> String -> String -> Maybe (Html Msg) -> List (Html Msg) -> Html
 frame model currentPath mainLabel context children =
     div [ class "site-frame" ]
         [ skipLink "site-main"
-        , masthead (Just model.navMenuOpen) currentPath
+        , masthead model currentPath
         , case context of
             Just current ->
                 div [ class "site-context" ] [ div [ class "site-context-inner" ] [ current ] ]

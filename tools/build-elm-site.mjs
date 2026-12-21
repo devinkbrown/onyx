@@ -35,6 +35,8 @@ async function copyDirFiles(srcDir, destDir, names) {
 async function buildMediaRuntime(outDir) {
   const stage = await realpath(outDir);
   const output = stage;
+  const { rm } = await import('node:fs/promises');
+  await rm(resolve(stage, 'assets'), { recursive: true, force: true });
   await viteBuild({
     configFile: false, root: ROOT, publicDir: false,
     resolve: { alias: { '@': resolve(ROOT, 'src') } },
@@ -72,7 +74,7 @@ async function stampServiceWorker(outDir, mediaAssetPaths) {
     '/index.html', '/app.js', '/runtime.js', '/ports.js', '/app.css', '/rail.css', '/convo.css', '/site.css',
     '/brand/mark.png', '/manifest.json', '/favicon.ico', '/favicon.svg',
     '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-192-maskable.png',
-    '/icon-512.png', '/icon-512-maskable.png', '/og.png', '/opcodec_wasm.js', '/opcodec_wasm.wasm', '/runtime-manifest.json', ...mediaAssetPaths,
+    '/icon-512.png', '/icon-512-maskable.png', '/opcodec_wasm.js', '/opcodec_wasm.wasm', '/runtime-manifest.json', ...mediaAssetPaths,
   ];
   const entries = await readdir(outDir, { withFileTypes: true });
   // `/onyxos/` is served by the standalone legacy onyxOS site that deploy.sh
@@ -91,8 +93,8 @@ async function stampServiceWorker(outDir, mediaAssetPaths) {
     const bytes = await readFile(resolve(outDir, item.file));
     shellAssets.push({ path: item.path, sha256: createHash('sha256').update(bytes).digest('hex') });
   }
-  const storageSchemas = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
-  const buildInput = { protocolVersion: 1, storageSchemaVersion: 5, storageSchemas, shellAssets, publicNavigationPaths: ['/', ...routes] };
+  const storageSchemas = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
+  const buildInput = { protocolVersion: 1, storageSchemaVersion: 6, storageSchemas, shellAssets, publicNavigationPaths: ['/', ...routes] };
   const shellRef = await readShellRef(outDir);
   if (!shellRef) fail('runtime shell reference was not stamped');
   const buildId = createHash('sha256').update(JSON.stringify({ shellRef, ...buildInput })).digest('hex').slice(0, 32);
@@ -138,7 +140,7 @@ async function stampRuntimeShellRef(outDir) {
     const unstamped = token ? Buffer.from(text, 'utf8') : bytes;
     files.push({ path, bytes: unstamped });
   }
-  const storageSchemas = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
+  const storageSchemas = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 };
   const shellRef = computeRuntimeShellRef(files, storageSchemas);
   for (const [path, token] of [['runtime.js', '__ONYX_PUBLIC_RUNTIME_SHELL_REF__'], ['index.html', '__ONYX_PUBLIC_INDEX_SHELL_REF__']]) {
     const file = resolve(outDir, path);
@@ -213,6 +215,21 @@ async function main() {
   }
 
   await copyDirFiles(ELM_DIR, outDir, ['index.html', 'ports.js', 'app.css', 'rail.css', 'convo.css', 'site.css', 'sw.js']);
+  // Minify classic browser bridge and stylesheets with the vendored esbuild
+  // (filenames and cascade order stay identical; runs before shell-ref hashing).
+  try {
+    const { rename } = await import('node:fs/promises');
+    const portsFile = resolve(outDir, 'ports.js');
+    execFileSync(esbuild, ['--minify', '--target=es2022', `--outfile=${portsFile}.min`, portsFile], { stdio: 'pipe' });
+    await rename(`${portsFile}.min`, portsFile);
+    for (const css of ['app.css', 'rail.css', 'convo.css', 'site.css']) {
+      const cssFile = resolve(outDir, css);
+      execFileSync(esbuild, ['--minify', `--outfile=${cssFile}.min`, cssFile], { stdio: 'pipe' });
+      await rename(`${cssFile}.min`, cssFile);
+    }
+  } catch (err) {
+    console.log(`WARN: esbuild asset minify skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
   try { await stampShellCsp(outDir); }
   catch (error) { fail(error instanceof Error ? error.message : 'shell CSP stamping failed'); }
   await copyDirFiles(resolve(ELM_DIR, '..', 'public', 'brand'), resolve(outDir, 'brand'), ['mark.png']);

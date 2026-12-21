@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { OwnerSnapshot, RequestId } from './contracts';
 import { createWorkerLifecycle, type BuildCompatibility, type ClientActivationState } from './worker-lifecycle';
 
-const SCHEMAS = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 } as const;
+const SCHEMAS = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 } as const;
 const OLD_BUILD = 'a'.repeat(32);
 const NEW_BUILD = 'b'.repeat(32);
 const owner = { networkId: 'onyx-main', accountId: null, accountGeneration: 0, connectionGeneration: 0, physicalRef: null, ownerRef: 'owner-1' } as unknown as OwnerSnapshot;

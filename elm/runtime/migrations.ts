@@ -1,7 +1,7 @@
 import { canonicalTupleKey } from './contracts';
 
 export const VAULT_DATABASE = 'onyx-vault';
-export const VAULT_VERSION = 5;
+export const VAULT_VERSION = 6;
 export const LEGACY_MESSAGES = 'messages';
 export const LEGACY_OUTBOX = 'outbox';
 export const SCHEDULED = 'scheduled';
@@ -61,6 +61,11 @@ export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseR
       if (!database.objectStoreNames.contains(SCHEDULED)) database.createObjectStore(SCHEDULED, { keyPath: 'id' });
       if (!database.objectStoreNames.contains(VAULT_META)) database.createObjectStore(VAULT_META, { keyPath: 'id' });
       if (!database.objectStoreNames.contains(OWNED_MESSAGES)) createOwnedStore(database, OWNED_MESSAGES);
+      const ownedMessages = request.transaction?.objectStore(OWNED_MESSAGES);
+      if (ownedMessages) {
+        if (!ownedMessages.indexNames.contains('by-owner-target-at')) ownedMessages.createIndex('by-owner-target-at', ['ownerKey', 'targetKey', 'row.atMs'], { unique: false });
+        if (!ownedMessages.indexNames.contains('by-owner-at')) ownedMessages.createIndex('by-owner-at', ['ownerKey', 'row.atMs'], { unique: false });
+      }
       if (!database.objectStoreNames.contains(OWNED_OUTBOX)) createOwnedStore(database, OWNED_OUTBOX);
       const outbox = request.transaction?.objectStore(OWNED_OUTBOX);
       if (outbox && !outbox.indexNames.contains('by-owner-intent')) outbox.createIndex('by-owner-intent', ['ownerKey', 'clientIntentId'], { unique: true });
@@ -87,7 +92,7 @@ export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseR
       if (complete) {
         try {
           const check = database.transaction([OWNED_MESSAGES, OWNED_OUTBOX, OWNED_DRAFTS, OWNED_READ_ANCHORS, OWNED_SETTINGS, OWNED_BACKUPS], 'readonly');
-          complete = ['by-owner', 'by-owner-target'].every((name) => check.objectStore(OWNED_MESSAGES).indexNames.contains(name))
+          complete = ['by-owner', 'by-owner-target', 'by-owner-target-at', 'by-owner-at'].every((name) => check.objectStore(OWNED_MESSAGES).indexNames.contains(name))
             && ['by-owner', 'by-owner-intent'].every((name) => check.objectStore(OWNED_OUTBOX).indexNames.contains(name))
             && check.objectStore(OWNED_DRAFTS).indexNames.contains('by-owner')
             && check.objectStore(OWNED_READ_ANCHORS).indexNames.contains('by-owner')

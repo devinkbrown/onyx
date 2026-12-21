@@ -23,7 +23,6 @@ export default tseslint.config(
       'elm/elm-stuff/**',
       'test-results/**',
       'public/opcodec_wasm.js',
-      'public/sw.js',
       'tools/**',
       // Immutable, source-reviewed roadmap evidence is not application code.
       'docs/elm-roadmap/evidence/**',

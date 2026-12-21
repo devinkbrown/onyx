@@ -8,7 +8,7 @@ const owner: OwnerSnapshot = {
   accountGeneration: makeAccountGeneration(1)!, connectionGeneration: makeConnectionGeneration(1)!,
   physicalRef: makeLocalPhysicalEpoch('0123456789abcdef0123456789abcdef')!, ownerRef: makeOwnerRef('abcdefghijklmnopqrstuv')!,
 };
-const schemas = { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 } as const;
+const schemas = { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 } as const;
 const clientState: ClientActivationState = {
   clientRef: 'client-1', buildId: 'build-1', protocolVersion: 1, storageSchemas: schemas,
   hasUnsavedDraft: false, activeCall: false, pendingPrivateMutation: false, canActivate: true,

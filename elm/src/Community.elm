@@ -10,7 +10,7 @@ mainRoom =
 
 mainRoomDescription : String
 mainRoomDescription =
-    "Start in #root, the main room. Say hello, ask a question, or find another conversation to join."
+    "Say hello or ask a question in Onyx’s main room. No account needed."
 
 
 inviteHref : String -> String

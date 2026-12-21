@@ -17,7 +17,7 @@ signal.
 
 import App exposing (Model, Msg(..))
 import Html exposing (Html, a, button, div, img, li, p, span, strong, text, ul)
-import Html.Attributes exposing (attribute, class, href, rel, src, target, title, type_)
+import Html.Attributes exposing (attribute, class, href, id, rel, src, target, title, type_)
 import Html.Events exposing (on, onClick)
 import Json.Decode as Decode
 import Provenance
@@ -90,12 +90,31 @@ filterTabs model =
         (List.map (filterTab model.mediaIndexFilter) [ ( Pictures, "Pictures" ), ( Files, "Files" ), ( Links, "Links" ) ])
 
 
+filterKey : RoomMediaFilter -> String
+filterKey filter =
+    case filter of
+        Pictures ->
+            "pictures"
+
+        Files ->
+            "files"
+
+        Links ->
+            "links"
+
+
 filterTab : RoomMediaFilter -> ( RoomMediaFilter, String ) -> Html Msg
 filterTab active ( filter, label ) =
+    let
+        key =
+            filterKey filter
+    in
     button
         [ type_ "button"
+        , id ("room-media-tab-" ++ key)
         , class "room-media-index-filter"
         , attribute "role" "tab"
+        , attribute "aria-controls" ("room-media-panel-" ++ key)
         , attribute "aria-selected"
             (if active == filter then
                 "true"
@@ -147,17 +166,19 @@ filterPanel model filter label =
             RoomMedia.itemsForFilter (App.mediaIndexFor model) filter
 
         filterId =
-            case filter of
-                Pictures ->
-                    "pictures"
+            filterKey filter
 
-                Files ->
-                    "files"
-
-                Links ->
-                    "links"
+        isActive =
+            model.mediaIndexFilter == filter
     in
-    div [ class "room-media-index-panel", attribute "data-media-filter" filterId ]
+    div
+        [ class "room-media-index-panel"
+        , id ("room-media-panel-" ++ filterId)
+        , attribute "role" "tabpanel"
+        , attribute "aria-labelledby" ("room-media-tab-" ++ filterId)
+        , attribute "data-media-filter" filterId
+        , Html.Attributes.hidden (not isActive)
+        ]
         [ ul [ class "room-media-index-list", attribute "aria-label" (label ++ " in this conversation") ]
             (List.map (mediaItem model) items)
         , if model.mediaIndexVaultState /= App.MediaVaultLoading && List.isEmpty items then

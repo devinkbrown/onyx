@@ -108,7 +108,7 @@ pnpm test                                            # root Vitest (src/, tools/
 (cd elm && elm make src/Main.elm --output /dev/null && elm-test)
 node --test elm/*.smoke.mjs                          # ports.js smokes
 pnpm test:e2e:elm                                    # Chromium, mock socket
-pnpm test:e2e:elm:audit                              # 628-check UI audit
+pnpm test:e2e:elm:audit                              # UI audit
 ```
 
 The audit runs on Chromium (dark, light, reduced motion) and emulated iPhone 13,

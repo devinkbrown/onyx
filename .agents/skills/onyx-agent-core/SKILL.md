@@ -42,7 +42,7 @@ description: >
 | Protocol / session / crypto | `node elm/tools/lab/run.mjs … --suite foundation\|sessions\|history\|group` against a local server |
 
 ## Deploy
-- Build: `node tools/build-elm-site.mjs <dir>` (`pnpm build`/`pnpm dev` are broken Vite leftovers).
+- Build: `node tools/build-elm-site.mjs <dir>`.
 - **Only `./deploy.sh` writes `out/`** (nginx). Never point tests/builds at `out/`.
 - After a deploy: `node tools/verify-live-shell.mjs https://eshmaki.me` (one precache mismatch strands returning visitors).
 

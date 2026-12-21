@@ -43,9 +43,9 @@ withUrl address assertion =
 suite : Test
 suite =
     describe "CODEX UI audit"
-        [ test "rail mention badges include an @ prefix" <|
+        [ test "rail @ badges count mentions, not every unread message" <|
             \_ ->
-                render roomModel
+                render (feed ":bob!u@h PRIVMSG #two :unrelated" roomModel)
                     |> Query.find [ Selector.class "onyx-rail-mention" ]
                     |> Query.has [ Selector.text "@1" ]
         , test "connection control starts with its visible state" <|

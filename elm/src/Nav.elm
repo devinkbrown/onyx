@@ -4,7 +4,9 @@ module Nav exposing
     , Item
     , Variant(..)
     , all
-    , allFilters
+    , filtersFor
+    , isUnread
+    , activityAt
     , filterKey
     , filterLabel
     , idKey
@@ -16,21 +18,8 @@ module Nav exposing
     , sectionFor
     )
 
-{-| Shell primary navigation: five destinations (Home · Rooms ·
-Messages · Calls · You), one model for the desktop icon rail and the
-mobile bottom bar, plus the single-select collection filter.
-
-Ported from the v3 client (`claude/elm-port-fix-f381d5:elm/src/Nav.elm`,
-itself a port of `shellNavigationModel.ts`). Adapted to today's shell:
-the mobile "drawer" is the existing `clientRoomsOpen` flag (the Rooms /
-Messages collection page under 768px), and the filter row (All /
-Unread / @Mentions / Favorites) lives here so it stays testable without
-a full `Model`.
-
-Like the oracle, the model receives only presentation state: it never
-infers connection, account, permission, encryption or active-call
-facts. `You` is a transient dialog, never a current location.
-
+{-| The same destinations and conversation filters drive the desktop
+sidebar and the mobile tabs. You opens a dialog, never a location.
 -}
 
 import Set exposing (Set)
@@ -191,9 +180,29 @@ type Filter
     | FilterFavorites
 
 
-allFilters : List Filter
-allFilters =
-    [ FilterAll, FilterUnread, FilterMentions, FilterFavorites ]
+filtersFor : Id -> List Filter
+filtersFor section =
+    if section == Messages then
+        [ FilterAll, FilterUnread ]
+
+    else
+        [ FilterAll, FilterUnread, FilterMentions, FilterFavorites ]
+
+
+isUnread : { a | unread : Int, highlights : Int } -> Bool
+isUnread conversation =
+    conversation.unread > 0 || conversation.highlights > 0
+
+
+{-| Live and replayed buffers are newest first. A recovered conversation
+can have an activity timestamp before its messages arrive.
+-}
+activityAt : { a | messages : List { row | at : Int }, lastSeen : Maybe Int } -> Int
+activityAt conversation =
+    conversation.messages
+        |> List.head
+        |> Maybe.map .at
+        |> Maybe.withDefault (Maybe.withDefault 0 conversation.lastSeen)
 
 
 filterLabel : Filter -> String
@@ -237,7 +246,7 @@ passesFilter filter starred conversation =
             True
 
         FilterUnread ->
-            conversation.unread > 0 || conversation.highlights > 0
+            isUnread conversation
 
         FilterMentions ->
             conversation.highlights > 0

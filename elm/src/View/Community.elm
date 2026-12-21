@@ -32,7 +32,7 @@ directory model =
                     (\room ->
                         String.startsWith "#" room.channel
                             && String.toLower room.channel /= Community.mainRoom
-                            && Invite.parseJoinParam (Just room.channel) == Just room.channel
+                            && Invite.roomName room.channel == Just room.channel
                     )
 
         matches room =
@@ -47,7 +47,7 @@ directory model =
                 , h2 [ id "main-room-heading" ] [ text Community.mainRoom ]
                 , p [] [ text Community.mainRoomDescription ]
                 ]
-            , a [ class "site-cta-primary", href (Community.inviteHref Community.mainRoom) ] [ text "Join #root" ]
+            , a [ class "site-cta-primary", href (Community.inviteHref Community.mainRoom) ] [ text ("Join " ++ Community.mainRoom) ]
             ]
         , section [ attribute "aria-labelledby" "public-rooms-heading" ]
             [ h2 [ id "public-rooms-heading" ] [ text "More public rooms" ]

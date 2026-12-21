@@ -5,7 +5,6 @@ channel, newest last.
 -}
 
 import App exposing (Model, Msg(..))
-import FirstHour
 import Avatar
 import Dict
 import Emoji
@@ -18,6 +17,7 @@ import Html.Attributes exposing (attribute, class, classList, controls, datetime
 import Html.Events exposing (on, onClick, onInput, onSubmit)
 import Ircx
 import MessageWindow
+import Nav
 import Json.Decode as Decode
 import Set exposing (Set)
 import Prefs
@@ -25,19 +25,6 @@ import Time
 import Translate
 import Upload
 import Url
-
-
-homeCoach : Model -> Html Msg
-homeCoach model =
-    case FirstHour.coachTip model.firstHourSeen model.firstHourHandoff FirstHour.Home of
-        Nothing ->
-            text ""
-
-        Just tip ->
-            div [ class "onyx-first-hour", attribute "data-testid" "first-hour-home" ]
-                [ span [] [ text tip.text ]
-                , button [ type_ "button", onClick FirstHourDismiss ] [ text "Dismiss" ]
-                ]
 
 
 {- Keep keyed children scoped to their conversation, and give the divider and
@@ -92,26 +79,12 @@ thread model =
         [ case model.activeChannel of
             Nothing ->
                 div [ class "onyx-empty" ]
-                    [ h2 [] [ text "Welcome to Onyx" ]
-                    , homeCoach model
-                    , p [] [ text "Find a room, meet people, and make yourself at home." ]
-                    , div [ class "onyx-empty-actions" ]
-                        [ if model.connection == App.Live then
-                            text ""
-
-                          else
-                            button [ type_ "button", onClick ConnectionDialogOpen ] [ text "Connect" ]
-                        , button [ type_ "button", onClick BrowserOpen ] [ text "Browse rooms" ]
-                        , button [ type_ "button", onClick CreateRoomOpen ] [ text "Start a room" ]
-                        , button [ type_ "button", onClick FirstHourInvite ] [ text "Invite a friend" ]
-                        ]
-                    ]
+                    [ h2 [] [ text (if model.navSection == Nav.Messages then "Choose a direct message" else "Choose a room") ] ]
 
             Just name ->
                 case Dict.get (App.ircCaseKey model name) model.channels of
                     Nothing ->
-                        div [ class "onyx-empty" ]
-                            [ p [] [ text "Choose a conversation from Rooms." ] ]
+                        div [ class "onyx-empty" ] [ p [] [ text "Choose a conversation." ] ]
 
                     Just channel ->
                         if List.isEmpty channel.messages then
@@ -135,7 +108,11 @@ thread model =
                                     Dict.get (App.ircCaseKey model channel.name) model.viewUnreadDividerId
 
                                 replies =
-                                    replyCounts channel.messages
+                                    if List.any (\msg -> msg.replyTo /= Nothing) channel.messages then
+                                        replyCounts channel.messages
+
+                                    else
+                                        Dict.empty
 
                                 dayLabels =
                                     dayDividerLabels model predecessor rows

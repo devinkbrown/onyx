@@ -10802,7 +10802,7 @@ suite =
                         feed opened ":s CAP me LS :sasl multiline chathistory read-marker channel-rename no-implicit-names draft/no-implicit-names typing react reply message-editing message-redaction msgid onyx/e2ee onyx/bouncer onyx/topics draft/event-playback extended-monitor file-upload future-cap"
                 in
                 Expect.equal
-                    [ SendLine "CAP REQ :multiline chathistory read-marker channel-rename draft/no-implicit-names typing react reply message-editing message-redaction msgid\r\n" ]
+                    [ SendLine "CAP REQ :multiline chathistory read-marker channel-rename draft/no-implicit-names typing react reply message-editing message-redaction msgid onyx/bouncer onyx/topics draft/event-playback extended-monitor\r\n" ]
                     outbound
         , test "CAP ACK marks negotiated and ends negotiation" <|
             \_ ->
@@ -14046,7 +14046,7 @@ suite =
         , test "slash registry resolves names aliases and opers" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Expect.equal 66 (List.length slashCommands)
+                    [ \_ -> Expect.equal 87 (List.length slashCommands)
                     , \_ -> Expect.equal (Just "Join a room.") (Maybe.map .description (findSlashCommand "join"))
                     , \_ -> Expect.equal (Just "modex") (Maybe.map .name (findSlashCommand "modex"))
                     , \_ -> Expect.equal (Just "import") (Maybe.map .name (findSlashCommand "import"))

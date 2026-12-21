@@ -20,7 +20,7 @@ async function makeWorker(initialCaches: string[]) {
   };
   const asset = new TextEncoder().encode('<!doctype html><title>app</title>');
   const build = { shellRef: 'a'.repeat(64), buildCompatibility: { buildId: 'b'.repeat(32), protocolVersion: 1,
-    storageSchemas: { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
+    storageSchemas: { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
     shellAssets: [{ path: '/app/', sha256: createHash('sha256').update(asset).digest('hex') }], publicNavigationPaths: ['/app/'] } };
   const fetch = async (url: string) => new Response(url.endsWith('/runtime-build.json') ? JSON.stringify(build) : asset, { status: 200 });
   const navigated: string[] = [];

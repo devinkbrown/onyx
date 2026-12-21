@@ -108,7 +108,7 @@ describe('owned storage retention policy', () => {
       expect((await storage.put({ ...request, requestId: makeRequestId('20112233445566778899aabbccddeeff')!, rows: second })).status).toBe('ready');
       expect((await storage.put({ ...request, requestId: makeRequestId('30112233445566778899aabbccddeeff')!, rows: [row(room, 'cap-400', 90_400)] })).status).toBe('ready');
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const opening = indexedDB.open('onyx-vault', 5);
+        const opening = indexedDB.open('onyx-vault', 6);
         opening.onsuccess = () => resolve(opening.result);
         opening.onerror = () => reject(opening.error);
       });

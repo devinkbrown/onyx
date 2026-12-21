@@ -1,4 +1,4 @@
-module App exposing (accessDeskAvailable, accessDeskLevels, canEditRoomPolicy, roomPolicyReady, canCreateSessionAttachment, connectGateVisible, navSelect, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, attachmentPrivacyError, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, canOpenModerationPanel, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, answerCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, isRoomSpaceChar, isJoinableRoomChar, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForNewestRows, threadNewestVisibleRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor, retainMessages, maxPreviewSetEntries)
+module App exposing (accessDeskAvailable, accessDeskLevels, canEditRoomPolicy, roomPolicyReady, canCreateSessionAttachment, connectGateVisible, conversations, navSelect, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, attachmentPrivacyError, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, canOpenModerationPanel, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, answerCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForNewestRows, threadNewestVisibleRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor, retainMessages, maxPreviewSetEntries)
 
 {-| Onyx Elm application core — pure Model/Msg/update for the revamped
 UI, wired to the parity core (`Wire`, `Isupport`, `Modes`, `Session`,
@@ -78,6 +78,7 @@ import RoomEvent
 import RoomPolicy
 import Route exposing (Route)
 import SavedSearches
+import ServerCommands
 import Schedule
 import Search
 import Services
@@ -1080,6 +1081,8 @@ type alias Model =
     , accountSessionsPending : Bool
     , accountSessionsError : Maybe String
     , sessionDropArmed : Maybe String
+    , quickSwitchOpen : Bool
+    , quickSwitchQuery : String
     }
 
 
@@ -3364,7 +3367,6 @@ type Msg
     | GuidesProgressLoaded Decode.Value
     | StatusRefetch
     | HttpResult { key : String, ok : Bool, status : Int, body : String }
-    | CallsChooseRoom
     | CallsReturnToCall String
     | CallJoin { channel : String, video : Bool }
     | CallLeave
@@ -3372,6 +3374,10 @@ type Msg
     | CallToggleDeafen
     | CallHubChanged Media.CallHub
     | CallHubSnapshot Decode.Value
+    | QuickSwitchToggle
+    | QuickSwitchQuery String
+    | QuickSwitchClose
+    | RoomStarToggle String
 
 
 {-| Durable and inactive-target retention bound. This stays aligned with
@@ -3772,6 +3778,8 @@ init nick url =
     , roomToolsOpen = False
     , mediaEventsSubscribed = False
     , advancedOpen = False
+    , quickSwitchOpen = False
+    , quickSwitchQuery = ""
     , serverNotices = []
     , eventSubscriptions = []
     , composerToolsOpen = False
@@ -4395,6 +4403,8 @@ blank =
     , roomToolsOpen = False
     , mediaEventsSubscribed = False
     , advancedOpen = False
+    , quickSwitchOpen = False
+    , quickSwitchQuery = ""
     , serverNotices = []
     , eventSubscriptions = []
     , composerToolsOpen = False
@@ -6287,6 +6297,36 @@ foldLine model message =
 
         "368" ->
             ( foldEndOfBanList model message, [] )
+
+        "346" ->
+            ( foldServerListMode 'I' "Invite exception" model message, [] )
+
+        "347" ->
+            ( logNumeric (recordServerNotice model "End of invite exceptions.") message, [] )
+
+        "348" ->
+            ( foldServerListMode 'e' "Ban exception" model message, [] )
+
+        "349" ->
+            ( logNumeric (recordServerNotice model "End of ban exceptions.") message, [] )
+
+        "728" ->
+            ( foldServerListMode 'Z' "Quiet" model message, [] )
+
+        "729" ->
+            ( logNumeric (recordServerNotice model "End of quiet list.") message, [] )
+
+        "364" ->
+            ( foldLinkNumeric model message, [] )
+
+        "365" ->
+            ( logNumeric (recordServerNotice model "End of LINKS.") message, [] )
+
+        "015" ->
+            ( foldMapNumeric model message, [] )
+
+        "017" ->
+            ( logNumeric (recordServerNotice model "End of MAP.") message, [] )
 
         "818" ->
             case message.params of
@@ -11591,6 +11631,9 @@ foldAuthenticate model message =
                     else
                         ( model, [] )
 
+                Wire.ScramSha512 ->
+                    ( model, [ SaslRespond { mech = "SCRAM-SHA-512", nick = model.connectNick, param = param } ] )
+
                 Wire.ScramSha256 ->
                     ( model, [ SaslRespond { mech = "SCRAM-SHA-256", nick = model.connectNick, param = param } ] )
 
@@ -15193,7 +15236,28 @@ slashCommands =
     , { name = "away", usage = "/away [message]", description = "Set or clear away status.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "back", usage = "/back", description = "Clear away status.", kind = SlashIrc, aliases = [ "unaway" ], insertText = Nothing, oper = False }
     , { name = "mode", usage = "/mode <target> [modes]", description = "View or change room/user modes.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
-    , { name = "modex", usage = "/modex [#room[,nick]]", description = "List named room modes (IRCX MODEX).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "modex", usage = "/modex [#room[,nick]] [changes]", description = "List or edit named room modes (IRCX MODEX).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "rename", usage = "/rename <new-room> [reason]", description = "Rename the current room (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "knock", usage = "/knock <#room> [reason]", description = "Request an invite into an invite-only room.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "clearusers", usage = "/clearusers [reason]", description = "Remove users from the current room (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "tempmode", usage = "/tempmode <ADD|CANCEL|SWEEP> [#room] [mode] [args...]", description = "Manage timed channel modes (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "cs", usage = "/cs <REGISTER|DROP|INFO|ACCESS|AKICK|SET|TRANSFER> <#room> ...", description = "Onyx Server channel services (alias /channel).", kind = SlashIrc, aliases = [ "channel" ], insertText = Nothing, oper = False }
+    , { name = "whisper", usage = "/whisper <nick[,nick]> <text>", description = "Send a private whisper inside the current room.", kind = SlashIrc, aliases = [ "w" ], insertText = Nothing, oper = False }
+    , { name = "data", usage = "/data <target> <tag> <text>", description = "Send an IRCX typed DATA payload.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "saslinfo", usage = "/saslinfo", description = "Show server SASL mechanisms and login state.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "recover", usage = "/recover <nick>", description = "Recover your registered nick from an unauthenticated holder.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "release", usage = "/release <nick>", description = "Release a server-held reservation on your nick.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "seen", usage = "/seen <account>", description = "Show last login history for an account.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "links", usage = "/links", description = "List connected Onyx Server mesh links.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "map", usage = "/map", description = "Show the Onyx Server mesh topology map.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "netstat", usage = "/netstat", description = "Inspect mesh network statistics (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
+    , { name = "route", usage = "/route [target]", description = "Inspect mesh routing table (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
+    , { name = "nethealth", usage = "/nethealth", description = "Inspect mesh health status (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
+    , { name = "gag", usage = "/gag <nick>", description = "Apply server +z gag to a user (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
+    , { name = "ungag", usage = "/ungag <nick>", description = "Remove server -z gag from a user (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
+    , { name = "hand", usage = "/hand [up|down]", description = "Raise or lower your hand in the current call.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "breakout", usage = "/breakout <room>", description = "Move into a breakout call room.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "transcript", usage = "/transcript", description = "Request the live call caption transcript.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "ircx", usage = "/ircx <caps|limits|directory|inspect #room>", description = "IRCX v2 directory and inspector queries.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "preset", usage = "/preset <list|inspect|apply> ...", description = "Room preset bundles (public, private, announce, stage, members).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "privacy", usage = "/privacy [current|off|audit]", description = "Preview your host visibility and cloak posture.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
@@ -17374,10 +17438,89 @@ runSlashLocal model target verb nickArg =
 
         ( "modex", maybeTarget ) ->
             let
-                ( queried, out ) =
-                    requestModex model (Maybe.withDefault "" maybeTarget)
+                rawArg =
+                    String.trim (Maybe.withDefault "" maybeTarget)
+
+                parts =
+                    String.words rawArg
+
+                firstUpper =
+                    parts |> List.head |> Maybe.map String.toUpper |> Maybe.withDefault ""
             in
-            ( queried, out )
+            if List.member firstUpper [ "CATALOG", "EXPLAIN", "PRESET" ] then
+                sendRawSlashCommand model target ("/" ++ IrcxV2.modexCommand (if firstUpper == "CATALOG" then "" else target) rawArg)
+
+            else
+                requestModex model rawArg
+
+        ( "rename", arg ) ->
+            runSlashServerCommand model "rename" target (Maybe.withDefault "" arg)
+
+        ( "knock", arg ) ->
+            runSlashServerCommand model "knock" target (Maybe.withDefault "" arg)
+
+        ( "clearusers", arg ) ->
+            runSlashServerCommand model "clearusers" target (Maybe.withDefault "" arg)
+
+        ( "tempmode", arg ) ->
+            runSlashServerCommand model "tempmode" target (Maybe.withDefault "" arg)
+
+        ( "cs", arg ) ->
+            runSlashServerCommand model "cs" target (Maybe.withDefault "" arg)
+
+        ( "channel", arg ) ->
+            runSlashServerCommand model "cs" target (Maybe.withDefault "" arg)
+
+        ( "whisper", arg ) ->
+            runSlashServerCommand model "whisper" target (Maybe.withDefault "" arg)
+
+        ( "w", arg ) ->
+            runSlashServerCommand model "whisper" target (Maybe.withDefault "" arg)
+
+        ( "data", arg ) ->
+            runSlashServerCommand model "data" target (Maybe.withDefault "" arg)
+
+        ( "saslinfo", _ ) ->
+            runSlashServerCommand model "saslinfo" target ""
+
+        ( "recover", arg ) ->
+            runSlashServerCommand model "recover" target (Maybe.withDefault "" arg)
+
+        ( "release", arg ) ->
+            runSlashServerCommand model "release" target (Maybe.withDefault "" arg)
+
+        ( "seen", arg ) ->
+            runSlashServerCommand model "seen" target (Maybe.withDefault "" arg)
+
+        ( "links", _ ) ->
+            runSlashServerCommand model "links" target ""
+
+        ( "map", _ ) ->
+            runSlashServerCommand model "map" target ""
+
+        ( "netstat", _ ) ->
+            runSlashServerCommand model "netstat" target ""
+
+        ( "route", arg ) ->
+            runSlashServerCommand model "route" target (Maybe.withDefault "" arg)
+
+        ( "nethealth", _ ) ->
+            runSlashServerCommand model "nethealth" target ""
+
+        ( "gag", arg ) ->
+            runSlashServerCommand model "gag" target (Maybe.withDefault "" arg)
+
+        ( "ungag", arg ) ->
+            runSlashServerCommand model "ungag" target (Maybe.withDefault "" arg)
+
+        ( "hand", arg ) ->
+            runSlashServerCommand model "hand" target (Maybe.withDefault "" arg)
+
+        ( "breakout", arg ) ->
+            runSlashServerCommand model "breakout" target (Maybe.withDefault "" arg)
+
+        ( "transcript", _ ) ->
+            runSlashServerCommand model "transcript" target ""
 
         ( "ircx", arg ) ->
             runSlashIrcxV2 model target "ircx" (Maybe.withDefault "" arg)
@@ -17964,67 +18107,11 @@ suggestedFirstLine maybeSkin =
         |> Maybe.withDefault defaultFirstLine
 
 
-{-| JS `\s` shape: ASCII whitespace plus the extra Unicode spaces. -}
-isRoomSpaceChar : Char -> Bool
-isRoomSpaceChar c =
-    (let code = Char.toCode c in
-        code == 0x20 || (code >= 0x09 && code <= 0x0D)
-     )
-        || (let code = Char.toCode c in
-                code == 0x00A0
-                    || code == 0x1680
-                    || (code >= 0x2000 && code <= 0x200A)
-                    || code == 0x2028
-                    || code == 0x2029
-                    || code == 0x202F
-                    || code == 0x205F
-                    || code == 0x3000
-                    || code == 0xFEFF
-           )
-
-
-isJoinableRoomChar : Char -> Bool
-isJoinableRoomChar c =
-    let
-        code =
-            Char.toCode c
-    in
-    c /= ',' && code >= 0x20 && code /= 0x7F && not (isRoomSpaceChar c)
-
-
 {-| Consumer create-room names: bare "friends" becomes "#friends". -}
 normalizeCreateRoomName : String -> Maybe String
 normalizeCreateRoomName raw =
-    let
-        trimmed =
-            String.trim raw
-    in
-    if String.isEmpty trimmed then
-        Nothing
-
-    else
-        let
-            prefixed =
-                if String.startsWith "#" trimmed || String.startsWith "&" trimmed then
-                    trimmed
-
-                else
-                    "#" ++ trimmed
-
-            normalized =
-                String.toLower prefixed
-
-            rest =
-                String.dropLeft 1 normalized
-        in
-        if String.isEmpty rest || String.length rest > 63 then
-            Nothing
-
-        else if List.all isJoinableRoomChar (String.toList rest) then
-            Just normalized
-
-        else
-            Nothing
+    ConnectGate.normalizeRoom (String.toLower raw)
+        |> Result.withDefault Nothing
 
 
 createTopicMaxChars : Int
@@ -18040,26 +18127,7 @@ link never breaks the connect flow.
 -}
 parseDeepLinkJoin : String -> Maybe String
 parseDeepLinkJoin raw =
-    case Url.percentDecode raw of
-        Nothing ->
-            Nothing
-
-        Just decoded ->
-            let
-                trimmed =
-                    String.trim decoded
-            in
-            if String.length trimmed < 2 || String.length trimmed > 64 then
-                Nothing
-
-            else if not (String.startsWith "#" trimmed || String.startsWith "&" trimmed) then
-                Nothing
-
-            else if List.all isJoinableRoomChar (String.toList (String.dropLeft 1 trimmed)) then
-                Just trimmed
-
-            else
-                Nothing
+    Url.percentDecode raw |> Maybe.andThen Invite.roomName
 
 
 {-| Deep-link `?topic=` label (mirroring `parseTopicParam`: non-empty,
@@ -25495,7 +25563,13 @@ requestStewardCloseRoom model channel =
 
         Ok _ ->
             ( { model | stewardStatus = "", stewardClosing = False }
-            , [ SendLine (Wire.formatIrcLine "MODE" [ stewardRoomName model channel, "+si" ]) ]
+            , Modes.chunkModeSpec
+                model.isupport.chanGroups
+                (Set.fromList model.isupport.prefixOrder)
+                model.isupport.modesPerLine
+                "+si"
+                []
+                |> List.map (\( spec, chunkArgs ) -> SendLine (Wire.formatIrcLine "MODE" (stewardRoomName model channel :: spec :: chunkArgs)))
             )
 
 
@@ -40286,6 +40360,202 @@ recordServerNotice model raw =
         { model | serverNotices = List.take 50 (text :: model.serverNotices) }
 
 
+foldServerListMode : Char -> String -> Model -> Wire.IrcMessage -> Model
+foldServerListMode mode label model message =
+    case ServerCommands.parseListModeRow mode message.params of
+        Just entry ->
+            logNumeric
+                (recordServerNotice model
+                    (label ++ " (" ++ entry.channel ++ "): " ++ entry.mask ++ Maybe.withDefault "" (Maybe.map (\by -> " set by " ++ by) entry.setBy))
+                )
+                message
+
+        Nothing ->
+            logNumeric model message
+
+
+foldLinkNumeric : Model -> Wire.IrcMessage -> Model
+foldLinkNumeric model message =
+    case ServerCommands.parseLinkRow message.params of
+        Just entry ->
+            logNumeric
+                (recordServerNotice model ("LINK " ++ entry.server ++ " via " ++ entry.hub ++ (if String.isEmpty entry.info then "" else " — " ++ entry.info)))
+                message
+
+        Nothing ->
+            logNumeric model message
+
+
+foldMapNumeric : Model -> Wire.IrcMessage -> Model
+foldMapNumeric model message =
+    case ServerCommands.parseMapRow message.params of
+        Just entry ->
+            logNumeric (recordServerNotice model ("MAP " ++ entry.line)) message
+
+        Nothing ->
+            logNumeric model message
+
+
+runSlashServerCommand : Model -> String -> String -> String -> ( Model, List Outbound )
+runSlashServerCommand model verb target raw =
+    let
+        words =
+            String.words (String.trim raw)
+
+        headWord =
+            List.head words |> Maybe.withDefault ""
+
+        restWords =
+            List.drop 1 words
+
+        restText =
+            String.join " " restWords
+
+        maybeRest =
+            if String.isEmpty (String.trim restText) then
+                Nothing
+
+            else
+                Just restText
+
+        activeRoom =
+            if isChannelName model target then
+                Just target
+
+            else
+                Maybe.andThen (\c -> if isChannelName model c then Just c else Nothing) model.activeChannel
+
+        sendMaybe maybeLine hint =
+            case maybeLine of
+                Just line ->
+                    ( { model | composer = "" }, [ SendLine line ] )
+
+                Nothing ->
+                    ( addToast
+                        { variant = ToastWarning
+                        , title = "Command unavailable"
+                        , description = Just hint
+                        , duration = Nothing
+                        , groupKey = Nothing
+                        , undo = Nothing
+                        }
+                        model.nowMs
+                        { model | composer = "" }
+                    , []
+                    )
+    in
+    case verb of
+        "rename" ->
+            sendMaybe
+                (activeRoom |> Maybe.andThen (\room -> ServerCommands.renameChannel room headWord maybeRest))
+                "Use /rename #new-room [reason] inside a room."
+
+        "knock" ->
+            sendMaybe (ServerCommands.knockChannel headWord maybeRest) "Use /knock #room [reason]."
+
+        "clearusers" ->
+            let
+                reason =
+                    if String.isEmpty (String.trim raw) then Nothing else Just (String.trim raw)
+            in
+            sendMaybe (activeRoom |> Maybe.andThen (\room -> ServerCommands.clearChannelUsers room reason)) "Use /clearusers [reason] inside a room."
+
+        "tempmode" ->
+            case words of
+                action :: room :: spec :: args ->
+                    sendMaybe (ServerCommands.tempMode action room spec args) "Use /tempmode <ADD|CANCEL|SWEEP> #room [mode] [args...]."
+
+                [ action, room ] ->
+                    sendMaybe (ServerCommands.tempMode action room "" []) "Use /tempmode SWEEP #room."
+
+                _ ->
+                    sendMaybe Nothing "Use /tempmode <ADD|CANCEL|SWEEP> #room [mode] [args...]."
+
+        "cs" ->
+            case words of
+                sub :: room :: args ->
+                    sendMaybe (ServerCommands.channelServiceCmd sub room args) "Use /cs <REGISTER|DROP|INFO|ACCESS|AKICK|SET|TRANSFER> #room ..."
+
+                _ ->
+                    sendMaybe Nothing "Use /cs <REGISTER|DROP|INFO|ACCESS|AKICK|SET|TRANSFER> #room ..."
+
+        "whisper" ->
+            let
+                recipients =
+                    String.split "," headWord
+                        |> List.map String.trim
+                        |> List.filter (not << String.isEmpty)
+            in
+            sendMaybe
+                (activeRoom |> Maybe.andThen (\room -> Ircx.whisper room recipients restText))
+                "Use /whisper <nick[,nick]> <text> inside a room."
+
+        "data" ->
+            case words of
+                toTarget :: tag :: payloadParts ->
+                    sendMaybe
+                        (Ircx.sendData toTarget tag (String.join " " payloadParts))
+                        "Use /data <target> <tag> <text>."
+
+                _ ->
+                    sendMaybe Nothing "Use /data <target> <tag> <text>."
+
+        "saslinfo" ->
+            sendMaybe (Just ServerCommands.saslInfoCmd) "Could not query SASL info."
+
+        "recover" ->
+            sendMaybe (ServerCommands.recoverNickCmd headWord) "Use /recover <nick>."
+
+        "release" ->
+            sendMaybe (ServerCommands.releaseNickCmd headWord) "Use /release <nick>."
+
+        "seen" ->
+            sendMaybe (ServerCommands.seenAccountCmd headWord) "Use /seen <account>."
+
+        "links" ->
+            sendMaybe (Just ServerCommands.linksCmd) "Could not request LINKS."
+
+        "map" ->
+            sendMaybe (Just ServerCommands.mapCmd) "Could not request MAP."
+
+        "netstat" ->
+            sendMaybe (Just ServerCommands.netstatCmd) "Could not request NETSTAT."
+
+        "route" ->
+            let
+                maybeTarget =
+                    if String.isEmpty headWord then Nothing else Just headWord
+            in
+            sendMaybe (ServerCommands.routeCmd maybeTarget) "Use /route [target]."
+
+        "nethealth" ->
+            sendMaybe (Just ServerCommands.nethealthCmd) "Could not request NETHEALTH."
+
+        "gag" ->
+            sendMaybe (ServerCommands.gagUserCmd True headWord) "Use /gag <nick>."
+
+        "ungag" ->
+            sendMaybe (ServerCommands.gagUserCmd False headWord) "Use /ungag <nick>."
+
+        "hand" ->
+            let
+                raised =
+                    String.toLower headWord /= "down"
+            in
+            sendMaybe (activeRoom |> Maybe.andThen (\room -> Media.mediaHand room raised)) "Use /hand [up|down] inside a room."
+
+        "breakout" ->
+            sendMaybe
+                (activeRoom |> Maybe.andThen (\room -> Media.mediaBreakout model.isupport.chantypes room headWord))
+                "Use /breakout <room> inside a room."
+
+        "transcript" ->
+            sendMaybe (activeRoom |> Maybe.andThen Media.mediaTranscript) "Use /transcript inside a room."
+
+        _ ->
+            sendMaybe Nothing "Unknown server command."
+
+
 {-| Whether the server negotiated IRCv3 metadata (`draft/metadata-2`):
 without it Onyx Server answers every METADATA with 421, so the client
 sends none. -}
@@ -42476,8 +42746,15 @@ update msg initialModel =
             settleConnectGate (settleNav msg initialModel.activeChannel raw)
 
         -- v3/inbox settle step
-        next =
+        located =
             settleModerationPanel (settleRoomHeader initialModel (settleInbox initialModel settled))
+
+        next =
+            if located.navSection == initialModel.navSection then
+                located
+
+            else
+                { located | railFilter = Nav.FilterAll }
 
         outbounds =
             rawOutbounds ++ settleOutbounds
@@ -45128,7 +45405,7 @@ updateRaw msg initialModel =
                             readyModel =
                                 { model
                                     | runtimeFeatureRound = Just { roundRef = readiness.roundRef, ownerRef = readiness.ownerRef, accountGeneration = readiness.accountGeneration, connectionGeneration = readiness.connectionGeneration, e2ee = readiness.e2ee, media = readiness.media, newCapabilities = readiness.newCapabilities, ended = False, endRequested = False }
-                                    , mediaAvailable = readiness.media && List.member "onyx/media" model.caps
+                                    , mediaAvailable = readiness.media && (List.member "onyx/media" model.caps || model.binaryMediaTransport)
                                 }
 
                             ( requested, out ) =
@@ -46713,6 +46990,22 @@ updateRaw msg initialModel =
 
         AdvancedClose ->
             ( { model | advancedOpen = False }, [] )
+
+        QuickSwitchToggle ->
+            ( { model | quickSwitchOpen = not model.quickSwitchOpen, quickSwitchQuery = "" }, [] )
+
+        QuickSwitchQuery nextQuery ->
+            ( { model | quickSwitchQuery = String.left 128 nextQuery }, [] )
+
+        QuickSwitchClose ->
+            ( { model | quickSwitchOpen = False, quickSwitchQuery = "" }, [] )
+
+        RoomStarToggle room ->
+            let
+                isStarred =
+                    Set.member (String.toLower room) model.starredChannels || Set.member room model.starredChannels
+            in
+            runSlashStar model (if isStarred then "unstar" else "star") room (Just room)
 
         RoomToolsToggle ->
             -- Closing (More button or Escape inside the menu) returns focus to
@@ -50369,11 +50662,6 @@ updateRaw msg initialModel =
                             Nothing ->
                                 ( { model | statusLoading = False, statusFetchedAt = Just model.nowMs }, [] )
 
-        CallsChooseRoom ->
-            -- Choosing a room just reveals the rail (Rooms
-            -- collection); joining happens from the hub join buttons.
-            ( { model | callsOpen = False }, [] )
-
         CallsReturnToCall target ->
             -- Navigate to the call channel or DM peer without touching
             -- voice state — exactly the oracle's `onReturnToCall`.
@@ -52896,7 +53184,7 @@ validateHomeResumeTarget model target =
 
     else if isChannelName model target then
         if String.length target > 1 && String.length target <= 512
-            && List.all isJoinableRoomChar (String.toList (String.dropLeft 1 target)) then
+            && String.all Invite.isJoinableRoomChar (String.dropLeft 1 target) then
             Just target
 
         else
@@ -52925,11 +53213,17 @@ openHomeResume model =
                 ( model, [] )
 
 
+{-| Server notices filed under our own nickname are not conversations. -}
+conversations : Model -> List Channel
+conversations model =
+    Dict.values (Dict.remove (ircCaseKey model model.ourNick) model.channels)
+
+
 markHomeCaughtUp : Model -> ( Model, List Outbound )
 markHomeCaughtUp model =
     let
         unread =
-            HomeCatchUp.unreadConversations (ircCaseKey model) model.ourNick (Dict.values model.channels)
+            List.filter Nav.isUnread (conversations model)
 
         step channel ( current, effects ) =
             let
@@ -52972,16 +53266,7 @@ markHomeCaughtUp model =
             topicEffects =
                 saveTopicReadLedger model.topicReadLedger caughtUp
         in
-        ( addToast
-            { variant = ToastInfo
-            , title = "All caught up"
-            , description = Nothing
-            , duration = Nothing
-            , groupKey = Nothing
-            , undo = Nothing
-            }
-            model.nowMs
-            caughtUp
+        ( caughtUp
         , List.concat (List.reverse effects) ++ topicEffects ++ [ FocusElement "home-title" ]
         )
 
@@ -53032,25 +53317,6 @@ updateGate change model =
     { model | connectGate = Maybe.map change model.connectGate }
 
 
-connectGateRoom : ConnectGate.Gate -> Result String (Maybe String)
-connectGateRoom gate =
-    ConnectGate.normalizeRoom gate.room
-        |> Result.andThen
-            (\room ->
-                case room of
-                    Nothing ->
-                        Ok Nothing
-
-                    Just name ->
-                        case parseDeepLinkJoin name of
-                            Just channel ->
-                                Ok (Just channel)
-
-                            Nothing ->
-                                Err "Use a room name without spaces or commas, like #lounge."
-            )
-
-
 {-| Every gate choice reuses an in-session flow on the live guest
 socket: a chosen name is the confirmed `NICK` change, Sign in is the
 runtime `IDENTIFY` (the password never enters the model), and Create
@@ -53074,7 +53340,7 @@ submitConnectGate model =
                         update ConnectionSignInSubmit { model | connectionAccountDraft = String.left 64 (String.trim gate.name) }
 
                     _ ->
-                        case connectGateRoom gate of
+                        case ConnectGate.normalizeRoom gate.room of
                             Err message ->
                                 ( updateGate (\g -> { g | error = Just message }) model, [] )
 
@@ -53157,7 +53423,7 @@ settleConnectGate model =
                         ( model, [] )
 
                     else
-                        finishConnectGate gate (connectGateRoom gate |> Result.toMaybe |> Maybe.andThen identity) model
+                        finishConnectGate gate (ConnectGate.normalizeRoom gate.room |> Result.toMaybe |> Maybe.andThen identity) model
 
                 else
                     ( { model | connectGate = Nothing }, [] )
@@ -53172,7 +53438,7 @@ settleConnectGate model =
                             ( model, [] )
 
                         else if ircCaseKey model model.ourNick == ircCaseKey model target then
-                            finishConnectGate gate (connectGateRoom gate |> Result.toMaybe |> Maybe.andThen identity) model
+                            finishConnectGate gate (ConnectGate.normalizeRoom gate.room |> Result.toMaybe |> Maybe.andThen identity) model
 
                         else
                             ( updateGate (\g -> { g | pending = Nothing }) model, [] )

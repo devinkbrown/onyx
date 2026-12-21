@@ -60,20 +60,23 @@ import { parsePrivateWebAuthnReply } from './private-webauthn-reply';
 import { GROUP_ENVELOPE_PREFIX, MAX_GROUP_ENVELOPE_WIRE_BYTES, parseGroupEnvelope } from '../../src/lib/e2ee/groupEnvelope';
 import { isEnvelope, isValidDmEnvelope } from '../../src/lib/e2ee/dmCipher';
 
+import { hasNegotiatedCapability } from './cap-utils';
+
 const RUNTIME_CAPS = new Set([
   'account-notify','account-tag','away-notify','batch','cap-notify','chghost','channel-rename','draft/channel-rename',
-  'metadata-2',
+  'metadata-2','draft/metadata-2','bot','extended-monitor','draft/event-playback','draft/account-registration','draft/pre-away',
   'chathistory','draft/chathistory','multiline','draft/multiline','read-marker','draft/read-marker','draft/no-implicit-names',
   'no-implicit-names','draft/search','draft/typing','draft/react','draft/reply','draft/message-editing','draft/message-redaction',
   'typing','react','reply','message-editing','message-redaction','msgid','draft/webpush','echo-message','extended-join',
   'invite-notify','labeled-response','message-tags','multi-prefix','draft/netsplit','draft/netjoin','server-time','setname',
-  'standard-replies','userhost-in-names','account-extban','utf8-only','onyx/session-sync','onyx/e2ee','onyx/media',
+  'standard-replies','userhost-in-names','account-extban','utf8-only',
+  'onyx/session-sync','onyx/bouncer','onyx/topics','onyx/e2ee','onyx/media','onyx/2fa','onyx/privacy','onyx/report',
 ]);
 
 const DOMAIN_PAYLOAD_KEYS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
   session: { list: [], 'new-attachment': [], resume: ['credentialRef','acceptLegacyNewAttachment'], retry: ['credentialRef','acceptLegacyNewAttachment'], forget: ['credentialRef'], remember: ['enabled'],
     'local-list':[],'local-drop':['rowRef','confirm'],'mesh-list':[],'mesh-next':['scanRef'],'mesh-revoke':['groupRef','confirm'],'mesh-reconcile':['revokeRef'],'mesh-dismiss':['revokeRef'] },
-  'account-community': {'autojoin-list':[],'autojoin-add':['channel'],'autojoin-remove':['channel','confirm'],'group-list':[],'group-add':['nick'],'group-remove':['nick','confirm'],'group-primary':['nick','confirm']},
+  'account-community': {'autojoin-list':[],'autojoin-add':['channel'],'autojoin-remove':['channel','confirm'],'autojoin-clear':['confirm'],'group-list':[],'group-add':['nick'],'group-remove':['nick','confirm'],'group-primary':['nick','confirm']},
   'account-security': {begin:['action','formRef','account','confirm'],present:['presentationRef','action','selection'],
     'passkey-list':[],'passkey-rename':['credentialRef','label'],'passkey-remove':['credentialRef','confirm']},
   webauthn:{begin:['ceremony','account'],cancel:['ceremonyRef']},
@@ -1562,7 +1565,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     return [...joinedTargets].some(target => normalizeCase(target, mapping) === foldedChannel);
   };
   let refreshRetentionObservation: ((owner:OwnerSnapshot,target:string)=>void) | null = null;
-  facts = createAuthenticatedFacts({ ownerSnapshot:snapshot,isCurrent,transport,currentServerPrefix:()=>learnedPrefix,currentNick:()=>currentNick,metadataAvailable:()=>negotiatedCapabilities.has('metadata-2'),
+  facts = createAuthenticatedFacts({ ownerSnapshot:snapshot,isCurrent,transport,currentServerPrefix:()=>learnedPrefix,currentNick:()=>currentNick,metadataAvailable:()=>hasNegotiatedCapability(negotiatedCapabilities,'draft/metadata-2'),
     onInvalidation:()=>{ featureReady={...featureReady,e2ee:false}; publishFeatureReadiness(); },
     onReadiness:(observation)=>{
       if(observation.policy.complete&&observation.policy.ephemeralKnown&&isCurrent(observation.owner))
@@ -2048,7 +2051,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(!active||!sameOwnerSnapshot(active.owner,intent.owner)||active.conversationId!==intent.conversationId)return {kind:'blocked',reason:'policy'};
       const line=intent.kind==='roster'?formatIRCLine('MEDIA','ROSTER',intent.conversationId)
         :intent.kind==='consent'?formatIRCLine('MEDIA','CONSENT',intent.conversationId,intent.consent??'off')
-          :formatIRCLine('MEDIA','RECORD',intent.conversationId,intent.action??'stop');
+          :intent.action==='start'?formatIRCLine('MEDIA','RECORD',intent.conversationId)
+            :formatIRCLine('MEDIA','RECORD',intent.conversationId,'stop');
       return transport.sendLine({line:line.replace(/\r\n$/u,''),owner:intent.owner,requestId:intent.requestId});
     },
     emit:result=>{if(!isCurrent(result.owner))return;const active=activeMediaRequest;
@@ -2072,13 +2076,13 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   const cadenceTransport=createCadenceTransportAdapter({ownerSnapshot:snapshot,isCurrent,transport,privateIdentity:privateCrypto.privateIdentity,
     emit:event=>{try{const envelope=event as {kind?:string};void envelope;}catch{/* private adapter callback is isolated */}},
     platform:platform??({serviceWorker:null,notifications:notificationAdapter,privateStore:platformStore,now:()=>Date.now(),schedule:(fn:()=>void,ms:number)=>{const t=setTimeout(fn,ms);return()=>clearTimeout(t);},
-      build:(buildCompatibility??{buildId:'unavailable',protocolVersion:1 as const,storageSchemas:{vault:5 as const,privateCrypto:2 as const,platform:1 as const,tabIntents:1 as const,localWorkspaces:1 as const},shellAssets:[],publicNavigationPaths:[]}),endpoint:()=>endpointId,
+      build:(buildCompatibility??{buildId:'unavailable',protocolVersion:1 as const,storageSchemas:{vault:6 as const,privateCrypto:2 as const,platform:1 as const,tabIntents:1 as const,localWorkspaces:1 as const},shellAssets:[],publicNavigationPaths:[]}),endpoint:()=>endpointId,
       getPushConfig:runtimePushConfig,privateSendWebPush:()=>({kind:'blocked',reason:'policy'})}),
     currentNick:()=>currentNick??'',activeRequest:()=>activeMediaRequest,suppressEngineRosterQueries:true});
   const mediaEngine=createMediaEngine({ownerSnapshot:snapshot,isCurrent,transport,privateIdentity:privateCrypto.privateIdentity,
     isBinaryTransportReady:owner=>isCurrent(owner)&&transport.supportsBinaryMedia(),
     emit:()=>{},platform:platform??({serviceWorker:null,notifications:notificationAdapter,privateStore:platformStore,now:()=>Date.now(),schedule:(fn:()=>void,ms:number)=>{const t=setTimeout(fn,ms);return()=>clearTimeout(t);},
-      build:(buildCompatibility??{buildId:'unavailable',protocolVersion:1 as const,storageSchemas:{vault:5 as const,privateCrypto:2 as const,platform:1 as const,tabIntents:1 as const,localWorkspaces:1 as const},shellAssets:[],publicNavigationPaths:[]}),endpoint:()=>endpointId,
+      build:(buildCompatibility??{buildId:'unavailable',protocolVersion:1 as const,storageSchemas:{vault:6 as const,privateCrypto:2 as const,platform:1 as const,tabIntents:1 as const,localWorkspaces:1 as const},shellAssets:[],publicNavigationPaths:[]}),endpoint:()=>endpointId,
       getPushConfig:runtimePushConfig,privateSendWebPush:()=>({kind:'blocked',reason:'policy'})}),
     createEngine:(owner,callbacks,identityAdapter,identityContext)=>cadenceTransport.createEngine(owner,callbacks,identityAdapter,identityContext),
     mediaIdentity:scopedMediaIdentity,verifyPeerMediaKey:async()=>false,currentNick:owner=>isCurrent(owner)?currentNick??'':'' ,captureBroker,recordingControl:mediaRecordingControl,
@@ -2393,7 +2397,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         ||!(audiencePrefix===null||typeof audiencePrefix==='string'&&/^[!.@+]$/u.test(audiencePrefix)))return {kind:'held' as const,reason:'policy-changed' as const};
       if(isMemo&&(messageKind!=='message'||replyTo!==null||audiencePrefix!==null||text.includes('\n')||text.includes('\r')||text.includes('\0')))
         return {kind:'review-needed' as const,reason:'policy-changed' as const};
-      if(replyTo!==null&&!negotiatedCapabilities.has('draft/reply'))return {kind:'review-needed' as const,reason:'policy-changed' as const};
+      if(replyTo!==null&&!hasNegotiatedCapability(negotiatedCapabilities,'draft/reply'))return {kind:'review-needed' as const,reason:'policy-changed' as const};
       const membership=facts?.roomMembershipFacts(ticketRequest.owner,conversationId);
       if(audiencePrefix!==null&&(!statusMessagePrefixes.has(audiencePrefix)||policy.encryption!=='plain'||!policy.eligible||!membership?.joined||!membership.canSend||!membership.complete))return {kind:'held' as const,reason:'policy-changed' as const};
       if(messageKind==='action'&&text.includes('\n'))return {kind:'review-needed' as const,reason:'policy-changed' as const};
@@ -2532,7 +2536,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
             const dm=facts?.dmPolicySnapshot(pumpOwner,conversationId);
             if(!dm?.complete||dm.encrypted&&pumpOwner.accountId===null)continue;
           }
-          if(row.replyTo!==null&&!negotiatedCapabilities.has('draft/reply'))continue;
+          if(row.replyTo!==null&&!hasNegotiatedCapability(negotiatedCapabilities,'draft/reply'))continue;
           const dispatchId=makeRequestId(randomRef());if(!dispatchId)continue;
           const dispatchContext={schemaVersion:1 as const,requestId:dispatchId,owner:pumpOwner};
           const result=await scheduledCustody?.dispatch({...dispatchContext,scheduleRef:row.scheduleRef,expectedRevision:row.revision});
@@ -2571,7 +2575,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const membership=facts?.roomMembershipFacts(context.owner,intent.conversationId);
       if((intent.conversationId.startsWith('#')||intent.conversationId.startsWith('&'))&&(!membership?.joined||!membership.canSend))return null;
       if(intent.audiencePrefix!==null&&(!statusMessagePrefixes.has(intent.audiencePrefix)||!membership?.joined||!membership.canSend||!membership.complete))return null;
-      if(intent.replyTo!==null&&!negotiatedCapabilities.has('draft/reply'))return null;
+      if(intent.replyTo!==null&&!hasNegotiatedCapability(negotiatedCapabilities,'draft/reply'))return null;
       let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(intent.body);}catch{return null;}
       if(text.includes('\r')||text.includes('\0')||intent.messageKind==='action'&&text.includes('\n'))return null;
       const tags:Record<string,string>={};if(intent.replyTo)tags['+draft/reply']=intent.replyTo;
@@ -2664,7 +2668,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     return true;
   });
   const reserveMarkerRequest=(line:string,owner:OwnerSnapshot,requestId:RequestId):MarkerReservation|null=>{
-    if(!negotiatedCapabilities.has('draft/read-marker'))return null;
+    if(!hasNegotiatedCapability(negotiatedCapabilities,'draft/read-marker'))return null;
     let parsed:ReturnType<typeof parseIRCMessage>;try{parsed=parseIRCMessage(line);}catch{return null;}
     if(parsed.command!=='MARKREAD')return null;
     const rawTarget=parsed.params[0];const conversationId=rawTarget&&makeConversationId(rawTarget);if(!conversationId)return null;
@@ -3548,6 +3552,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           case 'autojoin-list': result=accountCommunity.listAutojoin(context); break;
           case 'autojoin-add': result=accountCommunity.addAutojoin({context,channel:p.channel as string}); break;
           case 'autojoin-remove': result=accountCommunity.removeAutojoin({context,channel:p.channel as string}); break;
+          case 'autojoin-clear': result=accountCommunity.clearAutojoin(context); break;
           case 'group-list': result=accountCommunity.listGroup(context); break;
           case 'group-add': result=accountCommunity.addGroup({context,nick:p.nick as string}); break;
           case 'group-remove': result=accountCommunity.removeGroup({context,nick:p.nick as string}); break;
@@ -5253,7 +5258,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const owner=snapshot();let webhookKey:string|null=null;let createOperationRef:string|null=null;let markerReservation:MarkerReservation|null=null;
       try{
         const parsed=parseIRCMessage(line);
-        if(parsed.command==='MARKREAD'&&negotiatedCapabilities.has('draft/read-marker')){
+        if(parsed.command==='MARKREAD'&&hasNegotiatedCapability(negotiatedCapabilities,'draft/read-marker')){
           markerReservation=reserveMarkerRequest(line,owner,requestId);
           if(!markerReservation)return {kind:'blocked',reason:'backpressure'};
         }

@@ -1210,6 +1210,8 @@ safetyShell kind title body guest extra dismissLabel dismissMsg confirmLabel con
                         [ button
                             [ attribute "type" "button"
                             , class "onyx-member-action"
+                            , attribute "data-dialog-close" "true"
+                            , attribute "aria-label" "Close safety options"
                             , attribute "data-testid" "person-safety-cancel"
                             , onClick dismissMsg
                             ]

@@ -6,7 +6,7 @@ import { makeAccountGeneration, makeAccountId, makeConnectionGeneration, makeLoc
 
 const compatibility = {
   buildId: 'a'.repeat(32), protocolVersion: 1,
-  storageSchemas: { vault: 5, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
+  storageSchemas: { vault: 6, privateCrypto: 2, platform: 1, tabIntents: 1, localWorkspaces: 1 },
   shellAssets: [{ path: '/app/', sha256: 'b'.repeat(64) }], publicNavigationPaths: ['/app/'],
 };
 

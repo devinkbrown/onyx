@@ -11,6 +11,7 @@
   --el-1: 0 1px 2px rgba(0, 0, 0, 0.25); --el-2: 0 6px 24px rgba(0, 0, 0, 0.35);
   --dur-fast: 120ms; --dur-base: 180ms; --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --hit: 44px; --hit-compact: 32px;
+  --z-base: 1; --z-sticky: 10; --z-nav: 30; --z-popover: 50; --z-sheet: 60; --z-modal: 80; --z-toast: 95;
   /* ---- Dark (Ocean) palette ---- */
   --onyx-bg: #0e1518;
   --onyx-panel: #151e22;
@@ -58,7 +59,9 @@
    on a light system. Only the paint changes; every component reads the
    same --onyx-* tokens. ---- */
 :root[data-theme="pearl"],
-:root[data-theme="frost"] {
+:root[data-theme="frost"],
+:root[data-theme="sepia"],
+:root[data-theme="mist"] {
   --onyx-bg: #f6f3ec;
   --onyx-panel: #ffffff;
   --onyx-panel-2: #efeae0;
@@ -258,8 +261,6 @@ html, body {
   background: var(--onyx-panel);
   border-bottom: 1px solid var(--onyx-line);
 }
-
-.onyx-brand { display: flex; align-items: center; gap: 10px; }
 
 .onyx-brand h1 {
   font-family: Georgia, "Times New Roman", serif;
@@ -689,61 +690,66 @@ html, body {
   color: var(--onyx-accent);
 }
 
-.onyx-main-calls {
+.onyx-recording-status {
   display: flex;
-  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding: 8px 16px;
+  background: var(--onyx-panel);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.onyx-main-calls {
+  display: block;
   overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
-.onyx-calls {
+.onyx-calls, .onyx-media-controls {
+  margin-inline: auto;
   max-width: 640px;
-  padding: 48px 24px;
-  width: 100%;
+  padding: 20px 16px;
 }
 
-.onyx-calls-kicker {
-  color: var(--onyx-faint);
-  font-size: 13px;
+.onyx-calls-title { margin: 0; font-size: 24px; }
+.onyx-calls-where { color: var(--onyx-dim); }
+.onyx-calls-caption-disclosure { color: var(--onyx-dim); font-size: 14px; margin-bottom: 0; }
+
+.onyx-calls-controls, .onyx-calls-join, .onyx-calls-quality-policies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.onyx-main-calls summary {
+  cursor: pointer;
+  padding-block: 12px;
   font-weight: 650;
 }
 
-.onyx-calls-status {
-  align-items: center;
-  color: var(--onyx-dim);
-  display: flex;
-  gap: 8px;
-  margin: 12px 0 0;
+.onyx-main-calls button {
+  background: var(--onyx-panel-2);
+  border: 1px solid var(--onyx-line);
+  border-radius: 8px;
+  color: var(--onyx-text);
+  cursor: pointer;
+  font: inherit;
+  min-height: var(--hit);
+  padding: 8px 12px;
+  max-width: 100%;
 }
 
-.onyx-calls-pip {
-  border-radius: 50%;
-  display: inline-block;
-  height: 8px;
-  width: 8px;
-  background: var(--onyx-faint);
+.onyx-main-calls button:disabled { cursor: default; opacity: .6; }
+.onyx-main-calls .onyx-calls-leave { background: var(--onyx-bad-soft); border-color: var(--onyx-bad); }
+.onyx-main-calls button[aria-pressed="true"],
+.onyx-main-calls .onyx-calls-primary {
+  background: var(--onyx-accent);
+  color: var(--onyx-accent-ink);
+  font-weight: 650;
 }
-
-.onyx-calls-pip[data-state="established"] { background: var(--onyx-accent); }
-.onyx-calls-pip[data-state="provisional"] { background: var(--onyx-warn); }
-.onyx-calls-pip[data-state="ringing_in"],
-.onyx-calls-pip[data-state="ringing_out"] { background: var(--onyx-warn); }
-
-.onyx-calls-where { color: var(--onyx-text); font-weight: 650; }
-
-.onyx-calls-title {
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 30px;
-  font-weight: 400;
-  letter-spacing: 0;
-  margin: 12px 0 0;
-}
-
-.onyx-calls-intro {
-  color: var(--onyx-dim);
-  font-size: 15px;
-  margin: 12px 0 0;
-  max-width: 56ch;
-}
+.onyx-calls-primary { margin-top: 16px; }
 
 .onyx-calls-outcome {
   border: 1px solid var(--onyx-line);
@@ -757,47 +763,26 @@ html, body {
 
 .onyx-calls-outcome span { color: var(--onyx-dim); }
 
-.onyx-calls-next {
-  color: var(--onyx-dim);
-  margin: 20px 0 0;
-  max-width: 60ch;
-}
-
-.onyx-calls-next strong { color: var(--onyx-text); }
-
-.onyx-calls-primary {
-  background: var(--onyx-accent);
-  border: 0;
-  border-radius: 6px;
-  color: var(--onyx-accent-ink);
-  cursor: pointer;
-  display: block;
-  font: inherit;
-  font-weight: 650;
-  margin-top: 24px;
-  padding: 10px 22px;
-}
-
-.onyx-calls-note {
-  color: var(--onyx-faint);
-  display: flex;
-  font-size: 13px;
-  gap: 8px;
-  margin: 16px 0 0;
-}
-
 .onyx-toaster {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 60;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: 8px;
   list-style: none;
   margin: 0;
   padding: 0;
-  max-width: min(360px, 90vw);
+  max-width: min(360px, calc(100vw - 32px));
+}
+@media (max-width: 47.99rem) {
+  .onyx-toaster {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    max-width: none;
+  }
 }
 
 .onyx-toast {
@@ -841,35 +826,33 @@ html, body {
 
 .guest-claim-chip {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  border: 1px solid var(--onyx-line);
-  border-radius: var(--r-sm);
-  padding: 6px 10px;
+  padding-inline: 12px 4px;
   background: var(--onyx-panel);
+  box-shadow: inset 0 1px 0 var(--onyx-line);
 }
 
-.guest-claim-chip__text { margin: 0; }
-
-.guest-claim-chip__actions { display: flex; gap: 6px; margin-left: auto; }
-
-.guest-claim-chip__keep {
-  color: var(--onyx-accent-ink);
-  background: var(--onyx-accent);
-  border: 1px solid var(--onyx-accent);
-  border-radius: 6px;
-  padding: 2px 10px;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.guest-claim-chip__dismiss {
-  color: var(--onyx-dim);
-  background: transparent;
+.guest-claim-chip button {
+  min-height: var(--hit);
+  min-width: var(--hit);
   border: none;
-  cursor: pointer;
-  font-size: 14px;
-  min-width: 44px;
+  background: transparent;
+  color: var(--onyx-dim);
+}
+
+.guest-claim-chip .guest-claim-chip__keep {
+  flex: 1;
+  text-align: left;
+  color: var(--onyx-text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 60.01rem) {
+  .guest-claim-chip { position: fixed; left: 72px; bottom: var(--sp-4); width: 256px; z-index: calc(var(--z-nav) + 1); }
+  .onyx-shell:has(.guest-claim-chip) .onyx-rail { padding-bottom: 88px; }
 }
 
 .guest-claim-veil {
@@ -1603,16 +1586,33 @@ html, body {
 .onyx-moderation-actions { display: flex; gap: 8px; }
 .onyx-member-confirm { border-color: var(--onyx-bad); }
 .onyx-member-confirm:disabled { cursor: not-allowed; opacity: 0.5; }
+.person-safety {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: max(var(--sp-4), env(safe-area-inset-top)) max(var(--sp-4), env(safe-area-inset-right)) max(var(--sp-4), env(safe-area-inset-bottom)) max(var(--sp-4), env(safe-area-inset-left));
+}
+.person-safety__backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--onyx-veil);
+}
 .person-safety__panel {
-  background: var(--onyx-panel-2);
+  position: relative;
+  z-index: 1;
+  background: var(--onyx-panel);
   border: 1px solid var(--onyx-line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
+  box-shadow: var(--el-2);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: 8px 0 8px 16px;
-  max-width: 360px;
-  padding: 12px;
+  width: min(420px, 100%);
+  max-height: 90dvh;
+  overflow-y: auto;
+  padding: var(--sp-4);
 }
 .person-safety__title { font-size: 15px; margin: 0; }
 .person-safety__body { font-size: 13px; margin: 0; }
@@ -1697,7 +1697,6 @@ html, body {
     padding-right: max(12px, env(safe-area-inset-right));
   }
 
-  .onyx-brand { order: 0; }
   .onyx-topbar > .onyx-conn {
     order: 1;
     margin-left: auto;
@@ -1739,9 +1738,7 @@ html, body {
   .onyx-thread-msg-text, .onyx-body { font-size: 16px; line-height: 1.55; }
   .onyx-thread-pane > div { flex-shrink: 0; }
   .onyx-topbar button,
-  .onyx-reconnect,
-  .onyx-shell .guest-claim-chip { flex-wrap: wrap; }
-  .onyx-shell .guest-claim-chip { flex-shrink: 0; }
+  .onyx-reconnect { flex-wrap: wrap; }
   .shell-topic-create { flex-wrap: wrap; min-width: 0; }
   .shell-topic-create-input { min-width: 0; max-width: 100%; }
 
@@ -1785,8 +1782,14 @@ html, body {
 .onyx-message-search__body { margin-top: 10px; }
 .onyx-message-search__count, .onyx-message-search__status { color: var(--onyx-dim); font-size: 12px; }
 .onyx-pins-veil, .onyx-media-veil {
-  position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end;
-  background: rgba(0, 0, 0, 0.55);
+  position: fixed; inset: 0; z-index: var(--z-sheet); display: flex; justify-content: flex-end;
+  background: var(--onyx-veil);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.onyx-thread-sheet {
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 .pins-panel, .room-media-index {
   width: min(460px, 100%); height: 100%; overflow-y: auto;
@@ -2406,17 +2409,10 @@ html, body {
 /* ---- Inbox dismiss is a full target ---- */
 .notif-center__dismiss { min-width: var(--hit); min-height: var(--hit); }
 
-/* ---- Calls: one column on phones ---- */
-@media (max-width: 60rem) { .onyx-main-calls { flex-direction: column; align-items: stretch; } .onyx-calls { padding: 20px 16px; max-width: none; } }
-
 /* ---- Brand once: the rail gem is the mark on wide screens ---- */
-@media (min-width: 60.01rem) { .onyx-shell .onyx-topbar > .onyx-brand { display: none; } }
+@media (min-width: 48rem) { .onyx-brand .onyx-gem { display: none; } }
 .onyx-primary-nav-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-md); text-decoration: none; }
 .onyx-primary-nav-mark:focus-visible { outline: 2px solid var(--onyx-focus); outline-offset: 2px; }
-
-/* ---- Keep-name prompt: a compact card, not a shell-wide strip ---- */
-.onyx-shell .guest-claim-chip { align-items: center; gap: var(--sp-2); min-height: 0; max-height: none; padding: 6px var(--sp-3); font-size: var(--fs-sm); }
-@media (min-width: 60.01rem) { .onyx-shell .guest-claim-chip { position: fixed; right: var(--sp-4); bottom: var(--sp-4); z-index: 30; width: min(360px, calc(100vw - 32px)); border: 1px solid var(--onyx-line); border-radius: var(--r-md); background: var(--onyx-panel); box-shadow: var(--el-2); } }
 
 /* ---- Touch targets: close buttons in sheets, checkbox rows, faces ---- */
 @media (hover: none), (max-width: 60rem) {
@@ -2431,7 +2427,7 @@ html, body {
 
 /* ---- Fix-pass follow-ups ---- */
 .onyx-shell .onyx-convo .onyx-composer > div.shell-composer-context { order: 0; }
-.onyx-shell .onyx-msg-menu-trigger:focus-visible { opacity: 1; outline: 2px solid var(--onyx-focus); outline-offset: 1px; }
+.onyx-shell .onyx-msg-menu-trigger:focus { opacity: 1; outline: 2px solid var(--onyx-focus); outline-offset: 1px; }
 @media (hover: none) {
   /* Touch: the trigger is always there (quiet), one compact square target
      (--hit-compact) at the row's top-right; long-press opens the menu too. */
@@ -2439,14 +2435,8 @@ html, body {
   .onyx-shell .onyx-message .onyx-msg-menu-trigger { width: var(--hit-compact); height: var(--hit-compact); margin: -2px 0 0 6px; }
   .onyx-shell .onyx-message:focus-within .onyx-msg-menu-trigger, .onyx-shell .onyx-msg-menu-trigger[aria-expanded="true"] { opacity: 1; }
 }
-/* min-height, never a fixed height with clipping: the copy must reflow at zoom. */
-.onyx-shell .guest-claim-chip { box-sizing: border-box; min-height: 48px; height: auto; max-height: none; padding: 4px var(--sp-3); flex-wrap: wrap; }
-.onyx-shell .guest-claim-chip__keep, .onyx-shell .guest-claim-chip__dismiss { min-height: 36px; }
-
 /* ---- Touch-target sweep (phones / touch) ---- */
 @media (hover: none), (max-width: 60rem) {
-  .onyx-shell .guest-claim-chip__keep, .onyx-shell .guest-claim-chip__dismiss { min-height: var(--hit); min-width: var(--hit); }
-  .onyx-shell .guest-claim-chip { height: auto; max-height: none; }
   .onyx-shell .onyx-message-search__button, .onyx-shell .onyx-message-search__recall-chip, .onyx-shell .onyx-message-search__vault-mode { min-width: var(--hit); min-height: var(--hit); }
   .onyx-shell .onyx-reading-bar button, .onyx-shell .onyx-earlier-button, .onyx-shell .onyx-latest-button { min-height: var(--hit); }
   .onyx-shell .onyx-profile-pop .onyx-member-actions .onyx-member-action, .onyx-shell .onyx-profile-pop .onyx-profile-close { min-height: var(--hit); min-width: var(--hit); }
@@ -2467,11 +2457,7 @@ html, body {
 .onyx-shell .onyx-composer > .onyx-topic { display: none; }
 
 /* ---- Fix-pass: specificity follow-ups ---- */
-.onyx-shell .onyx-msg-menu-trigger:focus { box-shadow: 0 0 0 2px var(--onyx-focus); outline: 2px solid var(--onyx-focus) !important; }
-@media (min-width: 60.01rem) {
-  /* Desktop keep-name card sits over the rail's quiet bottom, never over the composer. */
-  .onyx-shell .guest-claim-chip { left: 72px; right: auto; width: 296px; }
-}
+.onyx-shell .onyx-msg-menu-trigger:focus { box-shadow: 0 0 0 2px var(--onyx-focus); outline: 2px solid var(--onyx-focus); }
 @media (hover: none), (max-width: 60rem) {
   .onyx-shell .onyx-composer .onyx-reading-bar > button { min-height: var(--hit) !important; }
   .onyx-shell .onyx-thread-pane .onyx-earlier-button, .onyx-shell .onyx-thread-pane .onyx-latest-button { min-height: var(--hit) !important; }
@@ -2508,16 +2494,9 @@ html, body {
 }
 :root[data-theme="contrast"] { --onyx-line: #8a8a8a; --onyx-line-strong: #ffffff; --onyx-focus: #ffffff; }
 :root[data-theme="contrast"] .onyx-shell :where(button, input, textarea, select) { border-width: 2px; }
-/* Phones: 44px resting height (within the 8% docked-strip budget), still grows at zoom. */
-@media (hover: none), (max-width: 60rem) {
-  .onyx-shell .guest-claim-chip { min-height: var(--hit); height: auto; max-height: none; padding-block: 0; border-block-width: 0; border-inline-width: 0; border-radius: 0; box-shadow: inset 0 1px 0 var(--onyx-line); }
-  /* The gold fill is inset (~34px pill) while the hit box stays 44px. */
-  .onyx-shell .guest-claim-chip__keep { border-width: 5px 0; border-style: solid; border-color: transparent; background-clip: padding-box; border-radius: 11px; }
-}
-
 /* Phones: the gem (no wordmark) marks the brand on Home and the collection
    pages, where there is no icon rail and no back control. */
-@media (max-width: 60rem) {
+@media (max-width: 47.99rem) {
   .onyx-shell:is([data-nav="home"], [data-nav="calls"], [data-collection-open="true"]) .onyx-topbar > .onyx-brand { display: flex; order: -1; }
   .onyx-shell:is([data-nav="home"], [data-nav="calls"], [data-collection-open="true"]) .onyx-topbar > .onyx-brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
@@ -2526,7 +2505,6 @@ html, body {
 /* Touch: the blanket 44px button minimum would make the name line 44px tall.
    Padding keeps a ~44px hit area; the negative margin cancels it in layout. */
 @media (max-width: 60rem) { .onyx-shell .onyx-row-head .onyx-sender { min-height: 0; padding-block: 12px; margin-block: -12px; } }
-@media (min-width: 60.01rem) { .onyx-shell .guest-claim-chip { width: 256px; } }
 /* Persistent call bar (every shell page but the Calls hub). */
 .onyx-call-bar { display: flex; align-items: center; gap: var(--sp-2); min-height: 40px; padding: 4px var(--sp-4); background: color-mix(in srgb, var(--onyx-ok) 14%, var(--onyx-panel)); border-bottom: 1px solid var(--onyx-line); font-size: var(--fs-sm); }
 .onyx-call-bar-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--onyx-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--onyx-ok) 25%, transparent); }
@@ -2571,9 +2549,6 @@ html, body {
 /* ?ws= pinned to a non-Onyx server: shown above sign-in password fields. */
 .onyx-custom-server-warning { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--onyx-warn); border-radius: 8px; font-size: 13px; line-height: 1.5; color: var(--onyx-text); background: var(--onyx-panel-2); overflow-wrap: anywhere; }
 
-/* Desktop keep-name card is fixed over the rail's bottom: reserve room so
-   the last conversation rows can scroll clear of it. */
-@media (min-width: 60.01rem) { .onyx-shell:has(.guest-claim-chip) .onyx-rail { padding-bottom: 88px; } }
 @media (prefers-reduced-motion: reduce) { .onyx-shell .onyx-advanced-server > summary::before, .onyx-shell #advanced-panel summary::before { transition: none; } }
 
 @media (max-width: 47.99rem) {
@@ -2598,3 +2573,279 @@ html, body {
 .notif-center__group details[open] > summary {
   border-block-end: 1px solid var(--onyx-line);
 }
+
+/* ===================================================================
+   Appearance preferences (live html[data-*] rules written by ports.js)
+   =================================================================== */
+:root[data-font-scale="sm"] { --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13.5px; --fs-body: 14px; --fs-lg: 16px; }
+:root[data-font-scale="md"] { --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-body: 16px; --fs-lg: 18px; }
+:root[data-font-scale="lg"] { --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 16.5px; --fs-body: 18px; --fs-lg: 20px; }
+:root[data-font-scale] .onyx-shell .onyx-msg-text { font-size: var(--fs-body); }
+
+:root[data-density="compact"] .onyx-shell .onyx-message { padding-block: 2px; }
+:root[data-density="compact"] .onyx-shell .onyx-avatar--sm { width: 1.65rem; height: 1.65rem; font-size: 0.65rem; }
+:root[data-density="compact"] .onyx-shell .onyx-rail-conversation { min-height: 36px; padding-block: 3px; }
+:root[data-density="roomy"] .onyx-shell .onyx-message { padding-block: 10px; }
+:root[data-density="roomy"] .onyx-shell .onyx-avatar--sm { width: 2.25rem; height: 2.25rem; font-size: 0.78rem; }
+:root[data-density="roomy"] .onyx-shell .onyx-rail-conversation { min-height: 52px; padding-block: 8px; }
+
+:root[data-hide-events="1"] .onyx-shell .onyx-system { display: none; }
+
+:root[data-width="narrow"] .onyx-shell .onyx-transcript { max-width: 720px; margin-inline: auto; width: 100%; }
+:root[data-width="wide"] .onyx-shell .onyx-transcript { max-width: 1040px; margin-inline: auto; width: 100%; }
+:root[data-width="full"] .onyx-shell .onyx-transcript { max-width: none; width: 100%; }
+:root[data-reader="1"] .onyx-shell .onyx-msg-text { max-width: 68ch; line-height: 1.65; }
+
+:root[data-reduce-motion="1"] *, :root[data-reduce-motion="1"] *::before, :root[data-reduce-motion="1"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .onyx-shell *, .onyx-shell *::before, .onyx-shell *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-high-contrast="1"] .onyx-shell,
+:root[data-high-contrast="1"] .ap {
+  --onyx-line: var(--onyx-line-strong);
+  --onyx-dim: var(--onyx-text);
+  --onyx-faint: var(--onyx-text);
+}
+:root[data-high-contrast="1"] .onyx-shell :focus-visible { outline-width: 3px; }
+@media (prefers-contrast: more) {
+  .onyx-shell, .ap {
+    --onyx-line: var(--onyx-line-strong);
+    --onyx-dim: var(--onyx-text);
+    --onyx-faint: var(--onyx-text);
+  }
+  .onyx-shell :focus-visible { outline-width: 3px; }
+}
+
+:root[data-reduce-transparency="1"] .ap-background-host { background-image: none !important; }
+.ap-background-host[data-background-id="deep-current"] { background-image: radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--onyx-info) 18%, transparent), transparent 60%); }
+.ap-background-host[data-background-id="caustics"] { background-image: radial-gradient(circle at 75% 15%, color-mix(in srgb, var(--onyx-accent) 16%, transparent), transparent 55%), radial-gradient(circle at 20% 80%, color-mix(in srgb, var(--onyx-info) 14%, transparent), transparent 55%); }
+.ap-background-host[data-background-id="bioluminescence"] { background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--onyx-info) 22%, transparent), transparent 65%); }
+.ap-background-host[data-background-id="gold-veins"] { background-image: linear-gradient(135deg, color-mix(in srgb, var(--gold) 12%, transparent) 0%, transparent 45%, color-mix(in srgb, var(--gold) 10%, transparent) 100%); }
+.ap-background-host[data-background-id="paper-grain"] { background-image: radial-gradient(color-mix(in srgb, var(--onyx-text) 6%, transparent) 1px, transparent 0); background-size: 16px 16px; }
+.ap-background-host[data-background-id="ink-wash"] { background-image: linear-gradient(180deg, color-mix(in srgb, var(--onyx-text) 7%, transparent), transparent 65%); }
+.ap-background-host[data-background-id="ember"] { background-image: radial-gradient(circle at 80% 10%, color-mix(in srgb, var(--shu) 18%, transparent), transparent 55%); }
+.ap-background-host[data-background-id="forest"] { background-image: radial-gradient(ellipse at 30% 20%, color-mix(in srgb, var(--onyx-ok) 15%, transparent), transparent 60%); }
+.ap-background-host[data-background-id="mist"] { background-image: linear-gradient(160deg, color-mix(in srgb, var(--onyx-dim) 14%, transparent), transparent 60%); }
+.ap-background-host[data-background-id="resin"] { background-image: radial-gradient(circle at 15% 15%, color-mix(in srgb, var(--onyx-warn) 18%, transparent), transparent 55%); }
+.ap-background-host[data-background-id="volcanic"] { background-image: radial-gradient(ellipse at 70% 90%, color-mix(in srgb, var(--shu) 16%, transparent), transparent 60%); }
+.ap-background-host[data-background-id="frost"] { background-image: linear-gradient(180deg, color-mix(in srgb, var(--onyx-info) 12%, transparent), transparent 55%); }
+
+/* Mobile popover safety */
+@media (max-width: 30rem) {
+  .onyx-schedule-pop {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    z-index: var(--z-popover);
+  }
+}
+
+/* Previously unstyled chrome blocks */
+.onyx-outbox-chrome, .onyx-media-call-controls, .onyx-media-device-preferences,
+.onyx-media-transcript, .onyx-call-setup, .onyx-caption-controls, .encrypted-room-setup {
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-md);
+  background: var(--onyx-panel);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* Room header E2EE & star pills */
+.onyx-room-e2ee-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--onyx-line);
+  background: var(--onyx-panel-2);
+  color: var(--onyx-ok);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.onyx-room-star[aria-pressed="true"] { color: var(--onyx-accent); border-color: var(--onyx-accent); }
+
+/* Calls Video/Screen Stage */
+.onyx-call-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 960px;
+}
+.onyx-call-video-surface {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-3);
+  min-height: 180px;
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--onyx-line);
+  background: var(--onyx-panel);
+}
+.onyx-call-remote-stage, .onyx-call-local-video {
+  min-height: 160px;
+  border-radius: var(--r-md);
+  background: var(--onyx-bg);
+  border: 1px solid var(--onyx-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--onyx-dim);
+  font-size: var(--fs-sm);
+}
+.onyx-call-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.onyx-call-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--onyx-line);
+  background: var(--onyx-panel);
+}
+.onyx-call-tile--speaking { border-color: var(--onyx-ok); box-shadow: 0 0 0 2px color-mix(in srgb, var(--onyx-ok) 35%, transparent); }
+.onyx-call-tile-meta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.onyx-call-dock {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--onyx-line);
+  background: var(--onyx-panel);
+}
+.onyx-call-dock button { min-height: var(--hit); }
+.onyx-call-dock button[aria-pressed="true"] { border-color: var(--onyx-accent); background: var(--onyx-accent-soft); }
+.onyx-call-dock .onyx-calls-leave { background: var(--onyx-bad-soft); border-color: var(--onyx-bad); color: var(--onyx-bad); }
+.onyx-call-react-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.onyx-call-diagnostics { border: 1px solid var(--onyx-line); border-radius: var(--r-md); background: var(--onyx-panel); padding: var(--sp-2) var(--sp-3); }
+.onyx-call-diagnostics > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; font-weight: 600; }
+
+/* Categorized RuntimeServices sections */
+.runtime-services-group {
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-md);
+  background: var(--onyx-panel);
+  margin-bottom: var(--sp-2);
+}
+.runtime-services-group > summary {
+  cursor: pointer;
+  min-height: var(--hit);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-3);
+  font-weight: 600;
+}
+.runtime-services-group[open] > summary { border-bottom: 1px solid var(--onyx-line); }
+.runtime-services-group .runtime-services-actions { padding: var(--sp-3); }
+
+/* Quick Switcher (Cmd+K) & Keyboard Shortcuts */
+.onyx-shell .onyx-topbar > .onyx-convo-tool {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  min-width: var(--hit);
+  min-height: var(--hit);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--onyx-dim);
+  cursor: pointer;
+}
+@media (max-width: 47.99rem) {
+  .onyx-shell .onyx-topbar > .onyx-convo-tool { order: 1; }
+}
+.onyx-shell .onyx-topbar > .onyx-convo-tool:hover { background: var(--onyx-panel-2); color: var(--onyx-text); }
+.onyx-shell .onyx-topbar > .onyx-convo-tool:focus-visible { outline: 2px solid var(--onyx-focus); outline-offset: 2px; }
+.onyx-quickswitch-veil {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  align-items: start;
+  justify-items: center;
+  padding: max(12vh, env(safe-area-inset-top)) var(--sp-4) var(--sp-4);
+  background: var(--onyx-veil);
+}
+.onyx-quickswitch-panel {
+  width: min(540px, 100%);
+  max-height: 70dvh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--onyx-line-strong);
+  background: var(--onyx-panel);
+  box-shadow: var(--el-2);
+}
+.onyx-quickswitch-input { width: 100%; min-height: var(--hit); font-size: var(--fs-md); }
+.onyx-quickswitch-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.onyx-quickswitch-item button { width: 100%; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); text-align: left; border-color: transparent; background: transparent; }
+.onyx-quickswitch-item button:hover, .onyx-quickswitch-item button.is-active { background: var(--onyx-panel-2); border-color: var(--onyx-line); }
+.onyx-quickswitch-kind { font-size: var(--fs-xs); color: var(--onyx-dim); }
+
+/* Operator / Event Spine Desk & Room Modes */
+.onyx-oper-desk, .onyx-room-modes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-md);
+  background: var(--onyx-panel);
+}
+.onyx-oper-grid, .onyx-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sp-2);
+}
+.onyx-mode-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+
+/* Composer emoji popover & drag-over hint */
+.onyx-composer.is-drag-over { outline: 2px dashed var(--onyx-accent); outline-offset: -4px; background: var(--onyx-accent-soft); }
+.onyx-composer-emoji-pop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: var(--sp-2);
+  border: 1px solid var(--onyx-line);
+  border-radius: var(--r-md);
+  background: var(--onyx-panel);
+  box-shadow: var(--el-2);
+}
+.onyx-composer-emoji-pop button { min-width: 36px; min-height: 36px; padding: 0; font-size: 18px; background: transparent; border-color: transparent; }
+.onyx-composer-emoji-pop button:hover { background: var(--onyx-panel-2); }
+
+/* Inline memo composer in Inbox */
+.onyx-memo-box { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border-top: 1px solid var(--onyx-line); }
+.onyx-memo-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.onyx-memo-row input { flex: 1 1 140px; min-height: 40px; }

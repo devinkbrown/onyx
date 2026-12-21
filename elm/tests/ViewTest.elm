@@ -475,7 +475,7 @@ suite =
             \_ ->
                 let
                     html =
-                        query { blank | connection = Offline }
+                        queryRaw { blank | connection = Offline }
                 in
                 Expect.all
                     [ \_ ->
@@ -565,10 +565,20 @@ suite =
                             |> Query.has [ Selector.attribute (Attr.attribute "aria-expanded" "true") ]
                     ]
                     ()
-        , test "blank model renders the welcome empty state" <|
+        , test "empty Home welcomes a guest and empty tabs name the right conversation type" <|
             \_ ->
-                query blank
-                    |> Query.has [ Selector.text "Welcome to Onyx" ]
+                let
+                    pane section =
+                        queryRaw { blank | navSection = section }
+                            |> Query.find [ Selector.class "onyx-thread-pane" ]
+                in
+                Expect.all
+                    [ \_ -> queryRaw blank |> Query.has [ Selector.text "Welcome to Onyx" ]
+                    , \_ -> pane Nav.Rooms |> Query.has [ Selector.text "Choose a room" ]
+                    , \_ -> pane Nav.Messages |> Query.has [ Selector.text "Choose a direct message" ]
+                    , \_ -> pane Nav.Messages |> Query.hasNot [ Selector.text "Browse rooms" ]
+                    ]
+                    ()
         , test "offline model keeps the composer enabled with queue guidance" <|
             \_ ->
                 let
@@ -4420,7 +4430,7 @@ suite =
                         |> Query.count (Expect.equal 0)
             ]
         , describe "guest claim"
-            [ test "guest chip offers to keep the nick" <|
+            [ test "guest action names the account being created" <|
                 \_ ->
                     let
                         q =
@@ -4432,7 +4442,7 @@ suite =
                                 |> Query.has [ Selector.text "kai" ]
                         , \_ ->
                             Query.find [ Selector.attribute (Attr.attribute "data-testid" "guest-claim-open") ] q
-                                |> Query.has [ Selector.text "Keep" ]
+                                |> Query.has [ Selector.text "Create account for ", Selector.text "kai" ]
                         ]
                         ()
             , test "authed account hides the chip" <|
@@ -4597,7 +4607,7 @@ suite =
                             query { blank | callsOpen = True }
                     in
                     Expect.all
-                        [ \_ -> Query.has [ Selector.text "Talk where the conversation already lives." ] q
+                        [ \_ -> Query.has [ Selector.text "Start a call" ] q
                         , \_ -> Query.has [ Selector.text "Choose a room" ] q
                         , \_ -> Query.find [ Selector.class "onyx-calls" ] q |> Query.findAll [ Selector.tag "button" ] |> Query.count (Expect.equal 1)
                         ]
@@ -4618,9 +4628,8 @@ suite =
                     in
                     Expect.all
                         [ \_ -> Query.has [ Selector.text "Incoming call" ] q
-                        , \_ -> Query.has [ Selector.text "Incoming" ] q
                         , \_ ->
-                            Query.findAll [ Selector.text "Your call is still here." ] q
+                            Query.findAll [ Selector.text "In call" ] q
                                 |> Query.count (Expect.equal 0)
                         , \_ -> Query.find [ Selector.class "onyx-calls" ] q |> Query.findAll [ Selector.tag "button" ] |> Query.count (Expect.equal 1)
                         ]
@@ -4640,10 +4649,10 @@ suite =
                             query { blank | callsOpen = True, calls = calls }
                     in
                     Expect.all
-                        [ \_ -> Query.has [ Selector.text "Your call is still here." ] q
+                        [ \_ -> Query.has [ Selector.text "In call" ] q
                         , \_ ->
                             query { blank | callsOpen = True, calls = calls }
-                                |> Query.find [ Selector.tag "button", Selector.containing [ Selector.text "Return to call" ] ]
+                                |> Query.find [ Selector.tag "button", Selector.containing [ Selector.text "Back to chat" ] ]
                                 |> Event.simulate Event.click
                                 |> Event.expect (CallsReturnToCall "#room")
                         , \_ ->

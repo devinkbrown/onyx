@@ -1551,23 +1551,19 @@ init rawFlags url key =
             ConnectGate.arm
 
         connectGate =
-            case ( base.route, base.pendingDeepLinkJoin ) of
-                ( Route.App, Just room ) ->
-                    if Dict.get "signin" base.inviteParams == Just "1" then
-                        Just { gate | mode = ConnectGate.SignIn, room = room }
+            if base.route == Route.App && Dict.get "signin" base.inviteParams == Just "1" then
+                Just { gate | mode = ConnectGate.SignIn, room = Maybe.withDefault "" base.pendingDeepLinkJoin }
 
-                    else if pinnedNick /= Nothing then
-                        Nothing
+            else if pinnedNick /= Nothing then
+                Nothing
 
-                    else
+            else
+                case ( base.route, base.pendingDeepLinkJoin ) of
+                    ( Route.App, Just room ) ->
                         Invite.parseGuestName (Dict.get "as" base.inviteParams)
                             |> Maybe.map (\name -> { gate | name = name, room = room, submitOnConnect = True })
 
-                _ ->
-                    if pinnedNick /= Nothing then
-                        Nothing
-
-                    else
+                    _ ->
                         Just gate
     in
     ( { app =

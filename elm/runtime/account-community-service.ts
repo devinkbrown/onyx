@@ -2,7 +2,7 @@ import { parseIRCMessage, formatIRCLine } from '../../src/lib/irc/parser';
 import type { OwnerSnapshot, PrivateIngressEvent, RequestContext, RequestId, SendAdmission } from './contracts';
 
 export type CommunitySection = 'autojoin' | 'nick-group';
-export type CommunityOperation = 'list' | 'add' | 'remove' | 'primary';
+export type CommunityOperation = 'list' | 'add' | 'remove' | 'clear' | 'primary';
 export type CommunityReason = null | 'invalid-request' | 'owner-changed' | 'account-proof-required' | 'busy'
   | 'offline' | 'backpressure' | 'transport-error' | 'response-timeout' | 'invalid-response' | 'server-rejected' | 'unsupported';
 export type CommunityStatus = 'idle' | 'pending' | 'ready' | 'unknown' | 'rejected' | 'unsupported';
@@ -200,7 +200,7 @@ export function createAccountCommunityService(deps: AccountCommunityDependencies
       entry.stagedGroup.push({ nick, primary: match[2] !== undefined }); return 'consumed';
     }
     const expected = entry.section === 'autojoin'
-      ? entry.operation === 'add' ? 'AUTOJOIN added' : 'AUTOJOIN removed'
+      ? entry.operation === 'add' ? 'AUTOJOIN added' : entry.operation === 'clear' ? 'AUTOJOIN cleared' : 'AUTOJOIN removed'
       : entry.operation === 'add' ? 'GROUP nick added' : entry.operation === 'remove' ? 'GROUP nick removed' : 'GROUP primary set';
     if (text === expected) { entry.acknowledged = true; beginReconcile(entry); return 'consumed'; }
     const expectedFailure = entry.section === 'autojoin'
@@ -253,6 +253,7 @@ export function createAccountCommunityService(deps: AccountCommunityDependencies
     listAutojoin(context: RequestContext): CommunityResult { return start(context, 'autojoin', 'list', listLine('autojoin'), null); },
     addAutojoin(input: { context: RequestContext; channel: string }): CommunityResult { return start(input.context, 'autojoin', 'add', formatIRCLine('AUTOJOIN', 'ADD', input.channel).trimEnd(), input.channel); },
     removeAutojoin(input: { context: RequestContext; channel: string }): CommunityResult { return start(input.context, 'autojoin', 'remove', formatIRCLine('AUTOJOIN', 'DEL', input.channel).trimEnd(), input.channel); },
+    clearAutojoin(context: RequestContext): CommunityResult { return start(context, 'autojoin', 'clear', formatIRCLine('AUTOJOIN', 'CLEAR').trimEnd(), null); },
     listGroup(context: RequestContext): CommunityResult { return start(context, 'nick-group', 'list', listLine('nick-group'), null); },
     addGroup(input: { context: RequestContext; nick: string }): CommunityResult { return start(input.context, 'nick-group', 'add', formatIRCLine('GROUP', 'ADD', input.nick).trimEnd(), input.nick); },
     removeGroup(input: { context: RequestContext; nick: string }): CommunityResult { return start(input.context, 'nick-group', 'remove', formatIRCLine('GROUP', 'DEL', input.nick).trimEnd(), input.nick); },
