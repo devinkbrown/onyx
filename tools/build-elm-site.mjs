@@ -230,8 +230,18 @@ async function main() {
     const swFile = resolve(outDir, 'sw.js');
     execFileSync(esbuild, ['--minify', '--target=es2022', '--keep-names', `--outfile=${swFile}.min`, swFile], { stdio: 'pipe' });
     const minifiedSw = await readFile(`${swFile}.min`, 'utf8');
-    if (minifiedSw.split('__ONYX_SW_BUILD_CONFIG__').length === 2) {
-      await rename(`${swFile}.min`, swFile);
+    // deploy.sh and verify-live-shell.mjs match `const BUILD_ENVELOPE = ({.*?});\n`.
+    const normalizedSw = minifiedSw.replace(
+      /const BUILD_ENVELOPE\s*=\s*__ONYX_SW_BUILD_CONFIG__;/u,
+      'const BUILD_ENVELOPE = __ONYX_SW_BUILD_CONFIG__;\n',
+    );
+    if (
+      normalizedSw.split('__ONYX_SW_BUILD_CONFIG__').length === 2
+      && normalizedSw.includes('const BUILD_ENVELOPE = __ONYX_SW_BUILD_CONFIG__;\n')
+    ) {
+      await writeFile(swFile, normalizedSw);
+      const { rm } = await import('node:fs/promises');
+      await rm(`${swFile}.min`, { force: true });
     } else {
       const { rm } = await import('node:fs/promises');
       await rm(`${swFile}.min`, { force: true });
