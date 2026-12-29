@@ -158,7 +158,7 @@ the server retains an `ACCESS_COPIED` NOTE advisory and a NOTICE fallback.
 
 ## Absent-by-design (§16 — must NOT implement)
 
-No STARTTLS · no WEBIRC/identd · no OPER (491) · no DCC filehost ·
+No STARTTLS · no WEBIRC/identd · no OPER (491) · no DCC filehost (IRC `FILEHOST` avatar/background quota & tickets are supported via `ISUPPORT FILEHOST` and `/filehost`) ·
 no pseudo-clients · no +w WALLOPS · no `ocean/*` caps.
 Enforced by: no such modules/commands in Elm; new code uses English
 subsystem names (Cadence, Mooring); memos are `MEMO` only.

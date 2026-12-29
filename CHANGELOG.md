@@ -6,6 +6,22 @@ contracts are documented separately.
 
 ## Unreleased
 
+### Server parity, credential step-up, and hardening (2026-12-29)
+
+- **30-wave client, runtime, and public site audit (`22a90d73`, `457223d4`):**
+  Hardened Elm/runtime ownership boundaries, IDB v6 storage, service-worker
+  `BUILD_ENVELOPE` preservation, and full Onyx Server parity.
+- **Credential step-up & passkey lock (`0c9eee82`):** Added private-runtime
+  step-up forms (`<current-password> [<2fa-code>]`, zeroized immediately after
+  framing; never exposed to Elm) for `TOTP ENROLL`, `RECOVERYCODES GENERATE` /
+  `CLEAR`, `WEBAUTHN REGISTER`, `WEBAUTHN REMOVE`, and `WEBAUTHN LOCK` ("Lock
+  password login" in Account and Local Services), plus immediate `464`
+  (`ERR_PASSWDMISMATCH`), `STEPUP_REQUIRED`, `INSECURE_TRANSPORT`, and
+  `PASSKEY_REQUIRED` error handling.
+- **`FILEHOST` discovery & slash command (`0c9eee82`):** Added `FILEHOST`
+  `ISUPPORT` validation/projection in `elm/src/Isupport.elm` and
+  `/filehost <status|ticket avb|bgb>` in `elm/src/App.elm`.
+
 ### Interface overhaul (2026-11-05/06)
 
 - **Connect gate** before the app: continue as guest, sign in, or create an

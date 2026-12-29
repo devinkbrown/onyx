@@ -194,21 +194,31 @@ messages, and failures use `FAIL WEBAUTHN …`. The client answers with `WEBAUTH
 ceremony in the private runtime (`elm/runtime/private-passkey-management.ts`,
 `private-webauthn-reply.ts`).
 
-**Register a passkey** (must already be logged in):
+**Register a passkey** (must already be logged in over TLS; password sessions require step-up `<current-password> [<2fa-code>]`, while passkey or SASL EXTERNAL sessions may omit it):
 
 ```
-→ WEBAUTHN REGISTER [label]
+→ WEBAUTHN REGISTER [label [<current-password> [<2fa-code>]]]
 ← :<server> EVENT <nick> WEBAUTHN REGISTER-CHALLENGE <chal_b64url> <rp_id> :<account>
 → WEBAUTHN REGISTER-FINISH <credId_b64url> <clientDataJSON_b64url> <authData_b64url>
 ← :<server> EVENT <nick> WEBAUTHN REGISTERED <credId_b64url> :<label>
 ```
 
-**Sign in with a passkey** (passwordless; no prior login):
+**Remove a passkey or lock password login** (TLS + step-up on password sessions):
+
+```
+→ WEBAUTHN REMOVE <credId_b64url> [<current-password> [<2fa-code>]]
+← :<server> EVENT <nick> WEBAUTHN REMOVED :<credId_b64url>
+
+→ WEBAUTHN LOCK [<current-password> [<2fa-code>]]
+← :<server> EVENT <nick> WEBAUTHN LOCKED :password login disabled
+```
+
+**Sign in with a passkey** (passwordless; over TLS; no prior login):
 
 ```
 → WEBAUTHN AUTH <account>
 ← :<server> EVENT <nick> WEBAUTHN AUTH-CHALLENGE <chal_b64url> <rp_id> :<account>
-← :<server> EVENT <nick> WEBAUTHN ALLOW-CRED <credId_b64url> (0..n, one per allowed credential)
+← :<server> EVENT <nick> WEBAUTHN ALLOW-CRED <credId_b64url> (only emitted when already authenticated to that exact account; empty for unauthenticated sign-in so discoverable passkeys work without an account-enumeration oracle)
 → WEBAUTHN AUTH-FINISH <credId_b64url> <clientDataJSON_b64url> <authData_b64url> <sig_b64url>
 ← (IDENTIFY login side effects — you are now logged in)
 ```
@@ -268,7 +278,10 @@ Onyx should reconnect instantly into its live session instead of a JOIN storm.
 | `SEEN <account>` | Last seen/login + recent login history |
 | `MEMO [LIST\|CLEAR\|SEND <account> :msg\|FORWARD <account>\|OFF\|IGNORE ADD\|DEL\|LIST <account>]` | Offline account messages; delivered + cleared on login. Command name is **`MEMO` only** (no `TEGAMI` alias). |
 | `VHOST [USE\|OFF\|CLAIM\|REQUEST\|LIST\|…]` | Visible host personas; applying broadcasts native `CHGHOST` to capable peers |
-| `CERTADD` / `CERTLIST` / `CERTDEL <fp>` | Bind/list/remove TLS client-cert fingerprints for SASL EXTERNAL |
+| `CERTADD [<current-password> [<2fa-code>]]` / `CERTLIST` / `CERTDEL <fp>` | Bind/list/remove TLS client-cert fingerprints for SASL EXTERNAL (`CERTADD` requires step-up on password sessions) |
+| `TOTP ENROLL [<current-password> [<2fa-code>]]` / `CONFIRM <code>` / `DISABLE` / `STATUS` | Manage RFC 6238 TOTP 2FA (`ENROLL` requires TLS + step-up on password sessions) |
+| `RECOVERYCODES STATUS` / `GENERATE [<pw> [<2fa>]]` / `CLEAR [<pw> [<2fa>]]` / `LOGIN <acct> <code>` | Single-use offline recovery codes (`GENERATE`/`CLEAR` require step-up on password sessions) |
+| `FILEHOST STATUS` / `FILEHOST TICKET <avb\|bgb>` | Inspect avatar/background filehost quota or mint a single-use upload ticket over TLS (advertised via `ISUPPORT FILEHOST`) |
 
 Service failures use IRCv3 `FAIL <CMD> <CODE>` (e.g. `ACCOUNT_REQUIRED`,
 `TEMPORARILY_UNAVAILABLE`, `NEED_MORE_PARAMS`). Command-specific service replies
