@@ -159,3 +159,31 @@ test("no searchHotkey port means no listener, no crash", () => {
     cleanup();
   }
 });
+
+test("ctrl+k does not fire behind a non-quickswitch modal dialog, and toggles when clear", () => {
+  const h = harness({ modal: true });
+  let clicks = 0;
+  const origQuery = globalThis.document.querySelector;
+  globalThis.document.querySelector = (selector) => {
+    if (selector === '[data-testid="quickswitch-toggle"]') return { click() { clicks += 1; } };
+    return origQuery(selector);
+  };
+  try {
+    const blocked = key({ key: "k", ctrlKey: true, keyCode: 75 });
+    press(h, blocked);
+    assert.equal(blocked.prevented, false);
+    assert.equal(clicks, 0);
+
+    globalThis.document.querySelector = (selector) => {
+      if (selector === '[data-testid="quickswitch-toggle"]') return { click() { clicks += 1; } };
+      if (selector === ".onyx-shell") return {};
+      return null;
+    };
+    const allowed = key({ key: "k", ctrlKey: true, keyCode: 75 });
+    press(h, allowed);
+    assert.equal(allowed.prevented, true);
+    assert.equal(clicks, 1);
+  } finally {
+    cleanup();
+  }
+});

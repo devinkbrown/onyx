@@ -24674,6 +24674,10 @@ foldStandardReply model message =
                     if reply.command == "SESSION" then
                         foldSessionReply model message reply
 
+                    else if reply.command == "FILEHOST" && reply.kind == Wire.Note && reply.code == "TICKET" then
+                        -- Never retain single-use FILEHOST bearer tickets in Elm state or logs.
+                        ( model, [] )
+
                     else if reply.command == "MEDIA" then
                         -- Preserve source-supported FAIL/WARN MEDIA handling;
                         -- successful presence arrives through the typed EVENT fold.
@@ -47291,7 +47295,7 @@ updateRaw msg initialModel =
             ( { model | quickSwitchQuery = String.left 128 nextQuery, quickSwitchIndex = 0 }, [] )
 
         QuickSwitchMove delta ->
-            ( { model | quickSwitchIndex = max 0 (model.quickSwitchIndex + delta) }, [] )
+            ( { model | quickSwitchIndex = model.quickSwitchIndex + delta }, [] )
 
         QuickSwitchClose ->
             ( { model | quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [] )
@@ -47361,9 +47365,15 @@ updateRaw msg initialModel =
             ( { model | composerEmojiOpen = not model.composerEmojiOpen }, [] )
 
         ComposerEmojiPick glyph ->
-            ( { model | composer = model.composer ++ glyph, composerEmojiOpen = False }
-            , [ FocusElement "onyx-composer-input" ]
-            )
+            if retainedDraftLocked model then
+                ( { model | composerEmojiOpen = False }, [] )
+
+            else
+                let
+                    ( updated, out ) =
+                        update (ComposerInput (model.composer ++ glyph)) { model | composerEmojiOpen = False }
+                in
+                ( updated, out ++ [ FocusElement "onyx-composer-input" ] )
 
         RoomTopicEditCancel ->
             ( { model | roomTopicDraft = Nothing }, [ FocusElement "room-topic-edit" ] )

@@ -147,12 +147,38 @@ privateAccountStatusView model =
                         "failed" -> "The account operation failed."
                         "accepted" -> outcome
                         _ -> ""
+                title =
+                    case status.action of
+                        "totp-enroll" -> "Two-factor setup"
+                        "totp-confirm" -> "Two-factor confirmation"
+                        "totp-disable" -> "Two-factor removal"
+                        "totp-status" -> "Two-factor status"
+                        "recovery-generate" -> "Recovery codes"
+                        "recovery-clear" -> "Clear recovery codes"
+                        "recovery-status" -> "Recovery-code status"
+                        "recovery-login" -> "Recovery-code sign-in"
+                        "account-email" -> "Email update"
+                        "account-password" -> "Password change"
+                        "account-certificate-reset" -> "Certificate password reset"
+                        "account-drop" -> "Account deletion"
+                        "password-reset-request" -> "Password reset request"
+                        "password-reset-confirm" -> "Password reset"
+                        "account-register" -> "Account registration"
+                        "account-verify" -> "Email verification"
+                        _ -> "Private account operation"
+
+                statusModifier =
+                    case status.phase of
+                        "accepted" -> " onyx-account-status--ok"
+                        "failed" -> " onyx-account-status--error"
+                        "blocked" -> " onyx-account-status--error"
+                        _ -> ""
             in
             if String.isEmpty phase then
                 text ""
             else
-                section [ class "onyx-account-section", attribute "role" "status", attribute "aria-live" "polite" ]
-                    [ h3 [ class "onyx-account-section__title" ] [ text "Private account operation" ]
+                section [ class ("onyx-account-section onyx-account-status" ++ statusModifier), attribute "role" "status", attribute "aria-live" "polite" ]
+                    [ h3 [ class "onyx-account-section__title" ] [ text title ]
                     , p [ class "onyx-account-hint" ] [ text phase ]
                     , Maybe.withDefault (text "") (Maybe.map (\account -> p [ class "onyx-account-hint" ] [ text ("Account: " ++ account) ]) status.targetAccount)
                     , if status.requiresLogin then p [ class "onyx-account-hint" ] [ text "Sign in is a separate action." ] else text ""
@@ -202,7 +228,7 @@ privatePasskeySection model =
          , div [ class "onyx-account-actions" ]
             [ button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "webauthn-register", action = "webauthn-register", account = Nothing }) ] [ text "Register a passkey" ]
             , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" model.accountName)) ] [ text "Sign in with a passkey" ]
-            , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "passkey-lock", action = "passkey-lock", account = Nothing }) ] [ text "Lock password login" ]
+            , button [ type_ "button", class "onyx-btn-danger", onClick (App.RuntimePrivateAccountFormRequested { kind = "passkey-lock", action = "passkey-lock", account = Nothing }) ] [ text "Lock password login" ]
             ]
          , passkeyListWrap model
          ]
@@ -239,6 +265,13 @@ overviewSection model =
              , fact "Nick" model.ourNick
              ]
                 ++ infoFacts model
+                ++ (case model.isupport.filehost of
+                        Just base ->
+                            [ fact "Filehost" base ]
+
+                        Nothing ->
+                            []
+                   )
             )
          ]
             ++ pendingNote model.accountInfoPending "Loading account details…"
@@ -808,7 +841,8 @@ securitySection model =
             , div [ class "onyx-account-actions" ]
                 [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)) ] [ text "Check authenticator status" ]
                 , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "totp-enroll", action = "totp-enroll", account = Nothing }) ] [ text "Set up authenticator" ]
-                , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)) ] [ text "Disable authenticator" ]
+                , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "totp-code", action = "totp-confirm", account = Nothing }) ] [ text "Confirm authenticator code" ]
+                , button [ type_ "button", class "onyx-btn-danger", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)) ] [ text "Disable authenticator" ]
                 ]
             , case model.runtimeDomainResult of
                 Just res ->
@@ -1519,7 +1553,7 @@ recoverySection model =
             , div [ class "onyx-account-actions" ]
                 [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-status" Nothing Nothing)) ] [ text "Check recovery-code status" ]
                 , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-password", action = "recovery-generate", account = Nothing }) ] [ text "Generate new recovery codes" ]
-                , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-password", action = "recovery-clear", account = Nothing }) ] [ text "Clear recovery codes" ]
+                , button [ type_ "button", class "onyx-btn-danger", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-password", action = "recovery-clear", account = Nothing }) ] [ text "Clear recovery codes" ]
                 , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-code", action = "recovery-login", account = Nothing }) ] [ text "Sign in with a recovery code" ]
                 ]
             ]

@@ -60,8 +60,12 @@ describe('private account security', () => {
     expect(accepted?.reason).toBeNull();
     expect(JSON.stringify(statuses)).not.toContain(secret);
     expect(service.present(context, accepted?.presentationRef ?? '', 'host')).toBe(true);
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    expect(dialog).not.toBeNull();
     expect(host.textContent).toContain(secret);
     expect(service.present(context, accepted?.presentationRef ?? '', 'host')).toBe(false);
+    dialog?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     service.dispose();
   });
 

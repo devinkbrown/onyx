@@ -2524,13 +2524,33 @@ html, body {
 }
 /* Runtime-owned private forms (passwords never pass through Elm) mount in
    body-level hosts; they float above every shell layer as a centred card. */
-#onyx-private-account-security:has([role="dialog"]), #onyx-private-runtime-presentation:has([role="dialog"]) { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--sp-4); background: var(--onyx-veil); }
-#onyx-private-account-security > [role="dialog"], #onyx-private-runtime-presentation > [role="dialog"] { box-sizing: border-box; width: min(400px, 100%); max-height: 90dvh; overflow: auto; padding: var(--sp-4); border: 1px solid var(--onyx-line); border-radius: var(--r-lg); background: var(--onyx-panel); color: var(--onyx-text); box-shadow: var(--el-2); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-#onyx-private-account-security > [role="dialog"] h2, #onyx-private-runtime-presentation > [role="dialog"] h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); text-transform: capitalize; }
-#onyx-private-account-security > [role="dialog"] label, #onyx-private-runtime-presentation > [role="dialog"] label { display: grid; gap: 4px; margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--onyx-dim); }
-#onyx-private-account-security > [role="dialog"] input, #onyx-private-runtime-presentation > [role="dialog"] input { min-height: 44px; padding: 0 var(--sp-3); border: 1px solid var(--onyx-line); border-radius: var(--r-sm); background: var(--onyx-bg); color: var(--onyx-text); font: inherit; }
-#onyx-private-account-security > [role="dialog"] button, #onyx-private-runtime-presentation > [role="dialog"] button { min-height: 44px; padding: 0 var(--sp-4); margin: var(--sp-2) var(--sp-2) 0 0; border: 1px solid var(--onyx-line); border-radius: var(--r-md); background: var(--onyx-panel-2); color: var(--onyx-text); font: inherit; cursor: pointer; }
+@keyframes onyx-dialog-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+#onyx-private-account-security:has([role="dialog"]), #onyx-private-runtime-presentation:has([role="dialog"]) { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--sp-4); background: var(--onyx-veil); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#onyx-private-account-security > [role="dialog"], #onyx-private-runtime-presentation > [role="dialog"] { box-sizing: border-box; width: min(440px, 100%); max-height: 90dvh; overflow: auto; padding: var(--sp-5, 20px); border: 1px solid var(--onyx-line-strong, var(--onyx-line)); border-radius: var(--r-lg); background: var(--onyx-panel); color: var(--onyx-text); box-shadow: var(--el-2); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; scrollbar-width: thin; scrollbar-color: var(--onyx-line-strong, var(--onyx-line)) transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  #onyx-private-account-security > [role="dialog"], #onyx-private-runtime-presentation > [role="dialog"], .onyx-quickswitch-panel { animation: onyx-dialog-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+#onyx-private-account-security > [role="dialog"] h2, #onyx-private-runtime-presentation > [role="dialog"] h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -0.01em; }
+.onyx-private-dialog__hint { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); line-height: 1.5; color: var(--onyx-dim); }
+.onyx-private-dialog__error { margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--onyx-bad); border-radius: var(--r-sm); background: var(--onyx-bad-soft); color: var(--onyx-bad); font-size: var(--fs-sm); line-height: 1.45; }
+#onyx-private-runtime-presentation > [role="dialog"] code, #onyx-private-account-security > [role="dialog"] code { display: block; margin: 0 0 var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--onyx-line); border-radius: var(--r-sm); background: var(--onyx-bg); color: var(--onyx-text); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.onyx-private-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }
+#onyx-private-account-security > [role="dialog"] label, #onyx-private-runtime-presentation > [role="dialog"] label { display: grid; gap: 5px; margin: 0 0 var(--sp-3); font-size: var(--fs-sm); font-weight: 500; color: var(--onyx-dim); }
+#onyx-private-account-security > [role="dialog"] input, #onyx-private-runtime-presentation > [role="dialog"] input, #onyx-private-account-security > [role="dialog"] textarea, #onyx-private-runtime-presentation > [role="dialog"] textarea { box-sizing: border-box; width: 100%; min-height: 44px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--onyx-line); border-radius: var(--r-sm); background: var(--onyx-bg); color: var(--onyx-text); font: inherit; transition: border-color 140ms ease, box-shadow 140ms ease; }
+#onyx-private-account-security > [role="dialog"] input:focus-visible, #onyx-private-runtime-presentation > [role="dialog"] input:focus-visible, #onyx-private-account-security > [role="dialog"] textarea:focus-visible, #onyx-private-runtime-presentation > [role="dialog"] textarea:focus-visible { outline: 2px solid var(--onyx-focus); outline-offset: 1px; border-color: var(--onyx-accent); }
+#onyx-private-account-security > [role="dialog"] button, #onyx-private-runtime-presentation > [role="dialog"] button { min-height: 44px; padding: 0 var(--sp-4); margin: 0; border: 1px solid var(--onyx-line); border-radius: var(--r-md); background: var(--onyx-panel-2); color: var(--onyx-text); font: inherit; font-weight: 550; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, transform 80ms ease; }
+#onyx-private-account-security > [role="dialog"] button:hover, #onyx-private-runtime-presentation > [role="dialog"] button:hover { background: var(--onyx-bg); border-color: var(--onyx-line-strong, var(--onyx-line)); }
+#onyx-private-account-security > [role="dialog"] button:focus-visible, #onyx-private-runtime-presentation > [role="dialog"] button:focus-visible { outline: 2px solid var(--onyx-focus); outline-offset: 2px; }
 #onyx-private-account-security > [role="dialog"] button[type="submit"], #onyx-private-runtime-presentation > [role="dialog"] button[type="submit"] { background: var(--onyx-accent); border-color: var(--onyx-accent); color: var(--onyx-accent-ink); font-weight: 650; }
+#onyx-private-account-security > [role="dialog"] button[type="submit"]:hover, #onyx-private-runtime-presentation > [role="dialog"] button[type="submit"]:hover { filter: brightness(1.06); }
+#onyx-private-account-security > [role="dialog"] button.onyx-private-dialog__submit--danger { background: var(--onyx-bad); border-color: var(--onyx-bad); color: #fff; }
+.onyx-account-status--ok { border-inline-start: 3px solid var(--onyx-ok); padding-inline-start: var(--sp-3); }
+.onyx-account-status--error { border-inline-start: 3px solid var(--onyx-bad); padding-inline-start: var(--sp-3); }
+.onyx-btn-danger { border-color: var(--onyx-bad); background: var(--onyx-bad-soft); color: var(--onyx-bad); }
+.onyx-btn-danger:hover { border-color: var(--onyx-bad); background: color-mix(in srgb, var(--onyx-bad) 22%, var(--onyx-panel)); }
 
 /* Session-restore status line under the top bar (restoring, failed, expired). */
 .onyx-session-recovery {
@@ -2820,6 +2840,8 @@ html, body {
   justify-items: center;
   padding: max(12vh, env(safe-area-inset-top)) var(--sp-4) var(--sp-4);
   background: var(--onyx-veil);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 .onyx-quickswitch-backdrop { position: absolute; inset: 0; }
 .onyx-quickswitch-panel {
@@ -2837,10 +2859,14 @@ html, body {
   box-shadow: var(--el-2);
 }
 .onyx-quickswitch-input { width: 100%; min-height: var(--hit); font-size: var(--fs-md); }
-.onyx-quickswitch-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-.onyx-quickswitch-item button { width: 100%; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); text-align: left; border-color: transparent; background: transparent; }
+.onyx-quickswitch-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; scrollbar-color: var(--onyx-line-strong) transparent; }
+.onyx-quickswitch-item button { width: 100%; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); text-align: left; border-color: transparent; background: transparent; transition: background-color 120ms ease, border-color 120ms ease; }
 .onyx-quickswitch-item button:hover, .onyx-quickswitch-item button.is-active { background: var(--onyx-panel-2); border-color: var(--onyx-line); }
-.onyx-quickswitch-kind { font-size: var(--fs-xs); color: var(--onyx-dim); }
+.onyx-quickswitch-item button.is-active { border-inline-start: 3px solid var(--onyx-accent); padding-inline-start: calc(var(--sp-3, 12px) - 2px); }
+.onyx-quickswitch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.onyx-quickswitch-kind { flex: none; font-size: var(--fs-xs); color: var(--onyx-dim); }
+.onyx-quickswitch-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--onyx-line); font-size: var(--fs-xs); color: var(--onyx-dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 47.99rem) { .onyx-quickswitch-keys { display: none; } }
 
 /* Operator / Event Spine Desk & Room Modes */
 .onyx-oper-desk, .onyx-room-modes {
@@ -2858,21 +2884,6 @@ html, body {
   gap: var(--sp-2);
 }
 .onyx-mode-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
-
-/* Composer emoji popover & drag-over hint */
-.onyx-composer.is-drag-over { outline: 2px dashed var(--onyx-accent); outline-offset: -4px; background: var(--onyx-accent-soft); }
-.onyx-composer-emoji-pop {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: var(--sp-2);
-  border: 1px solid var(--onyx-line);
-  border-radius: var(--r-md);
-  background: var(--onyx-panel);
-  box-shadow: var(--el-2);
-}
-.onyx-composer-emoji-pop button { min-width: 36px; min-height: 36px; padding: 0; font-size: 18px; background: transparent; border-color: transparent; }
-.onyx-composer-emoji-pop button:hover { background: var(--onyx-panel-2); }
 
 /* Inline memo composer in Inbox */
 .onyx-memo-box { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border-top: 1px solid var(--onyx-line); }

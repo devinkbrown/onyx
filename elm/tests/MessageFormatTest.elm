@@ -35,14 +35,25 @@ suite =
                 Expect.equal
                     [ Plain "2 * 3 * 4 and a*b*c" ]
                     (MessageFormat.parseInline "2 * 3 * 4 and a*b*c")
-        , test "parses http and https links and trims trailing punctuation" <|
+        , test "parses http and https links case-insensitively and trims trailing punctuation" <|
             \_ ->
-                Expect.equal
-                    [ Plain "See "
-                    , Link { url = "https://example.com/a(b)", label = "https://example.com/a(b)" }
-                    , Plain ".)"
+                Expect.all
+                    [ \_ ->
+                        Expect.equal
+                            [ Plain "See "
+                            , Link { url = "https://example.com/a(b)", label = "https://example.com/a(b)" }
+                            , Plain ".)"
+                            ]
+                            (MessageFormat.parseInline "See https://example.com/a(b).)")
+                    , \_ ->
+                        Expect.equal
+                            [ Link { url = "https://example.com/Path", label = "HTTPS://example.com/Path" }
+                            , Plain " and "
+                            , Link { url = "http://example.com/doc", label = "HTTP://example.com/doc" }
+                            ]
+                            (MessageFormat.parseInline "HTTPS://example.com/Path and HTTP://example.com/doc")
                     ]
-                    (MessageFormat.parseInline "See https://example.com/a(b).)")
+                    ()
         , test "rejects non-http URLs and does not link userinfo URLs" <|
             \_ ->
                 Expect.equal

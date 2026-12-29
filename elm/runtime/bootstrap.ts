@@ -639,52 +639,107 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const owner=snapshot();
     if(!privatePromptAllowed(owner)||typeof document==='undefined'||input.ownerRef!==owner.ownerRef||input.accountGeneration!==Number(owner.accountGeneration)
       ||input.connectionGeneration!==Number(owner.connectionGeneration)||owner.accountId===null)return Promise.resolve(null);
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-account-security');if(!host)return Promise.resolve(null);
     cancelPendingPrivateDialogs();
     clearPrivatePasswords(owner.ownerRef);
     const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
     dialog.setAttribute('aria-label','Private group backup password');
     const heading=document.createElement('h2');heading.textContent='Group backup password';
-    const description=document.createElement('p');description.textContent='Enter the password used to protect this backup. It stays in this browser session and is cleared after use.';
+    const description=document.createElement('p');description.className='onyx-private-dialog__hint';description.textContent='Enter the password (at least 12 characters) used to protect this backup. It stays in this browser session and is cleared after use.';
+    const errorEl=document.createElement('p');errorEl.className='onyx-private-dialog__error';errorEl.setAttribute('role','alert');errorEl.setAttribute('aria-live','assertive');errorEl.hidden=true;
     const form=document.createElement('form');const label=document.createElement('label');label.textContent='Password';
     const field=document.createElement('input');field.type='password';field.autocomplete='new-password';field.required=true;field.minLength=12;field.maxLength=1024;
-    label.append(field);const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
-    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';form.append(label,submit,cancel);dialog.append(heading,description,form);host.replaceChildren(dialog);field.focus();
+    field.addEventListener('input',()=>{errorEl.hidden=true;errorEl.textContent='';});
+    label.append(field);
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
+    actions.append(cancel,submit);form.append(label,errorEl,actions);dialog.append(heading,description,form);host.replaceChildren(dialog);field.focus();
     return new Promise<{readonly purpose:PrivatePasswordPurpose;readonly passwordRef:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null>(resolve=>{
       const dialogToken=Symbol('password-dialog');
-      let settled=false;const finish=(value:{readonly purpose:PrivatePasswordPurpose;readonly passwordRef:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null)=>{if(settled)return;settled=true;clearTimeout(timer);dialog.remove();if(pendingPasswordDialog?.token===dialogToken)pendingPasswordDialog=null;resolve(value);};
+      let settled=false;let releaseTrap:(()=>void)|null=null;
+      const finish=(value:{readonly purpose:PrivatePasswordPurpose;readonly passwordRef:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);field.value='';dialog.remove();releaseTrap?.();releaseTrap=null;if(pendingPasswordDialog?.token===dialogToken)pendingPasswordDialog=null;resolve(value);};
+      releaseTrap=attachDialogKeyboardTrap(host,dialog,()=>finish(null),previousFocus);
+      const visibility=()=>{if(document.visibilityState!=='visible')finish(null);};
       const timer=setTimeout(()=>finish(null),120_000);
       pendingPasswordDialog={ownerRef:owner.ownerRef,token:dialogToken,cancel:()=>finish(null)};
+      document.addEventListener('visibilitychange',visibility);
       cancel.addEventListener('click',()=>finish(null),{once:true});
       form.addEventListener('submit',event=>{
-        event.preventDefault();const ownerNow=snapshot();const value=field.value;field.value='';
+        event.preventDefault();const ownerNow=snapshot();const value=field.value;
         const bytes=new TextEncoder().encode(value);
-        const hasControl=Array.from(new TextDecoder().decode(bytes),character=>character.codePointAt(0)??0).some(code=>code<0x20||code===0x7f);
-        if(!isCurrent(owner)||ownerNow.ownerRef!==owner.ownerRef||bytes.byteLength<12||bytes.byteLength>1024||hasControl){bytes.fill(0);finish(null);return;}
+        const hasControl=Array.from(value,character=>character.codePointAt(0)??0).some(code=>code<0x20||code===0x7f);
+        if(!isCurrent(owner)||ownerNow.ownerRef!==owner.ownerRef){bytes.fill(0);finish(null);return;}
+        if(bytes.byteLength<12||bytes.byteLength>1024||hasControl){
+          bytes.fill(0);
+          errorEl.textContent=hasControl?'Backup passwords cannot contain control characters.':'Enter a password between 12 and 1,024 bytes.';
+          errorEl.hidden=false;
+          return;
+        }
+        field.value='';
         const passwordRef=randomRef();privatePasswords.set(passwordRef,{ownerRef:owner.ownerRef,purpose:input.purpose,bytes,expiresAt:Date.now()+3*60_000});
         while(privatePasswords.size>8){const oldest=privatePasswords.keys().next().value as string|undefined;if(!oldest)break;const stale=privatePasswords.get(oldest);stale?.bytes.fill(0);privatePasswords.delete(oldest);}
         finish({purpose:input.purpose,passwordRef,ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration)});
-      },{once:true});
+      });
     });
   };
   const consumePrivatePassword=(ref:string,owner:OwnerSnapshot,purpose:PrivatePasswordPurpose):Uint8Array|null=>{
     const entry=privatePasswords.get(ref);if(!entry||entry.ownerRef!==owner.ownerRef||entry.purpose!==purpose||entry.expiresAt<=Date.now()||!isCurrent(owner))return null;
     privatePasswords.delete(ref);const bytes=entry.bytes.slice();entry.bytes.fill(0);return bytes;
   };
+  const attachDialogKeyboardTrap=(host:HTMLElement,dialog:HTMLElement,onCancel:()=>void,capturedFocus?:HTMLElement|null):(()=>void)=>{
+    const previousFocus=capturedFocus!==undefined?capturedFocus:(document.activeElement instanceof HTMLElement?document.activeElement:null);
+    (dialog as HTMLElement & {__onyxReturnFocus?:HTMLElement|null}).__onyxReturnFocus=previousFocus;
+    const onKeyDown=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented)return;
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();onCancel();return;}
+      if(event.key!=='Tab')return;
+      const focusables=Array.from(dialog.querySelectorAll<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+        .filter(el=>el.offsetParent!==null||typeof el.focus==='function');
+      if(focusables.length===0)return;
+      const first=focusables[0]!;const last=focusables[focusables.length-1]!;
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    };
+    const onBackdropClick=(event:MouseEvent)=>{if(event.target===host)onCancel();};
+    dialog.addEventListener('keydown',onKeyDown);
+    host.addEventListener('click',onBackdropClick);
+    return ()=>{
+      dialog.removeEventListener('keydown',onKeyDown);
+      host.removeEventListener('click',onBackdropClick);
+      if(previousFocus?.isConnected){try{previousFocus.focus();}catch{/* ignore focus restore errors */}}
+    };
+  };
   const requestPrivateManagementForm=(input:PrivateAccountFormRequest,owner:OwnerSnapshot,requestId:RequestId):Promise<PrivateAccountFormReady|null>=>{
-    const schema:Record<string,readonly {name:string;label:string;type:'text'|'password';max:number;required:boolean}[]>={
-      'totp-enroll':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (only if 2FA is active)',type:'text',max:8,required:false}],
-      'recovery-password':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
-      'passkey-remove':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
-      'passkey-lock':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
-      'webauthn-register':[{name:'label',label:'Passkey name (optional)',type:'text',max:64,required:false},{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
-      'account-email':[{name:'email',label:'New email',type:'text',max:254,required:true},{name:'currentPassword',label:'Current password',type:'password',max:512,required:true}],
-      'account-password':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:true},{name:'newPassword',label:'New password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true}],
-      'account-certificate-reset':[{name:'newPassword',label:'New password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true}],
-      'account-drop':[{name:'confirmAccount',label:'Type the exact account name to confirm deletion',type:'text',max:64,required:true},{name:'currentPassword',label:'Current password',type:'password',max:512,required:true}],
-      'password-reset-confirm':[{name:'resetCode',label:'Reset code',type:'text',max:32,required:true},{name:'newPassword',label:'New password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true}],
-      'account-register':[{name:'email',label:'Email address (or * for no email)',type:'text',max:254,required:true},{name:'password',label:'Password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm password',type:'password',max:512,required:true}],
-      'account-verify':[{name:'verificationCode',label:'Verification code',type:'text',max:128,required:true}],
+    const schema:Record<string,readonly {name:string;label:string;type:'text'|'password'|'email';max:number;required:boolean;autocomplete?:string;inputMode?:string;placeholder?:string}[]>={
+      'totp-enroll':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:false,autocomplete:'current-password',placeholder:'Leave blank on passkey/certificate session'},{name:'totpCode',label:'Two-factor code (only if 2FA is active)',type:'text',max:8,required:false,autocomplete:'one-time-code',inputMode:'numeric',placeholder:'6-digit code'}],
+      'recovery-password':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:false,autocomplete:'current-password',placeholder:'Leave blank on passkey/certificate session'},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false,autocomplete:'one-time-code',inputMode:'numeric',placeholder:'6-digit code'}],
+      'passkey-remove':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:false,autocomplete:'current-password',placeholder:'Leave blank on passkey/certificate session'},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false,autocomplete:'one-time-code',inputMode:'numeric',placeholder:'6-digit code'}],
+      'passkey-lock':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:false,autocomplete:'current-password',placeholder:'Leave blank on passkey/certificate session'},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false,autocomplete:'one-time-code',inputMode:'numeric',placeholder:'6-digit code'}],
+      'webauthn-register':[{name:'label',label:'Passkey name (optional)',type:'text',max:64,required:false,autocomplete:'off',placeholder:'e.g. Laptop or Security Key'},{name:'currentPassword',label:'Current password',type:'password',max:512,required:false,autocomplete:'current-password',placeholder:'Leave blank on passkey/certificate session'},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false,autocomplete:'one-time-code',inputMode:'numeric',placeholder:'6-digit code'}],
+      'account-email':[{name:'email',label:'New email address',type:'email',max:254,required:true,autocomplete:'email',placeholder:'you@example.com'},{name:'currentPassword',label:'Current password',type:'password',max:512,required:true,autocomplete:'current-password'}],
+      'account-password':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:true,autocomplete:'current-password'},{name:'newPassword',label:'New password (at least 8 characters)',type:'password',max:512,required:true,autocomplete:'new-password'},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true,autocomplete:'new-password'}],
+      'account-certificate-reset':[{name:'newPassword',label:'New password (at least 8 characters)',type:'password',max:512,required:true,autocomplete:'new-password'},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true,autocomplete:'new-password'}],
+      'account-drop':[{name:'confirmAccount',label:'Type the exact account name to confirm deletion',type:'text',max:64,required:true,autocomplete:'off'},{name:'currentPassword',label:'Current password',type:'password',max:512,required:true,autocomplete:'current-password'}],
+      'password-reset-confirm':[{name:'resetCode',label:'Reset code',type:'text',max:32,required:true,autocomplete:'off'},{name:'newPassword',label:'New password (at least 8 characters)',type:'password',max:512,required:true,autocomplete:'new-password'},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true,autocomplete:'new-password'}],
+      'account-register':[{name:'email',label:'Email address (or * for no email)',type:'text',max:254,required:true,autocomplete:'email',placeholder:'you@example.com or *'},{name:'password',label:'Password (at least 8 characters)',type:'password',max:512,required:true,autocomplete:'new-password'},{name:'confirmPassword',label:'Confirm password',type:'password',max:512,required:true,autocomplete:'new-password'}],
+      'account-verify':[{name:'verificationCode',label:'Verification code',type:'text',max:128,required:true,autocomplete:'one-time-code'}],
+    };
+    const dialogMeta:Record<string,{readonly title:string;readonly hint?:string;readonly submitLabel:string;readonly danger?:boolean}>={
+      'totp-enroll':{title:'Set up two-factor authentication',hint:'Password sign-ins require your current password before minting a TOTP secret. Passkey or certificate sessions can leave this blank.',submitLabel:'Continue'},
+      'recovery-generate':{title:'Generate new recovery codes',hint:'Replaces any existing single-use codes. Password sign-ins require your current password (and 2FA code if enabled).',submitLabel:'Generate codes'},
+      'recovery-clear':{title:'Clear all recovery codes',hint:'Removes every unused recovery code from this account. Password sign-ins require your current password (and 2FA code if enabled).',submitLabel:'Clear codes',danger:true},
+      'passkey-remove':{title:'Remove passkey',hint:'Removes this passkey from your account. Password sign-ins require your current password (and 2FA code if enabled).',submitLabel:'Remove passkey',danger:true},
+      'passkey-lock':{title:'Lock password login (passkey-only)',hint:'Disables password, PLAIN, and SCRAM sign-in until a recovery code replaces your password. Requires at least one registered passkey.',submitLabel:'Lock password login',danger:true},
+      'webauthn-register':{title:'Register a passkey',hint:'Password sign-ins require your current password (and 2FA code if enabled). Passkey or certificate sessions can leave credentials blank.',submitLabel:'Continue'},
+      'account-email':{title:'Change email address',hint:'Server acceptance updates your account record; email verification is handled separately if required.',submitLabel:'Update email'},
+      'account-password':{title:'Change password',hint:'Your password stays in this private browser form and never enters app state.',submitLabel:'Update password'},
+      'account-certificate-reset':{title:'Reset password with certificate',hint:'Sets a new password using your verified TLS client certificate.',submitLabel:'Reset password'},
+      'account-drop':{title:'Delete this account',hint:'This permanently removes your account from the server. Local encrypted data stays on this device until you clear it.',submitLabel:'Delete account',danger:true},
+      'password-reset-confirm':{title:'Complete password reset',hint:'Enter the 32-character hex reset code sent to your verified email and choose a new password.',submitLabel:'Reset password'},
+      'account-register':{title:'Create an account',hint:'Choose a strong password (at least 8 characters). Use * if you prefer not to attach an email address.',submitLabel:'Create account'},
+      'account-verify':{title:'Verify email address',hint:'Enter the verification code sent to your email address.',submitLabel:'Verify email'},
     };
     const fields=schema[input.kind];const actionOk=input.action===input.kind||(input.kind==='recovery-password'&&(input.action==='recovery-generate'||input.action==='recovery-clear'));
     if(!privatePromptAllowed(owner)||typeof document==='undefined'||!requestId||input.ownerRef!==owner.ownerRef
@@ -692,32 +747,76 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       ||!fields||!actionOk||!isCurrent(owner))return Promise.resolve(null);
     const accountNeeded=input.kind==='password-reset-confirm'||input.kind==='account-register'||input.kind==='account-verify';
     if(accountNeeded&&input.account!==null&&!/^[A-Za-z0-9_.-]{1,64}$/u.test(input.account))return Promise.resolve(null);
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-account-security');if(!host)return Promise.resolve(null);
     cancelPendingPrivateDialogs();
-    const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label',input.action);
-    const heading=document.createElement('h2');heading.textContent=input.action.replaceAll('-',' ');const form=document.createElement('form');
+    const meta=dialogMeta[input.action]??dialogMeta[input.kind]??{title:input.action.replaceAll('-',' '),submitLabel:'Continue'};
+    const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label',meta.title);
+    const heading=document.createElement('h2');heading.textContent=meta.title;
+    const hintEl=meta.hint?document.createElement('p'):null;
+    if(hintEl&&meta.hint){hintEl.className='onyx-private-dialog__hint';hintEl.textContent=meta.hint;}
+    const errorEl=document.createElement('p');errorEl.className='onyx-private-dialog__error';errorEl.setAttribute('role','alert');errorEl.setAttribute('aria-live','assertive');errorEl.hidden=true;
+    const form=document.createElement('form');
     const inputs=new Map<string,HTMLInputElement>();
     if(accountNeeded){const label=document.createElement('label');label.textContent='Account';const accountInput=document.createElement('input');accountInput.type='text';accountInput.autocomplete='username';accountInput.maxLength=64;accountInput.required=true;if(input.account)accountInput.value=input.account;label.append(accountInput);form.append(label);inputs.set('account',accountInput);}
-    for(const spec of fields){const label=document.createElement('label');label.textContent=spec.label;const field=document.createElement('input');field.type=spec.type;field.maxLength=spec.max;field.required=spec.required;field.autocomplete=spec.type==='password'?'new-password':'off';label.append(field);form.append(label);inputs.set(spec.name,field);}
-    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';form.append(submit,cancel);dialog.append(heading,form);host.replaceChildren(dialog);
+    for(const spec of fields){
+      const label=document.createElement('label');label.textContent=spec.label;
+      const field=document.createElement('input');field.type=spec.type;field.maxLength=spec.max;field.required=spec.required;
+      field.autocomplete=(spec.autocomplete??(spec.type==='password'?'new-password':'off')) as AutoFill;
+      if(spec.inputMode)field.inputMode=spec.inputMode;
+      if(spec.placeholder)field.placeholder=spec.placeholder;
+      field.addEventListener('input',()=>{errorEl.hidden=true;errorEl.textContent='';});
+      label.append(field);form.append(label);inputs.set(spec.name,field);
+    }
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
+    const submit=document.createElement('button');submit.type='submit';submit.textContent=meta.submitLabel;
+    if(meta.danger)submit.className='onyx-private-dialog__submit--danger';
+    actions.append(cancel,submit);form.append(errorEl,actions);
+    if(hintEl)dialog.append(heading,hintEl,form);else dialog.append(heading,form);
+    host.replaceChildren(dialog);
+    const firstInput=inputs.values().next().value as HTMLInputElement|undefined;
+    firstInput?.focus();
     return new Promise(resolve=>{
       const dialogToken=Symbol('security-dialog');
-      let settled=false;const finish=(value:PrivateAccountFormReady|null)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);for(const field of inputs.values())field.value='';dialog.remove();if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);};
+      let settled=false;let releaseTrap:(()=>void)|null=null;
+      const finish=(value:PrivateAccountFormReady|null)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);for(const field of inputs.values())field.value='';dialog.remove();releaseTrap?.();releaseTrap=null;if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);};
+      releaseTrap=attachDialogKeyboardTrap(host,dialog,()=>finish(null),previousFocus);
       const visibility=()=>{if(document.visibilityState!=='visible')finish(null);};const timer=setTimeout(()=>finish(null),120_000);pendingSecurityForm={ownerRef:owner.ownerRef,token:dialogToken,cancel:()=>finish(null)};
       document.addEventListener('visibilitychange',visibility);cancel.addEventListener('click',()=>finish(null),{once:true});
+      const showError=(message:string)=>{errorEl.textContent=message;errorEl.hidden=false;};
       form.addEventListener('submit',event=>{
         event.preventDefault();const current=snapshot();if(!isCurrent(owner)||current.ownerRef!==owner.ownerRef){finish(null);return;}
-        const enc=new TextEncoder();const values=new Map<string,Uint8Array>();let invalid=false;
+        const enc=new TextEncoder();const values=new Map<string,Uint8Array>();let validationError:string|null=null;
         const hasUnpairedSurrogate=(value:string):boolean=>{for(let i=0;i<value.length;i++){const code=value.charCodeAt(i);
           if(code>=0xd800&&code<=0xdbff){const next=value.charCodeAt(i+1);if(!(next>=0xdc00&&next<=0xdfff))return true;i++;}
           else if(code>=0xdc00&&code<=0xdfff)return true;}return false;};
-        for(const spec of fields){const field=inputs.get(spec.name)!;const value=field.value;field.value='';const bytes=enc.encode(value);
-          if(bytes.byteLength===0&&spec.required||bytes.byteLength>spec.max||/[\u0000-\u001f\u007f]/u.test(value)||hasUnpairedSurrogate(value))invalid=true;
+        for(const spec of fields){const field=inputs.get(spec.name)!;const value=field.value;const bytes=enc.encode(value);
+          if(bytes.byteLength===0&&spec.required){validationError=`Please enter ${spec.label.toLowerCase()}.`;}
+          else if(bytes.byteLength>spec.max||/[\u0000-\u001f\u007f]/u.test(value)||hasUnpairedSurrogate(value)){validationError=`${spec.label} contains unsupported characters or is too long.`;}
           values.set(spec.name,bytes);
         }
+        const pwStr=inputs.get('currentPassword')?.value??'';const codeStr=(inputs.get('totpCode')?.value??'').trim();
+        if(!validationError&&codeStr.length>0){
+          if(pwStr.length===0)validationError='Enter your current password alongside the two-factor code.';
+          else if(!/^[0-9]{6}$/u.test(codeStr))validationError='Two-factor codes must be exactly 6 digits.';
+          else if(/\s/u.test(pwStr))validationError='Passwords containing spaces cannot be paired with a two-factor code on this command.';
+        }
+        if(!validationError&&(input.kind==='account-password'||input.kind==='account-certificate-reset'||input.kind==='password-reset-confirm')){
+          const nextPw=inputs.get('newPassword')?.value??'';const confirmPw=inputs.get('confirmPassword')?.value??'';
+          if(enc.encode(nextPw).byteLength<8)validationError='The new password must be at least 8 bytes long.';
+          else if(nextPw!==confirmPw)validationError='New password and confirmation do not match.';
+        }
+        if(!validationError&&input.kind==='account-register'){
+          const regPw=inputs.get('password')?.value??'';const confirmPw=inputs.get('confirmPassword')?.value??'';
+          if(enc.encode(regPw).byteLength<8)validationError='Password must be at least 8 bytes long.';
+          else if(regPw!==confirmPw)validationError='Password and confirmation do not match.';
+        }
         const accountInput=inputs.get('account');let account:string|null=null;
-        if(accountInput){account=accountInput.value;accountInput.value='';if(!/^[A-Za-z0-9_.-]{1,64}$/u.test(account))invalid=true;}
-        const make=(name:string)=>values.get(name)??new Uint8Array(0);let formValue:PrivateAccountManagementForm|null=null;
+        if(accountInput){account=accountInput.value.trim();if(!/^[A-Za-z0-9_.-]{1,64}$/u.test(account))validationError='Enter a valid account name (letters, numbers, ., _, or -).';}
+        if(validationError){for(const bytes of values.values())bytes.fill(0);showError(validationError);return;}
+        for(const field of inputs.values())field.value='';
+        const make=(name:string)=>values.get(name)??new Uint8Array(0);let formValue:PrivateAccountManagementForm|null;
         switch(input.kind){
           case 'totp-enroll':
           case 'recovery-password':
@@ -731,12 +830,12 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           case 'password-reset-confirm':formValue={kind:input.kind,resetCode:make('resetCode'),newPassword:make('newPassword'),confirmPassword:make('confirmPassword')};break;
           case 'account-register':formValue={kind:input.kind,email:make('email'),password:make('password'),confirmPassword:make('confirmPassword')};break;
           case 'account-verify':formValue={kind:input.kind,verificationCode:make('verificationCode')};break;
-          default:invalid=true;
+          default:formValue=null;
         }
-        if(invalid||!formValue){wipePrivateSecurityValue(formValue);for(const bytes of values.values())bytes.fill(0);finish(null);return;}
+        if(!formValue){for(const bytes of values.values())bytes.fill(0);finish(null);return;}
         const formRef=randomRef();privateSecurityForms.set(formRef,{ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration),requestId,kind:input.kind,bytes:formValue,account,expiresAt:Date.now()+120_000,used:false});
         finish({kind:input.kind,action:input.action,formRef,account,requestId,ownerRef:owner.ownerRef,accountGeneration:Number(owner.accountGeneration),connectionGeneration:Number(owner.connectionGeneration)});
-      },{once:true});
+      });
     });
   };
   const clearPrivateScheduledMessages=(ownerRef?:string,kind?:'create'|'edit'):void=>{
@@ -763,6 +862,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     catch{if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;return null;}
     if(reservationCancelled||pendingSecurityForm?.token!==dialogToken||input.kind==='create'&&(!admissionRef||!isCurrent(owner))){if(admissionRef)scheduledCustody?.retireCreateAdmission(admissionRef);if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;return null;}
     if(!privatePromptAllowed(owner)){if(admissionRef)scheduledCustody?.retireCreateAdmission(admissionRef);if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;return null;}
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Schedule a private message');
     const heading=document.createElement('h2');heading.textContent=input.kind==='edit'?'Edit scheduled message':'Message to schedule';const form=document.createElement('form');
     const targetLabel=document.createElement('p');targetLabel.textContent=`Conversation: ${input.conversationId}`;
@@ -779,9 +879,14 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }
     const previous=[...privateScheduledMessages.values()].find(entry=>entry.ownerRef===owner.ownerRef&&entry.kind===input.kind&&entry.expiresAt>Date.now());
     if(previous){try{field.value=new TextDecoder('utf-8',{fatal:true}).decode(previous.bytes);copiedFromComposer=false;capturedComposerValue=null;}catch{previous.bytes.fill(0);}}
-    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';form.append(submit,cancel);dialog.append(heading,form);host.replaceChildren(dialog);field.focus();
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
+    actions.append(cancel,submit);form.append(actions);dialog.append(heading,form);host.replaceChildren(dialog);field.focus();
     return new Promise(resolve=>{
-      let settled=false;let admissionBound=false;const finish=(value:PrivateScheduledMessageReady|null)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);field.value='';dueField.value='';dialog.remove();if(!admissionBound&&admissionRef)scheduledCustody?.retireCreateAdmission(admissionRef);if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);};
+      let settled=false;let admissionBound=false;let releaseTrap:(()=>void)|null=null;
+      const finish=(value:PrivateScheduledMessageReady|null)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);field.value='';dueField.value='';dialog.remove();releaseTrap?.();releaseTrap=null;if(!admissionBound&&admissionRef)scheduledCustody?.retireCreateAdmission(admissionRef);if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);};
+      releaseTrap=attachDialogKeyboardTrap(host,dialog,()=>{clearPrivateScheduledMessages(owner.ownerRef,input.kind);finish(null);},previousFocus);
       const visibility=()=>{if(document.visibilityState!=='visible')finish(null);};const timer=setTimeout(()=>finish(null),120_000);
       pendingSecurityForm={ownerRef:owner.ownerRef,token:dialogToken,cancel:()=>finish(null)};document.addEventListener('visibilitychange',visibility);cancel.addEventListener('click',()=>{
         clearPrivateScheduledMessages(owner.ownerRef,input.kind);finish(null);
@@ -828,6 +933,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       ||(input.kind==='recovery-code'&&input.action==='recovery-login');
     if(!privatePromptAllowed(owner)||typeof document==='undefined'||!requestId||input.ownerRef!==owner.ownerRef||input.accountGeneration!==Number(owner.accountGeneration)
       ||input.connectionGeneration!==Number(owner.connectionGeneration)||owner.accountId===null||!compatible||input.account!==null)return Promise.resolve(null);
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-account-security');if(!host)return Promise.resolve(null);
     cancelPendingPrivateDialogs();
     clearPrivatePasswords(owner.ownerRef);
@@ -840,12 +946,16 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     label.append(field);form.append(label);
     let accountField:HTMLInputElement|null=null;
     if(input.kind==='recovery-code'){const accountLabel=document.createElement('label');accountLabel.textContent='Account';accountField=document.createElement('input');accountField.type='text';accountField.autocomplete='username';accountField.maxLength=64;accountField.required=true;accountLabel.append(accountField);form.append(accountLabel);}
-    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';form.append(submit,cancel);dialog.append(heading,form);host.replaceChildren(dialog);field.focus();
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
+    actions.append(cancel,submit);form.append(actions);dialog.append(heading,form);host.replaceChildren(dialog);field.focus();
     return new Promise<{readonly kind:PrivateSecurityFormKind;readonly action:typeof input.action;readonly formRef:string;readonly account:string|null;readonly requestId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null>(resolve=>{
       const dialogToken=Symbol('security-dialog');
-      let settled=false;const finish=(value:{readonly kind:PrivateSecurityFormKind;readonly action:typeof input.action;readonly formRef:string;readonly account:string|null;readonly requestId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null)=>{
-        if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);field.value='';if(accountField)accountField.value='';dialog.remove();if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);
+      let settled=false;let releaseTrap:(()=>void)|null=null;const finish=(value:{readonly kind:PrivateSecurityFormKind;readonly action:typeof input.action;readonly formRef:string;readonly account:string|null;readonly requestId:string;readonly ownerRef:string;readonly accountGeneration:number;readonly connectionGeneration:number}|null)=>{
+        if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);field.value='';if(accountField)accountField.value='';dialog.remove();releaseTrap?.();releaseTrap=null;if(pendingSecurityForm?.token===dialogToken)pendingSecurityForm=null;resolve(value);
       };
+      releaseTrap=attachDialogKeyboardTrap(host,dialog,()=>finish(null),previousFocus);
       const visibility=()=>{if(document.visibilityState!=='visible')finish(null);};
       const timer=setTimeout(()=>finish(null),120_000);pendingSecurityForm={ownerRef:owner.ownerRef,token:dialogToken,cancel:()=>finish(null)};
       document.addEventListener('visibilitychange',visibility);cancel.addEventListener('click',()=>finish(null),{once:true});
@@ -881,20 +991,53 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     let parsed:URL;try{parsed=new URL(url);}catch{return false;}
     if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.hash||url.length>4096)return false;
     clearWebhookPresentationForOwner(owner.ownerRef);
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-runtime-presentation');if(!host)return false;
-    const section=document.createElement('section');section.setAttribute('aria-label','One-time webhook URL');
+    const section=document.createElement('section');section.setAttribute('role','dialog');section.setAttribute('aria-modal','true');section.setAttribute('aria-label','One-time webhook URL');
     const heading=document.createElement('h2');heading.textContent='Webhook URL';
-    const message=document.createElement('p');message.textContent=`Created for ${room}. This URL is shown once. Store it somewhere private.`;
+    const message=document.createElement('p');message.className='onyx-private-dialog__hint';message.textContent=`Created for ${room}. This URL is shown once. Store it somewhere private.`;
     const secret=document.createElement('code');secret.setAttribute('dir','ltr');secret.textContent=url;
-    const copy=document.createElement('button');copy.type='button';copy.textContent='Copy URL';
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
     const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';
-    section.append(heading,message,secret,copy,dismiss);host.replaceChildren(section);
+    const copy=document.createElement('button');copy.type='button';copy.textContent='Copy URL';
+    actions.append(dismiss,copy);section.append(heading,message,secret,actions);host.replaceChildren(section);
     const ref=randomRef();const timer=setTimeout(()=>clearWebhookPresentationForOwner(owner.ownerRef),60_000);
     privateWebhookUrls.set(ref,{ownerRef:owner.ownerRef,room,url,expiresAt:Date.now()+60_000,timer});
-    const clear=()=>{clearTimeout(timer);url='';secret.textContent='';section.remove();privateWebhookUrls.delete(ref);};
+    let releaseTrap:(()=>void)|null=null;
+    const clear=()=>{clearTimeout(timer);url='';secret.textContent='';section.remove();releaseTrap?.();releaseTrap=null;privateWebhookUrls.delete(ref);};
+    releaseTrap=attachDialogKeyboardTrap(host,section,clear,previousFocus);
     clearPrivateWebhookPresentation=clear;
     copy.addEventListener('click',()=>{if(!isCurrent(owner)||!url)return;void navigator.clipboard?.writeText(url).then(()=>{copy.textContent='Copied';clear();}).catch(()=>{copy.textContent='Copy unavailable';});});
     dismiss.addEventListener('click',clear);
+    copy.focus();
+    return true;
+  };
+  const presentPrivateFilehostTicket=(owner:OwnerSnapshot,kind:string,uploadUrl:string,ttlSecs:number,maxBytes:number,ticket:string):boolean=>{
+    if(typeof document==='undefined'||!privatePromptAllowed(owner))return false;
+    let parsed:URL;try{parsed=new URL(uploadUrl);}catch{return false;}
+    if((parsed.protocol!=='https:'&&parsed.protocol!=='http:')||parsed.username||parsed.password||parsed.hash||uploadUrl.length>2048||ticket.length===0||ticket.length>512)return false;
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const host=ensurePrivatePresentationHost('onyx-private-runtime-presentation');if(!host)return false;
+    cancelPendingPrivateDialogs();
+    const section=document.createElement('section');section.setAttribute('role','dialog');section.setAttribute('aria-modal','true');section.setAttribute('aria-label','One-time filehost upload ticket');
+    const heading=document.createElement('h2');heading.textContent=`Filehost upload ticket (${kind})`;
+    const message=document.createElement('p');message.className='onyx-private-dialog__hint';
+    message.textContent=`Single-use ticket (expires in ${ttlSecs}s, max ${Math.round(maxBytes/1024)} KiB). Kept out of app state and cleared automatically.`;
+    const urlLabel=document.createElement('label');urlLabel.textContent='Upload URL';
+    const urlCode=document.createElement('code');urlCode.setAttribute('dir','ltr');urlCode.textContent=uploadUrl;urlLabel.append(urlCode);
+    const ticketLabel=document.createElement('label');ticketLabel.textContent='Bearer ticket';
+    const ticketCode=document.createElement('code');ticketCode.setAttribute('dir','ltr');ticketCode.textContent=ticket;ticketLabel.append(ticketCode);
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
+    const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent='Dismiss';
+    const copyTicket=document.createElement('button');copyTicket.type='button';copyTicket.textContent='Copy ticket';
+    actions.append(dismiss,copyTicket);section.append(heading,message,urlLabel,ticketLabel,actions);host.replaceChildren(section);
+    let liveTicket=ticket;let releaseTrap:(()=>void)|null=null;
+    const clear=()=>{clearTimeout(timer);liveTicket='';urlCode.textContent='';ticketCode.textContent='';section.remove();releaseTrap?.();releaseTrap=null;};
+    const timer=setTimeout(clear,Math.min(Math.max(ttlSecs,10),600)*1000);
+    releaseTrap=attachDialogKeyboardTrap(host,section,clear,previousFocus);
+    copyTicket.addEventListener('click',()=>{if(!isCurrent(owner)||!liveTicket)return;void navigator.clipboard?.writeText(liveTicket).then(()=>{copyTicket.textContent='Copied';clear();}).catch(()=>{copyTicket.textContent='Copy unavailable';});});
+    dismiss.addEventListener('click',clear);
+    copyTicket.focus();
     return true;
   };
   const openPrivateOutHookInput=(input:{readonly context:RequestContext;
@@ -903,6 +1046,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const {context}=input;const owner=context.owner;
     if(typeof document==='undefined'||activationBarrier||activePrivateIntegrationForms>0||!isCurrent(owner)||!transport.isOpen()||!learnedPrefix)return null;
     cancelPendingPrivateDialogs();
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-runtime-presentation');if(!host)return null;
     const dialog=document.createElement('section');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
     dialog.setAttribute('aria-label','Add outbound hook');
@@ -918,17 +1062,20 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     const categoriesLabel=document.createElement('label');categoriesLabel.textContent='Categories (comma separated)';
     const categoriesField=document.createElement('input');categoriesField.type='text';categoriesField.autocomplete='off';categoriesField.maxLength=512;
     categoriesLabel.append(categoriesField);
-    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
     const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';
-    form.append(urlLabel,secretLabel,categoriesLabel,submit,cancel);dialog.append(heading,description,form);host.replaceChildren(dialog);
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Continue';
+    actions.append(cancel,submit);form.append(urlLabel,secretLabel,categoriesLabel,actions);dialog.append(heading,description,form);host.replaceChildren(dialog);
     activePrivateIntegrationForms+=1;
-    let settled=false;let timer:ReturnType<typeof setTimeout>|null=null;
+    let settled=false;let timer:ReturnType<typeof setTimeout>|null=null;let releaseTrap:(()=>void)|null=null;
     const finish=(cancelled:boolean):void=>{
       if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);timer=null;
       urlField.value='';secretField.value='';categoriesField.value='';dialog.remove();
+      releaseTrap?.();releaseTrap=null;
       activePrivateIntegrationForms=Math.max(0,activePrivateIntegrationForms-1);
       if(cancelled)try{input.onCancel();}catch{/* isolate private form observer */}
     };
+    releaseTrap=attachDialogKeyboardTrap(host,dialog,()=>finish(true),previousFocus);
     timer=setTimeout(()=>finish(true),120_000);
     form.addEventListener('submit',event=>{
       event.preventDefault();const url=urlField.value;const secret=secretField.value;
@@ -939,7 +1086,6 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       try{input.onSubmit({url,secret,categories});}catch{/* rejected private values are not surfaced */}
     },{once:true});
     cancel.addEventListener('click',()=>finish(true),{once:true});
-    dialog.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();finish(true);}});
     urlField.focus();
     return ()=>finish(true);
   };
@@ -950,24 +1096,29 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     let parsed:URL;try{parsed=new URL(url);}catch{return null;}
     if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.hash)return null;
     cancelPendingPrivateDialogs();
+    const previousFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const host=ensurePrivatePresentationHost('onyx-private-runtime-presentation');if(!host)return null;
     const section=document.createElement('section');section.setAttribute('role','dialog');section.setAttribute('aria-modal','true');
     section.setAttribute('aria-label','Outbound hook URL');
     const heading=document.createElement('h2');heading.textContent='Outbound hook URL';
-    const description=document.createElement('p');description.textContent='This private URL is shown only in this browser. Copy it only to a trusted destination.';
+    const description=document.createElement('p');description.className='onyx-private-dialog__hint';description.textContent='This private URL is shown only in this browser. Copy it only to a trusted destination.';
     const value=document.createElement('code');value.setAttribute('dir','ltr');value.textContent=url;
+    const actions=document.createElement('div');actions.className='onyx-private-dialog__actions';
     const copy=document.createElement('button');copy.type='button';copy.textContent='Copy URL';
     const close=document.createElement('button');close.type='button';close.textContent='Close';
-    section.append(heading,description,value,copy,close);host.replaceChildren(section);activePrivateIntegrationForms+=1;
-    let closed=false;let timer:ReturnType<typeof setTimeout>|null=null;
+    actions.append(close,copy);section.append(heading,description,value,actions);host.replaceChildren(section);activePrivateIntegrationForms+=1;
+    let closed=false;let timer:ReturnType<typeof setTimeout>|null=null;let releaseTrap:(()=>void)|null=null;
     const finish=():void=>{if(closed)return;closed=true;if(timer!==null)clearTimeout(timer);timer=null;value.textContent='';section.remove();
+      releaseTrap?.();releaseTrap=null;
       activePrivateIntegrationForms=Math.max(0,activePrivateIntegrationForms-1);
       const owned=privateOutHookPresentations.get(owner.ownerRef);owned?.delete(finish);if(owned?.size===0)privateOutHookPresentations.delete(owner.ownerRef);
       try{input.onClose();}catch{/* private observer isolation */}};
+    releaseTrap=attachDialogKeyboardTrap(host,section,finish,previousFocus);
     let owned=privateOutHookPresentations.get(owner.ownerRef);if(!owned){owned=new Set();privateOutHookPresentations.set(owner.ownerRef,owned);}owned.add(finish);
     timer=setTimeout(finish,60_000);
     copy.addEventListener('click',()=>{if(!isCurrent(owner)||closed)return;void navigator.clipboard?.writeText(url).then(()=>{copy.textContent='Copied';finish();}).catch(()=>{copy.textContent='Copy unavailable';});});
     close.addEventListener('click',finish);
+    copy.focus();
     return finish;
   };
   const trustedEndpoints = new Set(config.trustedEndpoints.map(value => makeEndpointId(value)).filter((value): value is EndpointId => value !== null));
@@ -1643,6 +1794,25 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(disposed||!isCurrent(owner)||sourceOwner.ownerRef!==owner.ownerRef)return false;
     let message:ReturnType<typeof parseIRCMessage>;try{message=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     if(!learnedPrefix)return false;
+    // Never project single-use FILEHOST upload tickets into Elm state/logs.
+    if(message.command==='NOTE'&&message.params[0]?.toUpperCase()==='FILEHOST'&&message.params[1]?.toUpperCase()==='TICKET'
+      &&((sourceKind==='prefixless-protocol'&&message.prefix===null)||(sourceKind==='server'&&message.prefix===learnedPrefix))){
+      const kind=message.params[2]??'';const uploadUrl=message.params[3]??'';
+      const ttl=Number(message.params[4]??'0');const maxBody=Number(message.params[5]??'0');
+      const ticket=message.params[6]??'';
+      if((kind==='avb'||kind==='bgb')&&Number.isSafeInteger(ttl)&&ttl>0&&Number.isSafeInteger(maxBody)&&maxBody>0&&ticket.length>0){
+        presentPrivateFilehostTicket(owner,kind,uploadUrl,ttl,maxBody,ticket);
+      }
+      return true;
+    }
+    if(message.command==='NOTICE'&&sourceKind==='server'&&message.prefix===learnedPrefix&&message.params[0]===currentNick){
+      const noticeBody=(message.params[1]??'').replace(/^:/u,'');
+      const fhMatch=/^NOTE FILEHOST TICKET (avb|bgb) (\S+) ([0-9]+) ([0-9]+) :(.+)$/u.exec(noticeBody);
+      if(fhMatch){
+        presentPrivateFilehostTicket(owner,fhMatch[1]!,fhMatch[2]!,Number(fhMatch[3]!),Number(fhMatch[4]!),fhMatch[5]!);
+        return true;
+      }
+    }
     if(message.command==='FAIL'&&message.prefix===null&&sourceKind==='prefixless-protocol'){
       const family=message.params[0]?.toUpperCase();
       if(!['TOTP','RECOVERYCODES','SETPASS','ACCOUNTSET','RESETPASS','REGISTER','VERIFY','DROP'].includes(family??''))return false;

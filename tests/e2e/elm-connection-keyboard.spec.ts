@@ -134,7 +134,7 @@ test('connection recovery remains keyboard operable after a failed mock registra
   await keepName.click();
   const createAccount = page.getByRole('button', { name: 'Create your account', exact: true });
   await createAccount.click();
-  const privateRegistration = page.getByRole('dialog', { name: 'account-register', exact: true });
+  const privateRegistration = page.getByRole('dialog', { name: 'Create an account', exact: true });
   await expect(privateRegistration).toBeVisible();
   await expect(privateRegistration).toHaveJSProperty('isConnected', true);
   expect(await privateRegistration.evaluate(element => !element.closest('#app'))).toBe(true);

@@ -390,13 +390,6 @@ matchToken atBoundary chars =
             else
                 Nothing
 
-        'h' :: 't' :: 't' :: 'p' :: rest ->
-            if atBoundary then
-                matchUrl chars
-
-            else
-                Nothing
-
         '@' :: rest ->
             if atBoundary then
                 matchMention rest
@@ -414,6 +407,13 @@ matchToken atBoundary chars =
         '&' :: rest ->
             if atBoundary then
                 matchRoom '&' rest
+
+            else
+                Nothing
+
+        c1 :: c2 :: c3 :: c4 :: _ ->
+            if atBoundary && Char.toLower c1 == 'h' && Char.toLower c2 == 't' && Char.toLower c3 == 't' && Char.toLower c4 == 'p' then
+                matchUrl chars
 
             else
                 Nothing
@@ -465,7 +465,7 @@ matchUrl : List Char -> Maybe ( Inline, List Char )
 matchUrl chars =
     let
         prefix =
-            String.fromList (List.take 8 chars)
+            String.toLower (String.fromList (List.take 8 chars))
     in
     if not (String.startsWith "https://" prefix || String.startsWith "http://" prefix) then
         Nothing

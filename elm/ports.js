@@ -3587,6 +3587,8 @@ function fetchPublicFeed(url) {
         if (!e || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
         var key = typeof e.key === "string" ? e.key : "";
         if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && key.toLowerCase() === "k") {
+          var openModal = document.querySelector && document.querySelector('[role="dialog"][aria-modal="true"]');
+          if (openModal && !(openModal.classList && openModal.classList.contains("onyx-quickswitch-panel"))) return;
           var qsBtn = document.querySelector && document.querySelector('[data-testid="quickswitch-toggle"]');
           if (qsBtn && document.querySelector(".onyx-shell")) {
             e.preventDefault();
@@ -3797,7 +3799,8 @@ function fetchPublicFeed(url) {
         if (root) {
           try {
             if (!returnTargets.has(root)) {
-              var opener = document.activeElement || null;
+              var opener = root.__onyxReturnFocus || document.activeElement || null;
+              if (opener && root.contains && root.contains(opener)) opener = null;
               /* A dialog opened from inside a closing one (the You doors)
                  inherits that dialog's opener, so focus returns to the
                  control the person started from. */
@@ -3807,9 +3810,15 @@ function fetchPublicFeed(url) {
             }
             if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
           } catch (err) { /* best-effort */ }
-          var destination = closing && back && root.contains(back) ? back : root;
-          try { destination.focus({ preventScroll: true }); } catch (err) {
-            try { destination.focus(); } catch (ignored) { /* best-effort */ }
+          var alreadyInside;
+          try {
+            alreadyInside = !!(document.activeElement && root.contains && root.contains(document.activeElement));
+          } catch (err) { alreadyInside = false; }
+          if (!alreadyInside) {
+            var destination = closing && back && root.contains(back) ? back : root;
+            try { destination.focus({ preventScroll: true }); } catch (err) {
+              try { destination.focus(); } catch (ignored) { /* best-effort */ }
+            }
           }
           /* Focus must leave the opener before its ancestry is hidden. */
           isolate();

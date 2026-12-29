@@ -108,27 +108,53 @@ view props =
                 , onInput props.onQuery
                 , Html.Events.custom "keydown" keyDecoder
                 , attribute "autocomplete" "off"
+                , attribute "role" "combobox"
+                , attribute "aria-expanded" "true"
+                , attribute "aria-controls" "onyx-quickswitch-list"
+                , attribute "aria-autocomplete" "list"
+                , attribute "aria-activedescendant"
+                    (if count == 0 then
+                        ""
+
+                     else
+                        "onyx-quickswitch-opt-" ++ String.fromInt clamped
+                    )
                 ]
                 []
             , if List.isEmpty visible then
                 p [ class "onyx-empty-small", attribute "role" "status" ] [ text "No matching rooms or actions." ]
 
               else
-                ul [ class "onyx-quickswitch-list", attribute "aria-label" "Quick switch results" ]
+                ul [ id "onyx-quickswitch-list", class "onyx-quickswitch-list", attribute "role" "listbox", attribute "aria-label" "Quick switch results" ]
                     (List.indexedMap
                         (\idx item ->
-                            li [ class "onyx-quickswitch-item" ]
+                            li
+                                [ id ("onyx-quickswitch-opt-" ++ String.fromInt idx)
+                                , class "onyx-quickswitch-item"
+                                , attribute "role" "option"
+                                , attribute "aria-selected"
+                                    (if idx == clamped then
+                                        "true"
+
+                                     else
+                                        "false"
+                                    )
+                                ]
                                 [ button
                                     [ type_ "button"
                                     , classList [ ( "is-active", idx == clamped ) ]
                                     , onClick item.onPick
                                     ]
-                                    [ span [] [ text item.label ]
+                                    [ span [ class "onyx-quickswitch-label" ] [ text item.label ]
                                     , span [ class "onyx-quickswitch-kind" ] [ text item.kind ]
                                     ]
                                 ]
                         )
                         visible
                     )
+            , div [ class "onyx-quickswitch-foot", attribute "aria-hidden" "true" ]
+                [ span [] [ text (String.fromInt count ++ (if count == 1 then " result" else " results")) ]
+                , span [ class "onyx-quickswitch-keys" ] [ text "↑↓ Navigate · ↵ Open · Esc Close" ]
+                ]
             ]
         ]

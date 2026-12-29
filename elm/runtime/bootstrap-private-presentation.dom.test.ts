@@ -93,4 +93,85 @@ describe('runtime private presentation host after Elm owns the document body', (
     expect(host?.querySelector('[role="dialog"][aria-label="Add outbound hook"]')).not.toBeNull();
     host?.querySelector<HTMLButtonElement>('button[type="button"]')?.click();
   });
+
+  it('renders human titles, validates step-up codes inline, and cancels private security dialogs on Escape with focus restore', async () => {
+    originalBodyChildren.push(...Array.from(document.body.childNodes));
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Trigger';
+    document.body.replaceChildren(trigger);
+    trigger.focus();
+
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: DialogWebSocket });
+    runtime = createBrowserRuntime({
+      networkId: 'fixture-network', endpointId: 'fixture-endpoint', trustedEndpoints: [], initialUrl: 'wss://fixture.test/ws',
+      onLines: () => {},
+    });
+    runtime.connect();
+    const active = DialogWebSocket.instances.at(-1)!;
+    active.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK dialognick');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    runtime.sendLine('CAP END');
+    active.server(':fixture.test 900 dialognick FixtureDisplay fixtureacct :You are now logged in');
+    const owner = runtime.ownerSnapshot();
+
+    const pending = runtime.requestPrivateAccountForm({
+      kind: 'passkey-lock',
+      action: 'passkey-lock',
+      account: null,
+      requestId: 'S'.repeat(24),
+      ownerRef: owner.ownerRef,
+      accountGeneration: Number(owner.accountGeneration),
+      connectionGeneration: Number(owner.connectionGeneration),
+    });
+
+    const host = document.getElementById('onyx-private-account-security');
+    const dialog = host?.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.getAttribute('aria-label')).toBe('Lock password login (passkey-only)');
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Lock password login (passkey-only)');
+    expect(dialog?.querySelector('button[type="submit"]')?.className).toContain('onyx-private-dialog__submit--danger');
+
+    // Entering a 2FA code without a password shows inline validation error instead of silently closing.
+    const inputs = dialog!.querySelectorAll<HTMLInputElement>('input');
+    inputs[1]!.value = '123456';
+    dialog!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const err = dialog!.querySelector<HTMLElement>('.onyx-private-dialog__error');
+    expect(err?.hidden).toBe(false);
+    expect(err?.textContent).toContain('current password');
+
+    // Pressing Escape dismisses cleanly and restores focus.
+    dialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(await pending).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('intercepts NOTE FILEHOST TICKET privately without leaking secret tickets to onLines', async () => {
+    originalBodyChildren.push(...Array.from(document.body.childNodes));
+    const observedLines: string[] = [];
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: DialogWebSocket });
+    runtime = createBrowserRuntime({
+      networkId: 'fixture-network', endpointId: 'fixture-endpoint', trustedEndpoints: [], initialUrl: 'wss://fixture.test/ws',
+      onLines: (lines) => { observedLines.push(...lines); },
+    });
+    runtime.connect();
+    const active = DialogWebSocket.instances.at(-1)!;
+    active.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK dialognick');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    runtime.sendLine('CAP END');
+    active.server(':fixture.test 900 dialognick FixtureDisplay fixtureacct :You are now logged in');
+
+    active.server('NOTE FILEHOST TICKET avb https://files.fixture.test/upload?kind=avb 120 4194304 :secret-ticket-998877');
+    expect(observedLines.join('\n')).not.toContain('secret-ticket-998877');
+
+    const host = document.getElementById('onyx-private-runtime-presentation');
+    const dialog = host?.querySelector<HTMLElement>('[role="dialog"][aria-label="One-time filehost upload ticket"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('secret-ticket-998877');
+    dialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(host?.querySelector('[role="dialog"]')).toBeNull();
+  });
 });

@@ -3,6 +3,8 @@
 .onyx-rail {
   min-width: 0;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--onyx-line-strong, var(--onyx-line)) transparent;
 }
 
 .onyx-rail-heading {
@@ -81,6 +83,10 @@
   min-height: 44px;
   padding: 8px;
   border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.onyx-rail .onyx-rail-conversation:hover:not(.onyx-rail-active) {
+  background: color-mix(in srgb, var(--onyx-panel-2) 72%, transparent);
 }
 
 .onyx-rail-conversation .onyx-rail-name {

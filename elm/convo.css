@@ -976,6 +976,15 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
   color: var(--onyx-text);
   font-size: 11px;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.onyx-code-copy:hover {
+  background: var(--onyx-panel-2);
+  border-color: var(--onyx-line-strong, var(--onyx-line));
+}
+.onyx-code-copy:focus-visible {
+  outline: 2px solid var(--onyx-focus);
+  outline-offset: 2px;
 }
 .onyx-code-block pre {
   margin: 0;

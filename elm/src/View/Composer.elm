@@ -567,7 +567,9 @@ emojiPicker model =
     div [ class "onyx-composer-emoji-wrap" ]
         [ button
             [ type_ "button"
+            , Attr.id "onyx-composer-emoji-btn"
             , class "onyx-composer-emoji-btn"
+            , disabled (model.retiredDraftOwner /= Nothing)
             , attribute "aria-label" "Insert emoji"
             , attribute "aria-expanded" (boolString model.composerEmojiOpen)
             , attribute "aria-haspopup" "dialog"
@@ -579,6 +581,17 @@ emojiPicker model =
                 [ class "onyx-composer-emoji-pop"
                 , attribute "role" "dialog"
                 , attribute "aria-label" "Emoji picker"
+                , Html.Events.custom "keydown"
+                    (Decode.field "key" Decode.string
+                        |> Decode.andThen
+                            (\key ->
+                                if key == "Escape" then
+                                    Decode.succeed { message = ComposerEmojiToggle, stopPropagation = True, preventDefault = True }
+
+                                else
+                                    Decode.fail "ignored"
+                            )
+                    )
                 ]
                 (List.map
                     (\entry ->

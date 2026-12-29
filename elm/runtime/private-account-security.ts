@@ -98,6 +98,7 @@ interface Presentation {
   hostRef: string | null;
   context: RequestContext | null;
   host: HTMLElement | null;
+  cleanup: (() => void) | null;
   presented: boolean;
 }
 interface PendingOperation {
@@ -336,8 +337,11 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
     target.recoveryCodes = null;
     target.remainingCodes = null;
     target.presented = false;
+    const cleanup = target.cleanup;
+    target.cleanup = null;
     target.host?.replaceChildren();
     if (!target.host && target.hostRef && target.context) clearHost(target.context, target.hostRef);
+    cleanup?.();
     target.hostRef = null;
     target.context = null;
     target.host = null;
@@ -361,7 +365,7 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
     if (presentation) clearPresentation(presentation);
     const value: Presentation = { ref: randomRef(deps), owner: op.owner, endpointId: op.endpointId, operation: op,
       expiresAt: deps.now() + PRESENTATION_TTL_MS, totpSecret: null, totpUri: null, recoveryCodes: null,
-      remainingCodes: null, hostRef: null, context: null, host: null, presented: false };
+      remainingCodes: null, hostRef: null, context: null, host: null, cleanup: null, presented: false };
     presentation = value;
     op.presentation = value;
     presentationTimer = setTimeout(() => {
@@ -753,16 +757,110 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
         || value.owner.ownerRef !== context.owner.ownerRef || value.endpointId !== deps.endpointId() || value.presented) return false;
       const host = deps.resolvePresentationHost(hostRef, context);
       if (!host) return false;
+      const doc = host.ownerDocument;
+      const previousFocus = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
       value.hostRef = hostRef;
       value.context = context;
       value.host = host;
-      const doc = host.ownerDocument;
-      const fields: string[] = [];
-      if (value.totpSecret) fields.push(`Secret: ${value.totpSecret}`);
-      if (value.totpUri) fields.push(`Authenticator URI: ${value.totpUri}`);
-      if (value.recoveryCodes) fields.push(...value.recoveryCodes.map((code, index) => `${index + 1}. ${code}`));
-      if (value.remainingCodes !== null && fields.length === 0) fields.push(`${value.remainingCodes} recovery codes remain.`);
-      host.replaceChildren(...fields.map(text => doc.createTextNode(text)));
+      const section = doc.createElement('section');
+      section.setAttribute('role', 'dialog');
+      section.setAttribute('aria-modal', 'true');
+      const isTotp = Boolean(value.totpSecret || value.totpUri);
+      const isCodes = Boolean(value.recoveryCodes && value.recoveryCodes.length > 0);
+      const title = isTotp ? 'Two-factor authentication setup' : isCodes ? 'One-time recovery codes' : 'Recovery codes status';
+      section.setAttribute('aria-label', title);
+      (section as HTMLElement & { __onyxReturnFocus?: HTMLElement | null }).__onyxReturnFocus = previousFocus;
+      const heading = doc.createElement('h2');
+      heading.textContent = title;
+      const hint = doc.createElement('p');
+      hint.className = 'onyx-private-dialog__hint';
+      hint.textContent = isTotp || isCodes
+        ? 'Shown once in this browser session. Save these values in a secure location before closing.'
+        : 'Current unused recovery codes on your account.';
+      section.append(heading, hint);
+      const actions = doc.createElement('div');
+      actions.className = 'onyx-private-dialog__actions';
+      const addCopyButton = (label: string, textToCopy: string) => {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          if (presentation !== value || value.expiresAt <= deps.now() || !validOwner(deps, context)) return;
+          void deps.clipboardWrite(textToCopy).then(
+            (ok) => { btn.textContent = ok ? 'Copied' : 'Copy unavailable'; },
+            () => { btn.textContent = 'Copy unavailable'; },
+          );
+        });
+        actions.append(btn);
+      };
+      if (value.totpSecret) {
+        const code = doc.createElement('code');
+        code.setAttribute('dir', 'ltr');
+        code.textContent = `Secret: ${value.totpSecret}`;
+        section.append(code);
+        addCopyButton('Copy secret', value.totpSecret);
+      }
+      if (value.totpUri) {
+        const code = doc.createElement('code');
+        code.setAttribute('dir', 'ltr');
+        code.textContent = `Authenticator URI: ${value.totpUri}`;
+        section.append(code);
+        addCopyButton('Copy URI', value.totpUri);
+      }
+      if (value.recoveryCodes) {
+        const code = doc.createElement('code');
+        code.setAttribute('dir', 'ltr');
+        const lines = value.recoveryCodes.map((entry, index) => `${index + 1}. ${entry}`).join('\n');
+        code.textContent = lines;
+        section.append(code);
+        addCopyButton('Copy codes', value.recoveryCodes.join('\n'));
+      }
+      if (value.remainingCodes !== null && !isTotp && !isCodes) {
+        const statusNote = doc.createElement('p');
+        statusNote.textContent = `${value.remainingCodes} recovery codes remain.`;
+        section.append(statusNote);
+      }
+      const dismissSelf = () => {
+        if (presentation !== value) return;
+        if (presentationTimer !== null) clearTimeout(presentationTimer);
+        presentationTimer = null;
+        clearPresentation(value);
+        presentation = null;
+        if (active?.presentation?.ref === value.ref) {
+          active.presentation = null;
+          active.phase = 'dismissed';
+          active.reason = null;
+          status(active);
+        }
+      };
+      const closeBtn = doc.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Close';
+      closeBtn.addEventListener('click', dismissSelf, { once: true });
+      actions.append(closeBtn);
+      section.append(actions);
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          dismissSelf();
+        }
+      };
+      const onBackdrop = (event: MouseEvent) => {
+        if (event.target === host) dismissSelf();
+      };
+      section.addEventListener('keydown', onKeyDown);
+      host.addEventListener('click', onBackdrop);
+      value.cleanup = () => {
+        section.removeEventListener('keydown', onKeyDown);
+        host.removeEventListener('click', onBackdrop);
+        if (previousFocus?.isConnected) {
+          try { previousFocus.focus(); } catch { /* ignore focus restore errors */ }
+        }
+      };
+      host.replaceChildren(section);
+      closeBtn.focus();
       value.presented = true;
       return true;
     },

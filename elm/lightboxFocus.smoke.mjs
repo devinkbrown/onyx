@@ -250,3 +250,31 @@ test("Escape closes the highest visual modal rather than a later background shee
     assert.equal(dom.window.document.activeElement, background.firstElementChild);
   } finally { cleanup(dom); }
 });
+
+test("private modal that synchronously focuses an input keeps input focus and restores opener on close", async () => {
+  const dom = harness();
+  try {
+    const document = dom.window.document;
+    const { box, save } = mount(dom);
+    await tick();
+    save.focus();
+    const host = document.createElement("div");
+    host.id = "onyx-private-account-security";
+    const dialog = document.createElement("section");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.__onyxReturnFocus = save;
+    const input = document.createElement("input");
+    const cancel = document.createElement("button");
+    dialog.append(input, cancel);
+    host.appendChild(dialog);
+    document.body.appendChild(host);
+    input.focus();
+    await tick();
+    assert.equal(document.activeElement, input);
+    dialog.remove();
+    await tick();
+    assert.equal(document.activeElement, save);
+    box.remove();
+  } finally { cleanup(dom); }
+});
