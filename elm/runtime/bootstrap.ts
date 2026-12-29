@@ -78,8 +78,8 @@ const DOMAIN_PAYLOAD_KEYS: Readonly<Record<string, Readonly<Record<string, reado
     'local-list':[],'local-drop':['rowRef','confirm'],'mesh-list':[],'mesh-next':['scanRef'],'mesh-revoke':['groupRef','confirm'],'mesh-reconcile':['revokeRef'],'mesh-dismiss':['revokeRef'] },
   'account-community': {'autojoin-list':[],'autojoin-add':['channel'],'autojoin-remove':['channel','confirm'],'autojoin-clear':['confirm'],'group-list':[],'group-add':['nick'],'group-remove':['nick','confirm'],'group-primary':['nick','confirm']},
   'account-security': {begin:['action','formRef','account','confirm'],present:['presentationRef','action','selection'],
-    'passkey-list':[],'passkey-rename':['credentialRef','label'],'passkey-remove':['credentialRef','confirm']},
-  webauthn:{begin:['ceremony','account'],cancel:['ceremonyRef']},
+    'passkey-list':[],'passkey-rename':['credentialRef','label'],'passkey-remove':['credentialRef','confirm','formRef'],'passkey-lock':['confirm','formRef']},
+  webauthn:{begin:['ceremony','account','formRef'],cancel:['ceremonyRef']},
   continuation:{list:[],remember:['continuationRef','enabled'],forget:['continuationRef'],select:['continuationRef','confirm'],use:['continuationRef']},
   workspace: { list: [], remember: ['enabled','confirm'], select: ['workspaceRef'], lock: [] },
   draft: { load: ['conversationId'], save: ['conversationId','text','revision'], discard: ['conversationId','revision'], recover: ['draftRef'], 'recovery-list':[] },
@@ -121,6 +121,9 @@ const DOMAIN_COMMAND_ENVELOPE_KEYS = Object.freeze([
 ] as const);
 const OPTIONAL_DOMAIN_PAYLOAD_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'service-integration.botgrant-list': ['account'],
+  'account-security.passkey-remove': ['formRef'],
+  'account-security.passkey-lock': ['formRef'],
+  'webauthn.begin': ['formRef'],
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -670,6 +673,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   };
   const requestPrivateManagementForm=(input:PrivateAccountFormRequest,owner:OwnerSnapshot,requestId:RequestId):Promise<PrivateAccountFormReady|null>=>{
     const schema:Record<string,readonly {name:string;label:string;type:'text'|'password';max:number;required:boolean}[]>={
+      'totp-enroll':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (only if 2FA is active)',type:'text',max:8,required:false}],
+      'recovery-password':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
+      'passkey-remove':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
+      'passkey-lock':[{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
+      'webauthn-register':[{name:'label',label:'Passkey name (optional)',type:'text',max:64,required:false},{name:'currentPassword',label:'Current password (required for password sign-in; leave blank for passkey/certificate)',type:'password',max:512,required:false},{name:'totpCode',label:'Two-factor code (if 2FA is active)',type:'text',max:8,required:false}],
       'account-email':[{name:'email',label:'New email',type:'text',max:254,required:true},{name:'currentPassword',label:'Current password',type:'password',max:512,required:true}],
       'account-password':[{name:'currentPassword',label:'Current password',type:'password',max:512,required:true},{name:'newPassword',label:'New password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true}],
       'account-certificate-reset':[{name:'newPassword',label:'New password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm new password',type:'password',max:512,required:true}],
@@ -678,9 +686,10 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       'account-register':[{name:'email',label:'Email address (or * for no email)',type:'text',max:254,required:true},{name:'password',label:'Password',type:'password',max:512,required:true},{name:'confirmPassword',label:'Confirm password',type:'password',max:512,required:true}],
       'account-verify':[{name:'verificationCode',label:'Verification code',type:'text',max:128,required:true}],
     };
-    const fields=schema[input.kind];if(!privatePromptAllowed(owner)||typeof document==='undefined'||!requestId||input.ownerRef!==owner.ownerRef
+    const fields=schema[input.kind];const actionOk=input.action===input.kind||(input.kind==='recovery-password'&&(input.action==='recovery-generate'||input.action==='recovery-clear'));
+    if(!privatePromptAllowed(owner)||typeof document==='undefined'||!requestId||input.ownerRef!==owner.ownerRef
       ||input.accountGeneration!==Number(owner.accountGeneration)||input.connectionGeneration!==Number(owner.connectionGeneration)
-      ||!fields||input.action!==input.kind||!isCurrent(owner))return Promise.resolve(null);
+      ||!fields||!actionOk||!isCurrent(owner))return Promise.resolve(null);
     const accountNeeded=input.kind==='password-reset-confirm'||input.kind==='account-register'||input.kind==='account-verify';
     if(accountNeeded&&input.account!==null&&!/^[A-Za-z0-9_.-]{1,64}$/u.test(input.account))return Promise.resolve(null);
     const host=ensurePrivatePresentationHost('onyx-private-account-security');if(!host)return Promise.resolve(null);
@@ -710,6 +719,11 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         if(accountInput){account=accountInput.value;accountInput.value='';if(!/^[A-Za-z0-9_.-]{1,64}$/u.test(account))invalid=true;}
         const make=(name:string)=>values.get(name)??new Uint8Array(0);let formValue:PrivateAccountManagementForm|null=null;
         switch(input.kind){
+          case 'totp-enroll':
+          case 'recovery-password':
+          case 'passkey-remove':
+          case 'passkey-lock':formValue={kind:input.kind,currentPassword:make('currentPassword'),totpCode:make('totpCode')};break;
+          case 'webauthn-register':formValue={kind:input.kind,label:make('label'),currentPassword:make('currentPassword'),totpCode:make('totpCode')};break;
           case 'account-email':formValue={kind:input.kind,email:make('email'),currentPassword:make('currentPassword')};break;
           case 'account-password':formValue={kind:input.kind,currentPassword:make('currentPassword'),newPassword:make('newPassword'),confirmPassword:make('confirmPassword')};break;
           case 'account-certificate-reset':formValue={kind:input.kind,newPassword:make('newPassword'),confirmPassword:make('confirmPassword')};break;
@@ -808,7 +822,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   };
   const requestPrivateAccountForm=(input:PrivateAccountFormRequest):Promise<PrivateAccountFormReady|null>=>{
     const owner=snapshot(),requestId=makeRequestId(input.requestId);
-    const managementKinds=['account-email','account-password','account-certificate-reset','account-drop','password-reset-confirm','account-register','account-verify'];
+    const managementKinds=['totp-enroll','recovery-password','passkey-remove','passkey-lock','webauthn-register','account-email','account-password','account-certificate-reset','account-drop','password-reset-confirm','account-register','account-verify'];
     if(managementKinds.includes(input.kind))return requestPrivateManagementForm(input,owner,requestId!);
     const compatible=(input.kind==='totp-code'&&input.action==='totp-confirm')||(input.kind==='recovery-password'&&(input.action==='recovery-generate'||input.action==='recovery-clear'))
       ||(input.kind==='recovery-code'&&input.action==='recovery-login');
@@ -1635,6 +1649,17 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       return privateAccountSecurity?.ingest({line,owner,serverPrefix:learnedPrefix})??true;
     }
     if(sourceKind!=='server'||message.prefix!==learnedPrefix)return false;
+    if(message.command==='464'){
+      if(passkeyManagement?.consumePrivateIngress(envelope.payload))return true;
+      const pending=[...pendingWebAuthn.values()].find(item=>item.owner.ownerRef===owner.ownerRef&&item.owner.physicalRef===owner.physicalRef
+        &&item.owner.connectionGeneration===owner.connectionGeneration);
+      if(pending){
+        clearPendingWebAuthn(pending);pendingWebAuthn.delete(pending.context.requestId);
+        publishDomain('webauthn',{kind:'webauthn',requestId:pending.context.requestId,ceremonyRef:pending.ceremonyRef,ceremony:pending.action,phase:'blocked',reason:'invalid-ceremony'});
+        return true;
+      }
+      return privateAccountSecurity?.ingest({line,owner,serverPrefix:learnedPrefix})??false;
+    }
     if(message.command==='NOTICE'&&message.params[0]!==currentNick)return false;
     const body=(message.params.at(-1)??'').replace(/^:/u,'');
     const privateReply=/^(?:TOTP:|RECOVERYCODES:|SETPASS:|RESETPASS:|RESETPASS SUCCESS |REGISTER SUCCESS |VERIFY:|Account [A-Za-z0-9_.-]{1,64} (?:updated \(email\)|dropped)|FAIL\s+(?:TOTP|RECOVERYCODES|SETPASS|ACCOUNTSET|RESETPASS|REGISTER|VERIFY|DROP)\s)/u.test(body);
@@ -1689,7 +1714,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     let ingressMessage:ReturnType<typeof parseIRCMessage>;try{ingressMessage=envelope.payload.parsed??parseIRCMessage(line);}catch{return false;}
     const webAuthnFamily=ingressMessage.command==='EVENT'&&ingressMessage.params[1]?.toUpperCase()==='WEBAUTHN'?ingressMessage.params[2]?.toUpperCase():null;
     const nativeOperation=[...pendingWebAuthn.values()].some(item=>item.owner.ownerRef===owner.ownerRef&&item.owner.physicalRef===owner.physicalRef);
-    if(['CRED','LIST','RENAMED','REMOVED'].includes(webAuthnFamily??'')){
+    if(['CRED','LIST','RENAMED','REMOVED','LOCKED'].includes(webAuthnFamily??'')){
       // Management-family payloads can contain credential identifiers and
       // remain private even when stale or interleaved with a native ceremony.
       if(!nativeOperation)passkeyManagement?.consumePrivateIngress(envelope.payload);
@@ -3073,7 +3098,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       connectionGeneration: Number(owner.connectionGeneration), domain, sequence, view };
     for (const listener of [...domainListeners]) { try { listener(observation); } catch { /* observer failures do not affect authority */ } }
   };
-  const acquireWebAuthnOperation=(context:RequestContext,kind:'register'|'authenticate'|'list'|'rename'|'remove'):WebAuthnOperationLease|null=>{
+  const acquireWebAuthnOperation=(context:RequestContext,kind:'register'|'authenticate'|'list'|'rename'|'remove'|'lock'):WebAuthnOperationLease|null=>{
     if(webAuthnOperation||!isCurrent(context.owner)||(kind!=='authenticate'&&context.owner.accountId===null)||!learnedPrefix||!transport.isOpen())return null;
     const leaseId=randomRef();webAuthnOperation={context,leaseId};let released=false;
     return {isCurrent:()=>!released&&webAuthnOperation?.leaseId===leaseId&&isCurrent(context.owner)&&transport.isOpen()&&learnedPrefix!==null,
@@ -3364,7 +3389,13 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       &&(typeof raw.payload.credentialRef!=='string'||!/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.credentialRef)
         ||typeof raw.payload.label!=='string'||new TextEncoder().encode(raw.payload.label).byteLength>64||/[\u0000-\u001f\u007f]/u.test(raw.payload.label)))return null;
     if(raw.domain==='account-security'&&raw.action==='passkey-remove'
-      &&(typeof raw.payload.credentialRef!=='string'||!/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.credentialRef)||raw.payload.confirm!==true))return null;
+      &&(typeof raw.payload.credentialRef!=='string'||!/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.credentialRef)||raw.payload.confirm!==true
+        ||!(raw.payload.formRef===undefined||raw.payload.formRef===null||typeof raw.payload.formRef==='string'&&/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.formRef))))return null;
+    if(raw.domain==='account-security'&&raw.action==='passkey-lock'
+      &&(raw.payload.confirm!==true
+        ||!(raw.payload.formRef===undefined||raw.payload.formRef===null||typeof raw.payload.formRef==='string'&&/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.formRef))))return null;
+    if(raw.domain==='webauthn'&&raw.action==='begin'
+      &&!(raw.payload.formRef===undefined||raw.payload.formRef===null||typeof raw.payload.formRef==='string'&&/^[A-Za-z0-9_-]{22,128}$/u.test(raw.payload.formRef)))return null;
     if(raw.domain==='account-security'){
       const p=raw.payload;
       if(raw.action==='begin'){
@@ -3373,8 +3404,9 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           ||!(p.account===null||typeof p.account==='string'&&/^[A-Za-z0-9_.-]{1,64}$/u.test(p.account))
           ||typeof p.confirm!=='boolean')return null;
         const requiresForm=['totp-confirm','recovery-generate','recovery-clear','recovery-login','account-email','account-password','account-certificate-reset','account-drop','password-reset-confirm','account-register','account-verify'].includes(String(action));
+        const allowsOptionalForm=action==='totp-enroll';
         const requiresAccount=['recovery-login','password-reset-request','password-reset-confirm','account-register','account-verify'].includes(String(action));
-        if(requiresForm!==(p.formRef!==null)||requiresAccount!==(p.account!==null)||(action==='account-drop'&&p.confirm!==true))return null;
+        if((!allowsOptionalForm&&requiresForm!==(p.formRef!==null))||requiresAccount!==(p.account!==null)||(action==='account-drop'&&p.confirm!==true))return null;
       }else if(raw.action==='present'&&(typeof p.presentationRef!=='string'||!/^[A-Za-z0-9_-]{22,128}$/u.test(p.presentationRef)
         ||!['present','copy','dismiss'].includes(String(p.action))
         ||!(p.selection===null||p.selection==='secret'||p.selection==='uri'||p.selection==='codes')))return null;
@@ -3628,11 +3660,31 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       }
       if(command.domain==='account-security'&&privateAccountSecurity){
         const requestContext={schemaVersion:1 as const,requestId:command.requestId,owner};const p=command.payload as Record<string,unknown>;
-        if(command.action==='passkey-list'||command.action==='passkey-rename'||command.action==='passkey-remove'){
+        if(command.action==='passkey-list'||command.action==='passkey-rename'||command.action==='passkey-remove'||command.action==='passkey-lock'){
           if(!passkeyManagement)return domainResult(command,{status:'blocked',reason:'passkey-unavailable',view:null});
+          let stepUp:import('./private-passkey-management').PasskeyStepUp|undefined;
+          if((command.action==='passkey-remove'||command.action==='passkey-lock')&&typeof p.formRef==='string'){
+            const form=await readAndClearPrivateForm(p.formRef,requestContext,command.action);
+            if(!form||form instanceof Uint8Array||form.kind!==command.action){
+              wipePrivateSecurityValue(form);
+              return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+            }
+            const dec=new TextDecoder('utf-8',{fatal:true});
+            try{
+              const pw=form.currentPassword.byteLength>0?dec.decode(form.currentPassword):undefined;
+              const code=form.totpCode.byteLength>0?dec.decode(form.totpCode):undefined;
+              stepUp={...(pw!==undefined?{currentPassword:pw}:{}),...(code!==undefined?{totpCode:code}:{})};
+            }catch{
+              wipePrivateSecurityValue(form);
+              return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+            }finally{
+              wipePrivateSecurityValue(form);
+            }
+          }
           const result=command.action==='passkey-list'?passkeyManagement.list(requestContext)
             :command.action==='passkey-rename'?passkeyManagement.rename({context:requestContext,credentialRef:p.credentialRef as string,label:p.label as string})
-              :passkeyManagement.remove({context:requestContext,credentialRef:p.credentialRef as string,confirm:true});
+              :command.action==='passkey-lock'?passkeyManagement.lock({context:requestContext,confirm:true,...(stepUp?{stepUp}:{})})
+                :passkeyManagement.remove({context:requestContext,credentialRef:p.credentialRef as string,confirm:true,...(stepUp?{stepUp}:{})});
           const view:DomainView={kind:'passkey-management',requestId:result.requestId,status:result.view.status,operation:result.view.operation,rows:result.view.rows,reason:result.view.reason};
           const status:RuntimeDomainResult['status']=result.status==='accepted'?'accepted':result.status==='pending'?'pending':result.status==='unknown'?'unknown':result.status==='rejected'?'failed':'blocked';
           return domainResult(command,{status,scope:result.status==='pending'?'transport':'local',reason:result.reason,view});
@@ -3641,6 +3693,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           const action=p.action as import('./private-account-security').PrivateAccountSecurityAction;
           let intent:Parameters<typeof privateAccountSecurity.begin>[1];
           if(action==='totp-confirm')intent={action,formRef:p.formRef as string};
+          else if(action==='totp-enroll')intent={action,...(typeof p.formRef==='string'?{formRef:p.formRef}:{})};
           else if(action==='recovery-generate'||action==='recovery-clear')intent={action,formRef:p.formRef as string|null};
           else if(action==='recovery-login'||action==='password-reset-confirm'||action==='account-register'||action==='account-verify')intent={action,account:p.account as string,formRef:p.formRef as string};
           else if(action==='account-email'||action==='account-password'||action==='account-certificate-reset')intent={action,formRef:p.formRef as string};
@@ -3669,10 +3722,40 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
           const view:DomainView={kind:'webauthn',requestId:command.requestId,ceremonyRef,ceremony:pending?.action??'authenticate',phase:'blocked',reason:'cancelled'};
           publishDomain('webauthn',view);return domainResult(command,{status:pending?'cancelled':'blocked',reason:pending?null:'ceremony-unavailable',view});
         }
-        const p=command.payload as {ceremony:'register'|'authenticate';account:AccountId|null};
+        const p=command.payload as {ceremony:'register'|'authenticate';account:AccountId|null;formRef?:string|null};
         const action=p.ceremony;const account=action==='register'?owner.accountId:p.account;
         if(!transport.isOpen()||!learnedPrefix||!account||!makeAccountId(account)||action==='register'&&(!owner.accountId||owner.accountId!==account))
           return domainResult(command,{status:'blocked',reason:'webauthn-unavailable',view:null});
+        let registerArgs:string[]=[];
+        if(action==='register'&&typeof p.formRef==='string'){
+          const form=await readAndClearPrivateForm(p.formRef,{schemaVersion:1,requestId:command.requestId,owner},'webauthn-register');
+          if(!form||form instanceof Uint8Array||form.kind!=='webauthn-register'){
+            wipePrivateSecurityValue(form);
+            return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+          }
+          const dec=new TextDecoder('utf-8',{fatal:true});
+          try{
+            const rawLabel=form.label.byteLength>0?dec.decode(form.label).trim():'';
+            const pw=form.currentPassword.byteLength>0?dec.decode(form.currentPassword):'';
+            const code=form.totpCode.byteLength>0?dec.decode(form.totpCode).trim():'';
+            if(code.length>0&&(pw.length===0||!/^[0-9]{6}$/u.test(code)||/\s/u.test(pw))){
+              return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+            }
+            if(pw.length>0){
+              if(pw.startsWith(':')||/[\u0000-\u001f\u007f]/u.test(pw))return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+              const safeLabel=(rawLabel.length>0?rawLabel.replace(/\s+/gu,'-'):'passkey').slice(0,64);
+              if(safeLabel.startsWith(':')||/[\u0000-\u001f\u007f]/u.test(safeLabel))return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+              registerArgs=code.length>0?[safeLabel,pw,code]:[safeLabel,pw];
+            }else if(rawLabel.length>0){
+              if(/[\u0000-\u001f\u007f]/u.test(rawLabel))return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+              registerArgs=[rawLabel];
+            }
+          }catch{
+            return domainResult(command,{status:'blocked',reason:'invalid-form',view:null});
+          }finally{
+            wipePrivateSecurityValue(form);
+          }
+        }
         for(const [key,old] of pendingWebAuthn){if(old.owner.ownerRef===owner.ownerRef){clearPendingWebAuthn(old);pendingWebAuthn.delete(key);webAuthn.cancel(old.ceremonyRef);}}
         const lease=acquireWebAuthnOperation({schemaVersion:1,requestId:command.requestId,owner},action);
         if(!lease)return domainResult(command,{status:'blocked',reason:'webauthn-operation-busy',view:null});
@@ -3681,7 +3764,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         pending.timer=setTimeout(()=>{if(pendingWebAuthn.get(command.requestId)===pending){clearPendingWebAuthn(pending);pendingWebAuthn.delete(command.requestId);
           publishDomain('webauthn',{kind:'webauthn',requestId:command.requestId,ceremonyRef:pending.ceremonyRef,ceremony:action,phase:'blocked',reason:'cancelled'});}},60_000);
         pendingWebAuthn.set(command.requestId,pending);
-        const line=formatIRCLine('WEBAUTHN',action==='register'?'REGISTER':'AUTH',...(action==='authenticate'?[account]:[])).replace(/\r\n$/u,'');
+        const line=formatIRCLine('WEBAUTHN',action==='register'?'REGISTER':'AUTH',...(action==='authenticate'?[account]:registerArgs)).replace(/\r\n$/u,'');
         const admission=transport.sendLine({line,owner,requestId:command.requestId});
         if(admission.kind==='blocked'){
           clearPendingWebAuthn(pending);pendingWebAuthn.delete(command.requestId);
@@ -5103,7 +5186,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         outcome:input.opened?'opened':'unavailable'});
     },
     requestPrivateAccountForm(input:PrivateAccountFormRequest){
-      if(!isRecord(input)||!['totp-code','recovery-password','recovery-code','account-email','account-password','account-certificate-reset','account-drop','password-reset-confirm','account-register','account-verify'].includes(String(input.kind))||typeof input.requestId!=='string'
+      if(!isRecord(input)||!['totp-code','totp-enroll','recovery-password','recovery-code','passkey-remove','passkey-lock','webauthn-register','account-email','account-password','account-certificate-reset','account-drop','password-reset-confirm','account-register','account-verify'].includes(String(input.kind))||typeof input.requestId!=='string'
         ||typeof input.ownerRef!=='string'||!Number.isSafeInteger(input.accountGeneration)||!Number.isSafeInteger(input.connectionGeneration)
         ||!(input.account===null||typeof input.account==='string'&&/^[A-Za-z0-9_.-]{1,64}$/u.test(input.account)))return Promise.resolve(null);
       return requestPrivateAccountForm(input);

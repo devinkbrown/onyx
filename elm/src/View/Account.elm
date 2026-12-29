@@ -156,7 +156,21 @@ privateAccountStatusView model =
                     , p [ class "onyx-account-hint" ] [ text phase ]
                     , Maybe.withDefault (text "") (Maybe.map (\account -> p [ class "onyx-account-hint" ] [ text ("Account: " ++ account) ]) status.targetAccount)
                     , if status.requiresLogin then p [ class "onyx-account-hint" ] [ text "Sign in is a separate action." ] else text ""
-                    , Maybe.withDefault (text "") (Maybe.map (\_ -> p [ class "onyx-account-hint" ] [ text "The private operation could not be completed; review the form and server state before trying again." ]) status.reason)
+                    , Maybe.withDefault (text "")
+                        (Maybe.map
+                            (\reason ->
+                                p [ class "onyx-account-hint" ]
+                                    [ text
+                                        (case reason of
+                                            "stepup-required" -> "Step-up verification is required: supply your current password (and 2FA code if enabled), or sign in with a passkey/client certificate."
+                                            "wrong-password" -> "The password or two-factor code was rejected by the server."
+                                            "insecure-transport" -> "This security operation requires a TLS connection."
+                                            _ -> "The private operation could not be completed; review the form and server state before trying again."
+                                        )
+                                    ]
+                            )
+                            status.reason
+                        )
                     ]
 
 
@@ -186,8 +200,9 @@ privatePasskeySection model =
          , p [ class "onyx-account-hint" ]
             [ text "Passkey challenge and response bytes stay in the private browser runtime. A browser prompt may be denied if transient user activation has expired by the time the server challenge arrives." ]
          , div [ class "onyx-account-actions" ]
-            [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" model.accountName)) ] [ text "Register a passkey" ]
+            [ button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "webauthn-register", action = "webauthn-register", account = Nothing }) ] [ text "Register a passkey" ]
             , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" model.accountName)) ] [ text "Sign in with a passkey" ]
+            , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "passkey-lock", action = "passkey-lock", account = Nothing }) ] [ text "Lock password login" ]
             ]
          , passkeyListWrap model
          ]
@@ -792,7 +807,7 @@ securitySection model =
                 [ text "Authenticator secrets and confirmation codes are handled in the private browser form. They are never shown in this account view." ]
             , div [ class "onyx-account-actions" ]
                 [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)) ] [ text "Check authenticator status" ]
-                , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-enroll" Nothing Nothing)) ] [ text "Set up authenticator" ]
+                , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "totp-enroll", action = "totp-enroll", account = Nothing }) ] [ text "Set up authenticator" ]
                 , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)) ] [ text "Disable authenticator" ]
                 ]
             , case model.runtimeDomainResult of
@@ -1503,7 +1518,7 @@ recoverySection model =
                 [ text "Recovery-code status, login, clearing, and one-time display are handled in the private local-services panel. Codes are not retained in this account view." ]
             , div [ class "onyx-account-actions" ]
                 [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-status" Nothing Nothing)) ] [ text "Check recovery-code status" ]
-                , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-generate" Nothing Nothing)) ] [ text "Generate new recovery codes" ]
+                , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-password", action = "recovery-generate", account = Nothing }) ] [ text "Generate new recovery codes" ]
                 , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-password", action = "recovery-clear", account = Nothing }) ] [ text "Clear recovery codes" ]
                 , button [ type_ "button", onClick (App.RuntimePrivateAccountFormRequested { kind = "recovery-code", action = "recovery-login", account = Nothing }) ] [ text "Sign in with a recovery code" ]
                 ]
@@ -1786,7 +1801,13 @@ passkeyListWrap model =
                             ( "rejected", Just "not-owned" ) -> Just "That passkey is not available to this account."
                             ( "rejected", Just "not-found" ) -> Just "That passkey could not be found. Refresh the list."
                             ( "rejected", Just "owner-changed" ) -> Just "The account changed before the passkey operation completed. Refresh the list."
+                            ( "rejected", Just "stepup-required" ) -> Just "Step-up verification is required: enter your current password (and 2FA code if enabled), or sign in with a passkey/client certificate."
+                            ( "rejected", Just "wrong-password" ) -> Just "The current password or two-factor code was rejected."
+                            ( "rejected", Just "insecure-transport" ) -> Just "Passkey changes require a TLS connection."
+                            ( "rejected", Just "passkey-required" ) -> Just "Register at least one passkey before locking password login."
+                            ( "rejected", Just "invalid-form" ) -> Just "Enter a valid current password (and 6-digit 2FA code if enabled)."
                             ( "rejected", _ ) -> Just "The passkey operation could not be completed."
+                            ( "ready", Nothing ) -> if view.operation == Just "lock" then Just "Password login is now disabled for this account (passkey-only)." else Nothing
                             _ -> Nothing
                     )
     in

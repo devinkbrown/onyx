@@ -35,7 +35,8 @@ type Action
     | AccountSecurityPresentation String String (Maybe String)
     | PasskeyList
     | PasskeyRename String String
-    | PasskeyRemove String
+    | PasskeyRemove String (Maybe String)
+    | PasskeyLock (Maybe String)
     | AutojoinList
     | AutojoinAdd String
     | AutojoinRemove String
@@ -70,6 +71,7 @@ type Action
     | ServiceMemoIgnoreAdd String
     | ServiceMemoIgnoreRemove String
     | WebAuthnBegin String (Maybe String)
+    | WebAuthnRegisterWithForm (Maybe String) (Maybe String)
     | WebAuthnCancel String
     | NewTabIntent
     | RetireTabIntent String
@@ -516,7 +518,8 @@ actionName action =
         AccountSecurityPresentation _ _ _ -> "present"
         PasskeyList -> "passkey-list"
         PasskeyRename _ _ -> "passkey-rename"
-        PasskeyRemove _ -> "passkey-remove"
+        PasskeyRemove _ _ -> "passkey-remove"
+        PasskeyLock _ -> "passkey-lock"
         AutojoinList -> "autojoin-list"
         AutojoinAdd _ -> "autojoin-add"
         AutojoinRemove _ -> "autojoin-remove"
@@ -551,6 +554,7 @@ actionName action =
         ServiceMemoIgnoreAdd _ -> "memo-ignore-add"
         ServiceMemoIgnoreRemove _ -> "memo-ignore-remove"
         WebAuthnBegin _ _ -> "begin"
+        WebAuthnRegisterWithForm _ _ -> "begin"
         WebAuthnCancel _ -> "cancel"
         NewTabIntent -> "fresh"
         RetireTabIntent _ -> "retire"
@@ -683,7 +687,20 @@ commandEncoder command =
                     )
                 PasskeyList -> ( "account-security", Encode.object [] )
                 PasskeyRename credentialRef label -> ( "account-security", Encode.object [ ( "credentialRef", Encode.string credentialRef ), ( "label", Encode.string label ) ] )
-                PasskeyRemove credentialRef -> ( "account-security", Encode.object [ ( "credentialRef", Encode.string credentialRef ), ( "confirm", Encode.bool True ) ] )
+                PasskeyRemove credentialRef formRef ->
+                    ( "account-security"
+                    , Encode.object
+                        ([ ( "credentialRef", Encode.string credentialRef ), ( "confirm", Encode.bool True ) ]
+                            ++ Maybe.withDefault [] (Maybe.map (\ref -> [ ( "formRef", Encode.string ref ) ]) formRef)
+                        )
+                    )
+                PasskeyLock formRef ->
+                    ( "account-security"
+                    , Encode.object
+                        ([ ( "confirm", Encode.bool True ) ]
+                            ++ Maybe.withDefault [] (Maybe.map (\ref -> [ ( "formRef", Encode.string ref ) ]) formRef)
+                        )
+                    )
                 AutojoinList -> ( "account-community", Encode.object [] )
                 AutojoinAdd channel -> ( "account-community", Encode.object [ ( "channel", Encode.string channel ) ] )
                 AutojoinRemove channel -> ( "account-community", Encode.object [ ( "channel", Encode.string channel ), ( "confirm", Encode.bool True ) ] )
@@ -718,6 +735,15 @@ commandEncoder command =
                 ServiceMemoIgnoreAdd account -> ( "service-integration", Encode.object [ ( "account", Encode.string account ) ] )
                 ServiceMemoIgnoreRemove account -> ( "service-integration", Encode.object [ ( "account", Encode.string account ), ( "confirm", Encode.bool True ) ] )
                 WebAuthnBegin ceremony account -> ( "webauthn", Encode.object [ ( "ceremony", Encode.string ceremony ), ( "account", Maybe.withDefault (Encode.null) (Maybe.map Encode.string account) ) ] )
+                WebAuthnRegisterWithForm account formRef ->
+                    ( "webauthn"
+                    , Encode.object
+                        ([ ( "ceremony", Encode.string "register" )
+                         , ( "account", Maybe.withDefault Encode.null (Maybe.map Encode.string account) )
+                         ]
+                            ++ Maybe.withDefault [] (Maybe.map (\ref -> [ ( "formRef", Encode.string ref ) ]) formRef)
+                        )
+                    )
                 WebAuthnCancel ceremonyRef -> ( "webauthn", Encode.object [ ( "ceremonyRef", Encode.string ceremonyRef ) ] )
                 NewTabIntent -> ( "tab-intent", Encode.object [ ( "confirm", Encode.bool True ) ] )
                 RetireTabIntent ref -> ( "tab-intent", Encode.object [ ( "intentRef", Encode.string ref ), ( "confirm", Encode.bool True ) ] )
@@ -979,9 +1005,9 @@ decodePasskeyManagementView value =
         (Decode.map5 PasskeyManagementView
             (Decode.field "requestId" (runtimeIdDecoder Ids.requestIdFromRuntime Ids.requestIdToRuntime "request id"))
             (Decode.field "status" (enumDecoder [ "idle", "pending", "ready", "rejected", "unknown" ]))
-            (Decode.field "operation" (Decode.nullable (enumDecoder [ "list", "rename", "remove" ])))
+            (Decode.field "operation" (Decode.nullable (enumDecoder [ "list", "rename", "remove", "lock" ])))
             (Decode.field "rows" (Decode.list passkeyRowDecoder |> Decode.andThen (\rows -> if List.length rows <= 16 then Decode.succeed rows else Decode.fail "too many passkeys")))
-            (Decode.field "reason" (Decode.nullable (enumDecoder [ "invalid-request", "owner-changed", "account-proof-required", "busy", "offline", "backpressure", "local-policy", "transport-error", "response-timeout", "invalid-list", "not-owned", "not-found", "label-invalid", "server-rejected" ])))
+            (Decode.field "reason" (Decode.nullable (enumDecoder [ "invalid-request", "owner-changed", "account-proof-required", "busy", "offline", "backpressure", "local-policy", "transport-error", "response-timeout", "invalid-list", "not-owned", "not-found", "label-invalid", "stepup-required", "wrong-password", "insecure-transport", "passkey-required", "invalid-form", "server-rejected" ])))
         )
         value
 
@@ -2556,6 +2582,7 @@ safeReasonDecoder =
                     , "backup-preview-unavailable", "invalid-backup-preview", "private-output-unavailable", "wrong-network"
                     , "accepted-epoch-unavailable", "epoch-material-unavailable", "evidence-unavailable", "explicit-trust-required"
                     , "checkpoint-conflict", "invalid-container", "workspace-locked", "wrong-account", "wrong-password-or-corrupt", "device-trust-unavailable"
+                    , "stepup-required", "insecure-transport", "passkey-required", "wrong-password", "invalid-form"
                     ] then
                     Decode.succeed reason
                 else
@@ -2570,14 +2597,14 @@ domainDecoder domain =
 
 actionDecoder : String -> Decode.Decoder String
 actionDecoder action =
-    if List.member action [ "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss", "passkey-list", "passkey-rename", "passkey-remove", "autojoin-list", "autojoin-add", "autojoin-remove", "autojoin-clear", "group-list", "group-add", "group-remove", "group-primary", "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove", "begin", "present", "select", "use", "create", "lock", "load", "save", "discard", "recover", "recovery-list", "queue", "list", "flush", "cancel", "reconcile", "dispatch", "edit", "viewed", "recent", "preview", "apply", "export", "clear", "directory-refresh", "trust-preview", "trust-confirm", "author-plan", "author-commit", "enroll", "welcome-request", "remove-device", "backup-export", "backup-import", "backup-approve", "backup-cancel", "bootstrap-preview", "bootstrap-approve", "bootstrap-cancel", "worker-register", "worker-activate", "worker-cancel", "push-inspect", "push-enable", "push-disable", "push-reconcile", "notification-route", "fresh", "restore", "retire", "get", "dismiss", "inspect", "roster-refresh", "devices-refresh", "soundcheck", "join", "leave", "input", "output", "mute", "deafen", "camera-preview", "preview-attach", "preview-retire", "camera-publish", "screen-start", "screen-stop", "consent", "record", "audio-recover", "caption-prepare", "caption-start", "caption-stop", "webrtc-run", "webrtc-stop", "fingerprint-compare", "quality", "webtransport-connect", "webtransport-fallback", "reconnect-media" ] then Decode.succeed action else Decode.fail "invalid action"
+    if List.member action [ "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss", "passkey-list", "passkey-rename", "passkey-remove", "passkey-lock", "autojoin-list", "autojoin-add", "autojoin-remove", "autojoin-clear", "group-list", "group-add", "group-remove", "group-primary", "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove", "begin", "present", "select", "use", "create", "lock", "load", "save", "discard", "recover", "recovery-list", "queue", "list", "flush", "cancel", "reconcile", "dispatch", "edit", "viewed", "recent", "preview", "apply", "export", "clear", "directory-refresh", "trust-preview", "trust-confirm", "author-plan", "author-commit", "enroll", "welcome-request", "remove-device", "backup-export", "backup-import", "backup-approve", "backup-cancel", "bootstrap-preview", "bootstrap-approve", "bootstrap-cancel", "worker-register", "worker-activate", "worker-cancel", "push-inspect", "push-enable", "push-disable", "push-reconcile", "notification-route", "fresh", "restore", "retire", "get", "dismiss", "inspect", "roster-refresh", "devices-refresh", "soundcheck", "join", "leave", "input", "output", "mute", "deafen", "camera-preview", "preview-attach", "preview-retire", "camera-publish", "screen-start", "screen-stop", "consent", "record", "audio-recover", "caption-prepare", "caption-start", "caption-stop", "webrtc-run", "webrtc-stop", "fingerprint-compare", "quality", "webtransport-connect", "webtransport-fallback", "reconnect-media" ] then Decode.succeed action else Decode.fail "invalid action"
 
 
 validPair : String -> String -> Bool
 validPair domain action =
     case domain of
         "session" -> List.member action [ "list", "new-attachment", "resume", "retry", "forget", "remember", "local-list", "local-drop", "mesh-list", "mesh-next", "mesh-revoke", "mesh-reconcile", "mesh-dismiss" ]
-        "account-security" -> List.member action [ "begin", "present", "passkey-list", "passkey-rename", "passkey-remove" ]
+        "account-security" -> List.member action [ "begin", "present", "passkey-list", "passkey-rename", "passkey-remove", "passkey-lock" ]
         "account-community" -> List.member action [ "autojoin-list", "autojoin-add", "autojoin-remove", "autojoin-clear", "group-list", "group-add", "group-remove", "group-primary" ]
         "service-integration" -> List.member action [ "refresh", "botgrant-list", "botgrant-add", "botgrant-remove", "botcmd-list", "botcmd-add", "botcmd-run", "defer-at", "defer-cron", "defer-oper-at", "defer-oper-cron", "outhook-input", "outhook-add", "outhook-list", "outhook-inspect", "outhook-remove", "unfurl-off", "unfurl-on", "unfurl-preview", "memo-send", "memo-list", "memo-clear", "memo-forward", "memo-ignore-list", "memo-ignore-add", "memo-ignore-remove" ]
         "webauthn" -> List.member action [ "begin", "cancel" ]

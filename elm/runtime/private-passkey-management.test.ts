@@ -178,4 +178,29 @@ describe('private passkey management', () => {
     h.service.dispose();
     expect(h.service.view().rows).toEqual([]);
   });
+
+  it('sends step-up credentials for WEBAUTHN REMOVE and WEBAUTHN LOCK and handles LOCKED, STEPUP_REQUIRED, PASSKEY_REQUIRED, and 464', () => {
+    const h = harness();
+    h.service.list(context);
+    h.ingress(cred('AQI', 'Laptop'));
+    h.ingress(listEnd(1));
+    const ref = h.service.view().rows[0]?.credentialRef ?? '';
+
+    expect(h.service.remove({ context, credentialRef: ref, confirm: true, stepUp: { currentPassword: 'correcthorse', totpCode: '123456' } }).status).toBe('pending');
+    expect(h.sent.at(-1)).toBe('WEBAUTHN REMOVE AQI correcthorse 123456');
+    expect(h.ingress(':irc.example 464 alice :Invalid account, password, or authentication code')).toBe(true);
+    expect(h.emitted.at(-1)).toMatchObject({ status: 'rejected', reason: 'wrong-password' });
+
+    expect(h.service.lock({ context, confirm: true, stepUp: { currentPassword: 'correcthorse', totpCode: '654321' } }).status).toBe('pending');
+    expect(h.sent.at(-1)).toBe('WEBAUTHN LOCK correcthorse 654321');
+    expect(h.ingress(':irc.example EVENT alice WEBAUTHN LOCKED :password login disabled')).toBe(true);
+    expect(h.emitted.at(-1)).toMatchObject({ status: 'accepted', reason: null });
+
+    expect(h.service.lock({ context, confirm: true }).status).toBe('pending');
+    expect(h.sent.at(-1)).toBe('WEBAUTHN LOCK');
+    expect(h.ingress('FAIL WEBAUTHN PASSKEY_REQUIRED :Bind a passkey first', 'prefixless-protocol')).toBe(true);
+    expect(h.emitted.at(-1)).toMatchObject({ status: 'rejected', reason: 'passkey-required' });
+
+    expect(h.service.remove({ context, credentialRef: ref, confirm: true, stepUp: { totpCode: '123456' } }).reason).toBe('invalid-form');
+  });
 });

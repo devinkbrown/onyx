@@ -8,7 +8,8 @@ import {
 import { type EndpointId, type OwnerSnapshot, type RequestContext, type RequestId, type SendAdmission } from './contracts';
 
 export type PrivateAccountSecurityIntent =
-  | { readonly action: 'totp-status' | 'totp-enroll' | 'totp-disable' | 'recovery-status' }
+  | { readonly action: 'totp-status' | 'totp-disable' | 'recovery-status' }
+  | { readonly action: 'totp-enroll'; readonly formRef?: string | null }
   | { readonly action: 'totp-confirm'; readonly formRef: string }
   | { readonly action: 'recovery-generate' | 'recovery-clear'; readonly formRef: string | null }
   | { readonly action: 'recovery-login'; readonly account: string; readonly formRef: string }
@@ -19,7 +20,7 @@ export type PrivateAccountSecurityIntent =
 
 export type PrivateAccountSecurityAction = PrivateAccountSecurityIntent['action'];
 export type PrivateAccountSecurityPhase = 'pending' | 'accepted' | 'unknown' | 'blocked' | 'failed' | 'dismissed';
-export type PrivateAccountSecurityReason = 'busy' | 'stale-owner' | 'invalid-input' | 'transport-blocked' | 'timeout' | 'server-failure' | 'malformed-response' | 'not-proven' | 'expired' | 'copy-failed' | 'invalid-form' | 'password-mismatch' | 'weak-password' | 'wrong-password' | 'invalid-email' | 'invalid-code' | 'no-request' | 'too-many-attempts' | 'account-required' | 'reset-not-authorized' | 'unavailable' | 'temporarily-unavailable' | 'permission-denied' | 'transport-unknown' | 'response-unknown' | 'operation-failed';
+export type PrivateAccountSecurityReason = 'busy' | 'stale-owner' | 'invalid-input' | 'transport-blocked' | 'timeout' | 'server-failure' | 'malformed-response' | 'not-proven' | 'expired' | 'copy-failed' | 'invalid-form' | 'password-mismatch' | 'weak-password' | 'wrong-password' | 'invalid-email' | 'invalid-code' | 'no-request' | 'too-many-attempts' | 'account-required' | 'reset-not-authorized' | 'unavailable' | 'temporarily-unavailable' | 'permission-denied' | 'stepup-required' | 'insecure-transport' | 'transport-unknown' | 'response-unknown' | 'operation-failed';
 export type TotpState = 'unknown' | 'disabled' | 'pending' | 'active';
 export type PrivateAccountOutcome = 'none' | 'email-updated' | 'password-changed' | 'certificate-password-reset' | 'account-dropped' | 'reset-request-acknowledged' | 'password-reset' | 'account-registered' | 'email-verified' | 'no-pending-verification';
 
@@ -41,8 +42,13 @@ export interface PrivateAccountSecurityStatus {
   readonly requiresLogin: boolean;
 }
 
-export type PrivateFormKind = 'totp-code' | 'recovery-password' | 'recovery-code' | 'account-email' | 'account-password' | 'account-certificate-reset' | 'account-drop' | 'password-reset-confirm' | 'account-register' | 'account-verify';
+export type PrivateFormKind = 'totp-code' | 'totp-enroll' | 'recovery-password' | 'recovery-code' | 'passkey-remove' | 'passkey-lock' | 'webauthn-register' | 'account-email' | 'account-password' | 'account-certificate-reset' | 'account-drop' | 'password-reset-confirm' | 'account-register' | 'account-verify';
 export type PrivateAccountManagementForm =
+  | { readonly kind: 'totp-enroll'; readonly currentPassword: Uint8Array; readonly totpCode: Uint8Array }
+  | { readonly kind: 'recovery-password'; readonly currentPassword: Uint8Array; readonly totpCode: Uint8Array }
+  | { readonly kind: 'passkey-remove'; readonly currentPassword: Uint8Array; readonly totpCode: Uint8Array }
+  | { readonly kind: 'passkey-lock'; readonly currentPassword: Uint8Array; readonly totpCode: Uint8Array }
+  | { readonly kind: 'webauthn-register'; readonly label: Uint8Array; readonly currentPassword: Uint8Array; readonly totpCode: Uint8Array }
   | { readonly kind: 'account-email'; readonly email: Uint8Array; readonly currentPassword: Uint8Array }
   | { readonly kind: 'account-password'; readonly currentPassword: Uint8Array; readonly newPassword: Uint8Array; readonly confirmPassword: Uint8Array }
   | { readonly kind: 'account-certificate-reset'; readonly newPassword: Uint8Array; readonly confirmPassword: Uint8Array }
@@ -266,6 +272,10 @@ function bodyOf(line: string): { prefix: string | null; recipient: string | null
   }
   if (parsed.command === '461' || parsed.command === '464') {
     const family = parsed.params[1]?.toUpperCase() ?? null;
+    if (parsed.command === '464' && (!family || !managedFamilies.has(family))) {
+      return { prefix: parsed.prefix, recipient: parsed.params[0] ?? null, body: parsed.params.at(-1) ?? '', family: '464',
+        failureCode: '464', source: 'server-notice' };
+    }
     if (!family || !managedFamilies.has(family)) return null;
     return { prefix: parsed.prefix, recipient: parsed.params[0] ?? null, body: parsed.params.at(-1) ?? '', family,
       failureCode: parsed.command, source: 'server-notice' };
@@ -376,27 +386,62 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
     }, PRESENTATION_TTL_MS);
     return value;
   };
-  const outputLine = (action: PrivateAccountSecurityAction, secret: Uint8Array | null, loginAccount: string | null): string | null => {
-    if (action === 'totp-status') return formatIRCLine('TOTP', 'STATUS');
-    if (action === 'totp-enroll') return formatIRCLine('TOTP', 'ENROLL');
-    if (action === 'totp-disable') return formatIRCLine('TOTP', 'DISABLE');
-    if (action === 'recovery-status') return formatIRCLine('RECOVERYCODES', 'STATUS');
+  const buildStepUpArgs = (
+    form: Uint8Array | PrivateAccountManagementForm | null,
+  ): { readonly args: readonly string[] | null; readonly reason: PrivateAccountSecurityReason | null } => {
+    if (!form) return { args: [], reason: null };
+    if (isUint8Array(form)) {
+      if (form.byteLength === 0) return { args: [], reason: null };
+      if (form.byteLength > MAX_FORM_BYTES) return { args: null, reason: 'invalid-form' };
+      let pw: string;
+      try { pw = new TextDecoder('utf-8', { fatal: true }).decode(form); } catch { return { args: null, reason: 'invalid-form' }; }
+      return validPassword(pw) ? { args: [pw], reason: null } : { args: null, reason: 'invalid-form' };
+    }
+    if (form.kind !== 'totp-enroll' && form.kind !== 'recovery-password') return { args: null, reason: 'invalid-form' };
+    const hasPw = form.currentPassword.byteLength > 0;
+    const hasCode = form.totpCode.byteLength > 0;
+    if (!hasPw && !hasCode) return { args: [], reason: null };
+    if (!hasPw && hasCode) return { args: null, reason: 'invalid-form' };
+    const pw = privateCurrentPassword(form.currentPassword);
+    if (!pw || !validPassword(pw)) return { args: null, reason: 'invalid-form' };
+    if (!hasCode) return { args: [pw], reason: null };
+    if (/\s/u.test(pw)) return { args: null, reason: 'invalid-form' };
+    const code = privateText(form.totpCode, 16)?.trim() ?? null;
+    if (!code || !/^[0-9]{6}$/u.test(code)) return { args: null, reason: 'invalid-code' };
+    return { args: [pw, code], reason: null };
+  };
+  const outputLine = (
+    action: PrivateAccountSecurityAction,
+    form: Uint8Array | PrivateAccountManagementForm | null,
+    loginAccount: string | null,
+  ): { readonly line: string | null; readonly reason: PrivateAccountSecurityReason | null } => {
+    if (action === 'totp-status') return { line: formatIRCLine('TOTP', 'STATUS'), reason: null };
+    if (action === 'totp-disable') return { line: formatIRCLine('TOTP', 'DISABLE'), reason: null };
+    if (action === 'recovery-status') return { line: formatIRCLine('RECOVERYCODES', 'STATUS'), reason: null };
+    if (action === 'totp-enroll' || action === 'recovery-generate' || action === 'recovery-clear') {
+      const stepUp = buildStepUpArgs(form);
+      if (stepUp.args === null) return { line: null, reason: stepUp.reason ?? 'invalid-form' };
+      const line = action === 'totp-enroll'
+        ? formatIRCLine('TOTP', 'ENROLL', ...stepUp.args)
+        : formatIRCLine('RECOVERYCODES', action === 'recovery-generate' ? 'GENERATE' : 'CLEAR', ...stepUp.args);
+      return new TextEncoder().encode(line).byteLength <= 512
+        ? { line, reason: null }
+        : { line: null, reason: 'invalid-form' };
+    }
+    const secret = isUint8Array(form) ? form : null;
     let text = '';
     if (secret) {
-      if ((secret.byteLength === 0 && action !== 'recovery-generate' && action !== 'recovery-clear')
-        || secret.byteLength > MAX_FORM_BYTES) return null;
-      try { text = new TextDecoder('utf-8', { fatal: true }).decode(secret); } catch { return null; }
+      if (secret.byteLength === 0 || secret.byteLength > MAX_FORM_BYTES) return { line: null, reason: 'invalid-input' };
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(secret); } catch { return { line: null, reason: 'invalid-input' }; }
     }
-    if (action === 'totp-confirm') return /^[0-9]{6}$/u.test(text) ? formatIRCLine('TOTP', 'CONFIRM', text) : null;
-    if (action === 'recovery-generate') return !secret || text.length === 0 ? formatIRCLine('RECOVERYCODES', 'GENERATE') : validPassword(text) ? formatIRCLine('RECOVERYCODES', 'GENERATE', text) : null;
-    if (action === 'recovery-clear') return !secret || text.length === 0 ? formatIRCLine('RECOVERYCODES', 'CLEAR') : validPassword(text) ? formatIRCLine('RECOVERYCODES', 'CLEAR', text) : null;
+    if (action === 'totp-confirm') return /^[0-9]{6}$/u.test(text) ? { line: formatIRCLine('TOTP', 'CONFIRM', text), reason: null } : { line: null, reason: 'invalid-code' };
     if (action === 'recovery-login' && loginAccount) {
-      if (!SAFE_ACCOUNT.test(loginAccount) || !/^(?:[0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5})$/iu.test(text)) return null;
+      if (!SAFE_ACCOUNT.test(loginAccount) || !/^(?:[0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5})$/iu.test(text)) return { line: null, reason: 'invalid-code' };
       const code = text.replace(/-/gu, '').toUpperCase();
       return /^[0-9A-HJKMNP-TV-Z]{10}$/u.test(code)
-        ? formatIRCLine('RECOVERYCODES', 'LOGIN', loginAccount, code) : null;
+        ? { line: formatIRCLine('RECOVERYCODES', 'LOGIN', loginAccount, code), reason: null } : { line: null, reason: 'invalid-code' };
     }
-    return null;
+    return { line: null, reason: 'invalid-input' };
   };
 
   return Object.freeze({
@@ -430,6 +475,8 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
       op.timer = setTimeout(() => { if (active === op) settle(op, 'unknown', 'timeout'); }, OP_TIMEOUT_MS);
       let form: Uint8Array | PrivateAccountManagementForm | null = null;
       const formDescriptor = intent.action === 'totp-confirm' ? { ref: intent.formRef, kind: 'totp-code' as const }
+        : intent.action === 'totp-enroll' && intent.formRef
+          ? { ref: intent.formRef, kind: 'totp-enroll' as const }
         : intent.action === 'recovery-login' ? { ref: intent.formRef, kind: 'recovery-code' as const }
         : (intent.action === 'recovery-generate' || intent.action === 'recovery-clear') && intent.formRef !== null
           ? { ref: intent.formRef, kind: 'recovery-password' as const }
@@ -450,7 +497,7 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
         const management = intent.action.startsWith('account-') || intent.action.startsWith('password-reset-');
         const built = management
           ? buildManagementLine(intent, form, owner.accountId, deps.isCertificateVerifiedAccount(owner))
-          : { line: outputLine(intent.action, isUint8Array(form) ? form : null, op.loginAccount), reason: null };
+          : outputLine(intent.action, form, op.loginAccount);
         const line = built.line;
         privateFormBytes(form).forEach((bytes) => bytes.fill(0));
         form = null;
@@ -492,6 +539,10 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
       if (op.phase !== 'pending' || deps.now() - op.startedAt > OP_TIMEOUT_MS) return true;
       if (parsed.family !== null) {
         const managementAction = op.action.startsWith('account-') || op.action.startsWith('password-reset-');
+        if (parsed.family === '464') {
+          settle(op, 'failed', 'wrong-password');
+          return true;
+        }
         if (managementAction) {
           const familyForAction = op.action === 'account-email' ? 'ACCOUNTSET'
             : op.action === 'account-password' || op.action === 'account-certificate-reset' ? 'SETPASS'
@@ -508,9 +559,11 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
               : code === 'NO_REQUEST' ? 'no-request'
               : code === 'EXPIRED' ? 'expired'
               : code === 'BAD_CODE' || code === 'INVALID_CODE' ? 'invalid-code'
-              : code === 'TOO_MANY_ATTEMPTS' ? 'too-many-attempts'
+              : code === 'TOO_MANY_ATTEMPTS' || code === 'RATE_LIMITED' ? 'too-many-attempts'
               : code === 'UNAVAILABLE' ? 'unavailable'
               : code === 'PERMISSION_DENIED' ? 'permission-denied'
+              : code === 'STEPUP_REQUIRED' ? 'stepup-required'
+              : code === 'INSECURE_TRANSPORT' ? 'insecure-transport'
               : code === '464' ? 'wrong-password'
               : code === '461' ? 'invalid-form' : 'operation-failed';
             settle(op, 'failed', reason);
@@ -519,7 +572,16 @@ export function createPrivateAccountSecurity(deps: PrivateAccountSecurityDepende
         }
         const expectedFamily = op.action.startsWith('totp-') ? 'TOTP'
           : op.action.startsWith('recovery-') ? 'RECOVERYCODES' : null;
-        if (parsed.family === expectedFamily) settle(op, 'failed', 'server-failure');
+        if (parsed.family === expectedFamily) {
+          const code = parsed.failureCode?.toUpperCase() ?? '';
+          const reason: PrivateAccountSecurityReason = code === 'STEPUP_REQUIRED' ? 'stepup-required'
+            : code === 'INSECURE_TRANSPORT' ? 'insecure-transport'
+            : code === 'WRONG_PASSWORD' || code === 'AUTH_FAILED' || code === '464' ? 'wrong-password'
+            : code === 'TOO_MANY_ATTEMPTS' ? 'too-many-attempts'
+            : code === 'TEMPORARILY_UNAVAILABLE' ? 'temporarily-unavailable'
+            : 'server-failure';
+          settle(op, 'failed', reason);
+        }
         return true;
       }
       const body = parsed.body;

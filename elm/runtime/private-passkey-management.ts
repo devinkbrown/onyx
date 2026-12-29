@@ -1,4 +1,4 @@
-import { parseIRCMessage } from '../../src/lib/irc/parser';
+import { formatIRCLine, parseIRCMessage } from '../../src/lib/irc/parser';
 import type { OwnerSnapshot, RequestContext, RequestId, SendAdmission, PrivateIngressEvent } from './contracts';
 import { validateClientLine } from './client-line-validator';
 
@@ -9,8 +9,13 @@ export interface WebAuthnOperationLease {
 
 export type PasskeyReason = null | 'invalid-request' | 'owner-changed' | 'account-proof-required' | 'busy'
   | 'offline' | 'backpressure' | 'local-policy' | 'transport-error' | 'response-timeout'
-  | 'invalid-list' | 'not-owned' | 'not-found' | 'label-invalid' | 'server-rejected';
-export type PasskeyOperation = 'list' | 'rename' | 'remove' | null;
+  | 'invalid-list' | 'not-owned' | 'not-found' | 'label-invalid' | 'stepup-required'
+  | 'wrong-password' | 'insecure-transport' | 'passkey-required' | 'invalid-form' | 'server-rejected';
+export type PasskeyOperation = 'list' | 'rename' | 'remove' | 'lock' | null;
+export interface PasskeyStepUp {
+  readonly currentPassword?: string;
+  readonly totpCode?: string;
+}
 export interface PasskeyRow {
   readonly credentialRef: string;
   readonly label: string;
@@ -141,7 +146,21 @@ function failureReason(code: string): PasskeyReason {
   if (code === 'NOT_OWNED') return 'not-owned';
   if (code === 'NOT_FOUND') return 'not-found';
   if (code === 'LABEL_TOO_LONG' || code === 'BAD_LABEL') return 'label-invalid';
+  if (code === 'STEPUP_REQUIRED') return 'stepup-required';
+  if (code === 'INSECURE_TRANSPORT') return 'insecure-transport';
+  if (code === 'PASSKEY_REQUIRED') return 'passkey-required';
+  if (code === 'WRONG_PASSWORD' || code === 'AUTH_FAILED' || code === 'INVALID_CODE' || code === 'BAD_CODE' || code === '464') return 'wrong-password';
   return 'server-rejected';
+}
+function formatStepUpArgs(stepUp?: PasskeyStepUp): readonly string[] | null {
+  const pw = stepUp?.currentPassword ?? '';
+  const code = stepUp?.totpCode?.trim() ?? '';
+  if (pw.length === 0 && code.length === 0) return [];
+  if (pw.length === 0 && code.length > 0) return null;
+  if (encoder.encode(pw).byteLength > 512 || /[\u0000-\u001f\u007f]/u.test(pw) || pw.startsWith(':')) return null;
+  if (code.length === 0) return [pw];
+  if (/\s/u.test(pw) || !/^[0-9]{6}$/u.test(code)) return null;
+  return [pw, code];
 }
 function admissionResult(admission: SendAdmission): { status: PasskeyResult['status']; reason: PasskeyReason } {
   if (admission.kind === 'transport-admitted') return { status: 'pending', reason: null };
@@ -293,13 +312,25 @@ export function createPrivatePasskeyManagement(deps: PrivatePasskeyManagementDep
       if (!row) return reject(context, 'not-found');
       return start(context, 'rename', `WEBAUTHN RENAME ${row.id} :${label}`, row, label);
     },
-    remove(input: { readonly context: RequestContext; readonly credentialRef: string; readonly confirm: true }): PasskeyResult {
+    remove(input: { readonly context: RequestContext; readonly credentialRef: string; readonly confirm: true; readonly stepUp?: PasskeyStepUp }): PasskeyResult {
       const reason = validContext(input.context);
       if (reason) return reject(input.context, reason);
       if (input.confirm !== true) return reject(input.context, 'invalid-request');
       const row = resolveRef(input.context, input.credentialRef);
       if (!row) return reject(input.context, 'not-found');
-      return start(input.context, 'remove', `WEBAUTHN REMOVE ${row.id}`, row);
+      const stepUpArgs = formatStepUpArgs(input.stepUp);
+      if (stepUpArgs === null) return reject(input.context, 'invalid-form');
+      const line = formatIRCLine('WEBAUTHN', 'REMOVE', row.id, ...stepUpArgs).replace(/\r\n$/u, '');
+      return start(input.context, 'remove', line, row);
+    },
+    lock(input: { readonly context: RequestContext; readonly confirm: true; readonly stepUp?: PasskeyStepUp }): PasskeyResult {
+      const reason = validContext(input.context);
+      if (reason) return reject(input.context, reason);
+      if (input.confirm !== true) return reject(input.context, 'invalid-request');
+      const stepUpArgs = formatStepUpArgs(input.stepUp);
+      if (stepUpArgs === null) return reject(input.context, 'invalid-form');
+      const line = formatIRCLine('WEBAUTHN', 'LOCK', ...stepUpArgs).replace(/\r\n$/u, '');
+      return start(input.context, 'lock', line);
     },
     consumePrivateIngress(event: PrivateIngressEvent): boolean {
       if (disposed || !event || !event.line || !event.owner) return false;
@@ -309,7 +340,8 @@ export function createPrivatePasskeyManagement(deps: PrivatePasskeyManagementDep
       const noticeFailureMatch = parsed.command === 'NOTICE' && parsed.params.length === 2
         ? /^FAIL WEBAUTHN ([A-Z0-9_-]{1,64})(?::\s|\s|$)/u.exec(parsed.params[1] ?? '') : null;
       const prefixlessFail = parsed.command === 'FAIL' && parsed.params[0]?.toUpperCase() === 'WEBAUTHN';
-      const failure = prefixlessFail || noticeFailureMatch !== null;
+      const passwdMismatch = parsed.command === '464';
+      const failure = prefixlessFail || noticeFailureMatch !== null || passwdMismatch;
       const privateEvent = isWebAuthnEvent(parsed);
       if (!failure && !privateEvent) return false;
       const eventBody = privateEvent ? rawEventBody(event.line, parsed.params[0] ?? '') : null;
@@ -318,14 +350,14 @@ export function createPrivatePasskeyManagement(deps: PrivatePasskeyManagementDep
         && parsed.prefix === deps.currentServerPrefix()
         && (prefixlessFail || parsed.params[0] === deps.currentNick());
       const prefixlessFailure = prefixlessFail && event.sourceKind === 'prefixless-protocol' && parsed.prefix === null;
-      if (!sourceMatches && !prefixlessFailure) return true; // Private family never reaches the public line projection.
+      if (!sourceMatches && !prefixlessFailure) return !passwdMismatch; // Private family never reaches the public line projection.
       if (wireControls) {
         if (op && sameOwner(event.owner, op.owner) && operationCurrent(op) && op.kind === 'list') settle(op, 'rejected', 'invalid-list');
-        return true;
+        return !passwdMismatch;
       }
-      if (!op || !sameOwner(event.owner, op.owner) || !operationCurrent(op)) return true;
+      if (!op || !sameOwner(event.owner, op.owner) || !operationCurrent(op)) return !passwdMismatch;
       if (failure) {
-        const code = prefixlessFail ? parsed.params[1]?.toUpperCase() ?? 'UNKNOWN' : noticeFailureMatch?.[1]?.toUpperCase() ?? null;
+        const code = passwdMismatch ? '464' : prefixlessFail ? parsed.params[1]?.toUpperCase() ?? 'UNKNOWN' : noticeFailureMatch?.[1]?.toUpperCase() ?? null;
         if (code) {
           const reason = failureReason(code);
           if (op.kind !== 'list' && unknownMutationOwner !== null && sameOwner(unknownMutationOwner, op.owner)) unknownMutationOwner = null;
@@ -366,6 +398,14 @@ export function createPrivatePasskeyManagement(deps: PrivatePasskeyManagementDep
           return true;
         }
         settle(op, 'rejected', 'invalid-list');
+        return true;
+      }
+      if (op.kind === 'lock') {
+        const locked = eventBody === null ? null : /^LOCKED(?:\s|$)/u.exec(eventBody);
+        if (locked) {
+          if (unknownMutationOwner !== null && sameOwner(unknownMutationOwner, op.owner)) unknownMutationOwner = null;
+          settle(op, 'accepted', null);
+        }
         return true;
       }
       const row = op.credential;

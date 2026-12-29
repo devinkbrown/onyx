@@ -14049,7 +14049,8 @@ suite =
         , test "slash registry resolves names aliases and opers" <|
             \_ ->
                 Expect.all
-                    [ \_ -> Expect.equal 87 (List.length slashCommands)
+                    [ \_ -> Expect.equal 88 (List.length slashCommands)
+                    , \_ -> Expect.equal (Just "filehost") (Maybe.map .name (findSlashCommand "filehost"))
                     , \_ -> Expect.equal (Just "Join a room.") (Maybe.map .description (findSlashCommand "join"))
                     , \_ -> Expect.equal (Just "modex") (Maybe.map .name (findSlashCommand "modex"))
                     , \_ -> Expect.equal (Just "import") (Maybe.map .name (findSlashCommand "import"))
@@ -27207,8 +27208,41 @@ suite =
                         ( refused, outRefused ) =
                             update PasskeyRegisterSubmitted { owned | connection = Offline, passkeyLabel = "laptop" }
 
-                        ( _, outRemove ) =
+                        ( removePending, outRemovePrompt ) =
                             update PasskeyRemoveConfirmed { owned | passkeyRemoveArmed = Just opaqueRef }
+
+                        removeFormReq =
+                            outRemovePrompt
+                                |> List.filterMap
+                                    (\outbound ->
+                                        case outbound of
+                                            RuntimePrivateAccountFormRequest req ->
+                                                Just req
+
+                                            _ ->
+                                                Nothing
+                                    )
+                                |> List.head
+
+                        ( _, outRemove ) =
+                            case removeFormReq of
+                                Just req ->
+                                    update
+                                        (RuntimePrivateAccountFormReady
+                                            { requestId = req.requestId
+                                            , kind = req.kind
+                                            , action = req.action
+                                            , formRef = "passkey_remove_form_0000000001"
+                                            , account = Nothing
+                                            , ownerRef = req.ownerRef
+                                            , accountGeneration = req.accountGeneration
+                                            , connectionGeneration = req.connectionGeneration
+                                            }
+                                        )
+                                        removePending
+
+                                Nothing ->
+                                    ( removePending, [] )
 
                         ( _, outRemoveBare ) =
                             update PasskeyRemoveConfirmed owned
@@ -27265,7 +27299,7 @@ suite =
                         , \_ -> Expect.equal "" registering.passkeyLabel
                         , \_ -> Expect.equal [] outRefused
                         , \_ -> Expect.equal "laptop" refused.passkeyLabel
-                        , \_ -> Expect.equal [ RuntimeDomain.PasskeyRemove opaqueRef ] (runtimeActions outRemove)
+                        , \_ -> Expect.equal [ RuntimeDomain.PasskeyRemove opaqueRef (Just "passkey_remove_form_0000000001") ] (runtimeActions outRemove)
                         , \_ -> Expect.equal [] outRemoveBare
                         , \_ -> Expect.equal [ RuntimeDomain.PasskeyRename opaqueRef "phone" ] (runtimeActions outRename)
                         , \_ -> Expect.equal (Just opaqueRef) renamed.passkeyRenamingId

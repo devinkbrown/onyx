@@ -74,6 +74,7 @@ type alias ISupport =
     , ircx : Bool
     , silence : Int
     , vapid : String
+    , filehost : Maybe String
     , attributionNode : Maybe String
     , statusmsg : String
     , tokens : Dict String (Maybe String)
@@ -121,6 +122,7 @@ defaultSupport =
     , ircx = False
     , silence = 0
     , vapid = ""
+    , filehost = Nothing
     , statusmsg = ""
     , attributionNode = Nothing
     , tokens = Dict.empty
@@ -438,7 +440,7 @@ isKnownKey key =
     List.member key
         [ "PREFIX", "NETWORK", "CHANTYPES", "CASEMAPPING", "NICKLEN", "TOPICLEN"
         , "CHANLIMIT", "MAXCHANNELS", "MODES", "CHANMODES", "IRCX", "SILENCE"
-        , "VAPID", "ACCOUNTRESIDENCE", "STATUSMSG"
+        , "VAPID", "FILEHOST", "ACCOUNTRESIDENCE", "STATUSMSG"
         ]
 
 
@@ -559,6 +561,9 @@ isValidKnownAdvertisement key val =
 
     else if key == "STATUSMSG" then
         parseStatusmsgSymbols val /= Nothing
+
+    else if key == "FILEHOST" then
+        parseFilehostBase val /= Nothing
 
     else
         True
@@ -685,6 +690,14 @@ projectKnown support key val =
     else if key == "VAPID" then
         { support | vapid = val }
 
+    else if key == "FILEHOST" then
+        case parseFilehostBase val of
+            Just base ->
+                { support | filehost = Just base }
+
+            Nothing ->
+                support
+
     else if key == "ACCOUNTRESIDENCE" then
         case parseAttributionNode val of
             Just node ->
@@ -703,6 +716,24 @@ projectKnown support key val =
 
     else
         support
+
+
+{-| Validate an advertised `FILEHOST` public base URL (`https://...` or
+`http://...`, bounded to 256 ASCII non-whitespace characters).
+-}
+parseFilehostBase : String -> Maybe String
+parseFilehostBase val =
+    if String.isEmpty val || String.length val > 256 then
+        Nothing
+
+    else if not (String.startsWith "https://" val || String.startsWith "http://" val) then
+        Nothing
+
+    else if String.any (\c -> Char.toCode c <= 0x20 || Char.toCode c >= 0x7F) val then
+        Nothing
+
+    else
+        Just val
 
 
 {-| Validate an advertised `STATUSMSG` value: a short run of status

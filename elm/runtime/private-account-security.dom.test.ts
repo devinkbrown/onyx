@@ -429,4 +429,47 @@ describe('private WebAuthn ceremonies', () => {
     service.dispose();
     vi.unstubAllGlobals();
   });
+
+  it('sends step-up password and optional 2FA code for TOTP ENROLL and RECOVERYCODES, zeroizes form bytes, and maps STEPUP_REQUIRED/464', async () => {
+    const pwBytes = new TextEncoder().encode('hunter2secret');
+    const codeBytes = new TextEncoder().encode('654321');
+    const forms = new Map<string, { kind: 'totp-enroll' | 'recovery-password'; currentPassword: Uint8Array; totpCode: Uint8Array }>([
+      ['form-totp-stepup-0000000001', { kind: 'totp-enroll', currentPassword: pwBytes, totpCode: new Uint8Array(0) }],
+      ['form-rec-stepup-00000000002', { kind: 'recovery-password', currentPassword: new TextEncoder().encode('hunter2secret'), totpCode: codeBytes }],
+    ]);
+    const sent: string[] = [];
+    const statuses: PrivateAccountSecurityStatus[] = [];
+    const service = createPrivateAccountSecurity({
+      ownerSnapshot: () => owner,
+      isCurrent: () => true,
+      currentServerPrefix: () => 'onyx.example',
+      currentNick: () => 'alice',
+      endpointId: () => 'ep-1' as EndpointId,
+      isAccountProven: () => true,
+      isCertificateVerifiedAccount: () => false,
+      onRecoveryLoginSourceSuccess: () => undefined,
+      onRegistrationSourceSuccess: () => undefined,
+      sendLine: ({ line }) => { sent.push(line); return success; },
+      readAndClearPrivateForm: async (ref) => forms.get(ref) ?? null,
+      resolvePresentationHost: () => null,
+      clipboardWrite: async () => true,
+      emitSafeStatus: (status) => statuses.push(status),
+      now: () => 1_000,
+      randomRef: () => 'ref-stepup-000000000000000001',
+    });
+
+    await service.begin(context, { action: 'totp-enroll', formRef: 'form-totp-stepup-0000000001' });
+    expect(sent).toEqual(['TOTP ENROLL hunter2secret\r\n']);
+    expect(pwBytes.every((b) => b === 0)).toBe(true);
+    expect(service.ingest({ line: ':onyx.example 464 alice :Invalid account, password, or authentication code', owner, serverPrefix: 'onyx.example' })).toBe(true);
+    expect(statuses.at(-1)).toMatchObject({ action: 'totp-enroll', phase: 'failed', reason: 'wrong-password' });
+
+    await service.begin(context, { action: 'recovery-generate', formRef: 'form-rec-stepup-00000000002' });
+    expect(sent.at(-1)).toBe('RECOVERYCODES GENERATE hunter2secret 654321\r\n');
+    expect(codeBytes.every((b) => b === 0)).toBe(true);
+    expect(service.ingest({ line: 'FAIL RECOVERYCODES STEPUP_REQUIRED :Supply your current password', owner, serverPrefix: 'onyx.example' })).toBe(true);
+    expect(statuses.at(-1)).toMatchObject({ action: 'recovery-generate', phase: 'failed', reason: 'stepup-required' });
+
+    service.dispose();
+  });
 });

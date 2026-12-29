@@ -939,7 +939,7 @@ type alias Model =
     , pendingGroupBackupSelection : Maybe { conversationId : String, configuredNetworkId : String, ownerRef : String, accountGeneration : Int, connectionGeneration : Int }
     , pendingGroupBackupInput : Maybe { inputRef : String, conversationId : String, configuredNetworkId : String }
     , pendingGroupBackupOutput : Maybe { outputRef : String, conversationId : String, epoch : Int, commitHashHex : String }
-    , pendingSecurityFormRequest : Maybe { requestId : String, kind : String, action : String }
+    , pendingSecurityFormRequest : Maybe { requestId : String, kind : String, action : String, credentialRef : Maybe String }
     , runtimeDomainObservation : Dict String Int
     , sessionInventoryView : Maybe RuntimeDomain.SessionInventoryView
     , sessionRevocationView : Maybe RuntimeDomain.SessionRevocationView
@@ -13153,6 +13153,9 @@ parseSlashLocal text =
                     "media" ->
                         Just ( "media", slashPhraseArg rest )
 
+                    "filehost" ->
+                        Just ( "filehost", slashPhraseArg rest )
+
                     "highlight" ->
                         Just ( "highlight", slashPhraseArg rest )
 
@@ -15318,6 +15321,7 @@ slashCommands =
     , { name = "mesh", usage = "/mesh <rehearse|autopilot|matrix> ...", description = "Mesh rehearsal and repair advisors (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
     , { name = "config", usage = "/config <preview|audit>", description = "Preview or audit server configuration (opers).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = True }
     , { name = "media", usage = "/media <soundcheck|health|codecs|stats> [#room]", description = "Media quality advisors and SFU planners for a room.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
+    , { name = "filehost", usage = "/filehost <status|ticket avb|bgb>", description = "Check avatar/background filehost quota or mint a single-use upload ticket.", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "kick", usage = "/kick <nick> [reason]", description = "Remove a person from the room (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "ban", usage = "/ban <mask>", description = "Ban a hostmask from the room (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
     , { name = "unban", usage = "/unban <mask>", description = "Remove a room ban (ops).", kind = SlashIrc, aliases = [], insertText = Nothing, oper = False }
@@ -17291,6 +17295,16 @@ runSlashIrcxV2 model target verb raw =
                                        )
                                 )
                             )
+
+                "filehost" ->
+                    if first == "STATUS" then
+                        Just "FILEHOST STATUS"
+
+                    else if first == "TICKET" && (String.toLower second == "avb" || String.toLower second == "bgb") then
+                        Just ("FILEHOST TICKET " ++ String.toLower second)
+
+                    else
+                        Nothing
 
                 _ ->
                     Nothing
@@ -43501,8 +43515,11 @@ updateRaw msg initialModel =
                                         RuntimeDomain.PasskeyRename _ _ ->
                                             Just { requestId = requestIdText, status = "pending", operation = Just "rename", rows = Maybe.withDefault [] (Maybe.map .rows model.passkeyManagementView), reason = Nothing }
 
-                                        RuntimeDomain.PasskeyRemove _ ->
+                                        RuntimeDomain.PasskeyRemove _ _ ->
                                             Just { requestId = requestIdText, status = "pending", operation = Just "remove", rows = Maybe.withDefault [] (Maybe.map .rows model.passkeyManagementView), reason = Nothing }
+
+                                        RuntimeDomain.PasskeyLock _ ->
+                                            Just { requestId = requestIdText, status = "pending", operation = Just "lock", rows = Maybe.withDefault [] (Maybe.map .rows model.passkeyManagementView), reason = Nothing }
 
                                         _ ->
                                             Nothing
@@ -43663,9 +43680,13 @@ updateRaw msg initialModel =
                         expectedKind =
                             case request.action of
                                 "totp-confirm" -> Just "totp-code"
+                                "totp-enroll" -> Just "totp-enroll"
                                 "recovery-login" -> Just "recovery-code"
                                 "recovery-generate" -> Just "recovery-password"
                                 "recovery-clear" -> Just "recovery-password"
+                                "passkey-remove" -> Just "passkey-remove"
+                                "passkey-lock" -> Just "passkey-lock"
+                                "webauthn-register" -> Just "webauthn-register"
                                 "account-email" -> Just "account-email"
                                 "account-password" -> Just "account-password"
                                 "account-certificate-reset" -> Just "account-certificate-reset"
@@ -43682,7 +43703,7 @@ updateRaw msg initialModel =
                         ( { model | composerError = Just "That private account form does not match its operation." }, [] )
 
                     else
-                        ( { model | eventClock = model.eventClock + 1, pendingSecurityFormRequest = Just { requestId = requestId, kind = request.kind, action = request.action } }
+                        ( { model | eventClock = model.eventClock + 1, pendingSecurityFormRequest = Just { requestId = requestId, kind = request.kind, action = request.action, credentialRef = Nothing } }
                         , [ RuntimePrivateAccountFormRequest
                                 { requestId = requestId
                                 , kind = request.kind
@@ -43872,9 +43893,13 @@ updateRaw msg initialModel =
                 expectedKind =
                     case event.action of
                         "totp-confirm" -> Just "totp-code"
+                        "totp-enroll" -> Just "totp-enroll"
                         "recovery-login" -> Just "recovery-code"
                         "recovery-generate" -> Just "recovery-password"
                         "recovery-clear" -> Just "recovery-password"
+                        "passkey-remove" -> Just "passkey-remove"
+                        "passkey-lock" -> Just "passkey-lock"
+                        "webauthn-register" -> Just "webauthn-register"
                         "account-email" -> Just "account-email"
                         "account-password" -> Just "account-password"
                         "account-certificate-reset" -> Just "account-certificate-reset"
@@ -43887,27 +43912,71 @@ updateRaw msg initialModel =
             if not current || expectedKind /= Just event.kind || String.isEmpty event.formRef || String.length event.formRef > 128 then
                 ( model, [] )
 
-            else if Maybe.map (\pending -> pending.requestId == event.requestId && pending.kind == event.kind && pending.action == event.action) model.pendingSecurityFormRequest /= Just True then
-                ( model, [] )
-
             else
-                case ( ( Ids.requestIdFromRuntime event.requestId, Ids.ownerRefFromRuntime event.ownerRef ), ( Ids.accountGenerationFromInt event.accountGeneration, Ids.connectionGenerationFromInt event.connectionGeneration ) ) of
-                    ( ( Just requestId, Just ownerRef ), ( Just accountGeneration, Just connectionGeneration ) ) ->
-                        let
-                            command =
-                                { requestId = requestId
-                                , ownerRef = ownerRef
-                                , accountGeneration = accountGeneration
-                                , connectionGeneration = connectionGeneration
-                                , action = RuntimeDomain.AccountSecurityBegin event.action (Just event.formRef) event.account
-                                }
-                        in
-                        ( { model | runtimeDomainPending = Just requestId, runtimeDomainPendingAction = Just command.action, runtimeDomainResult = Nothing, pendingSecurityFormRequest = Nothing }
-                        , [ RuntimeDomainCommand command ]
-                        )
+                case model.pendingSecurityFormRequest of
+                    Just pending ->
+                        if pending.requestId /= event.requestId || pending.kind /= event.kind || pending.action /= event.action then
+                            ( model, [] )
 
-                    _ ->
-                        ( { model | composerError = Just "The private account form expired; request a new form." }, [] )
+                        else
+                            case ( ( Ids.requestIdFromRuntime event.requestId, Ids.ownerRefFromRuntime event.ownerRef ), ( Ids.accountGenerationFromInt event.accountGeneration, Ids.connectionGenerationFromInt event.connectionGeneration ) ) of
+                                ( ( Just requestId, Just ownerRef ), ( Just accountGeneration, Just connectionGeneration ) ) ->
+                                    let
+                                        maybeAction =
+                                            case event.action of
+                                                "passkey-remove" ->
+                                                    Maybe.map (\credRef -> RuntimeDomain.PasskeyRemove credRef (Just event.formRef)) pending.credentialRef
+
+                                                "passkey-lock" ->
+                                                    Just (RuntimeDomain.PasskeyLock (Just event.formRef))
+
+                                                "webauthn-register" ->
+                                                    Just (RuntimeDomain.WebAuthnRegisterWithForm model.accountName (Just event.formRef))
+
+                                                _ ->
+                                                    Just (RuntimeDomain.AccountSecurityBegin event.action (Just event.formRef) event.account)
+                                    in
+                                    case maybeAction of
+                                        Just domainAction ->
+                                            let
+                                                command =
+                                                    { requestId = requestId
+                                                    , ownerRef = ownerRef
+                                                    , accountGeneration = accountGeneration
+                                                    , connectionGeneration = connectionGeneration
+                                                    , action = domainAction
+                                                    }
+
+                                                nextPasskeyView =
+                                                    case domainAction of
+                                                        RuntimeDomain.PasskeyRemove _ _ ->
+                                                            Just { requestId = event.requestId, status = "pending", operation = Just "remove", rows = Maybe.withDefault [] (Maybe.map .rows model.passkeyManagementView), reason = Nothing }
+
+                                                        RuntimeDomain.PasskeyLock _ ->
+                                                            Just { requestId = event.requestId, status = "pending", operation = Just "lock", rows = Maybe.withDefault [] (Maybe.map .rows model.passkeyManagementView), reason = Nothing }
+
+                                                        _ ->
+                                                            model.passkeyManagementView
+                                            in
+                                            ( { model
+                                                | runtimeDomainPending = Just requestId
+                                                , runtimeDomainPendingAction = Just command.action
+                                                , runtimeDomainResult = Nothing
+                                                , pendingSecurityFormRequest = Nothing
+                                                , passkeyRemoveArmed = if event.action == "passkey-remove" then Nothing else model.passkeyRemoveArmed
+                                                , passkeyManagementView = nextPasskeyView
+                                              }
+                                            , [ RuntimeDomainCommand command ]
+                                            )
+
+                                        Nothing ->
+                                            ( { model | pendingSecurityFormRequest = Nothing, composerError = Just "The passkey selection expired; choose the passkey again." }, [] )
+
+                                _ ->
+                                    ( { model | composerError = Just "The private account form expired; request a new form." }, [] )
+
+                    Nothing ->
+                        ( model, [] )
 
         RuntimePrivateScheduledMessageReady event ->
             case ( retainedDraftLocked model, model.pendingScheduledCapture, model.runtimeOwnerStamp ) of
@@ -45172,6 +45241,7 @@ updateRaw msg initialModel =
                                 matchingAction =
                                     case model.runtimeDomainPendingAction of
                                         Just (RuntimeDomain.WebAuthnBegin ceremony _) -> ceremony == view.ceremony
+                                        Just (RuntimeDomain.WebAuthnRegisterWithForm _ _) -> view.ceremony == "register"
                                         Just (RuntimeDomain.WebAuthnCancel _) -> True
                                         _ -> False
                             in
@@ -47772,7 +47842,30 @@ updateRaw msg initialModel =
                     ( model, [] )
 
                 Just id ->
-                    update (RuntimeDomainActionRequested (RuntimeDomain.PasskeyRemove id)) model
+                    case model.runtimeOwnerStamp of
+                        Just stamp ->
+                            let
+                                requestId =
+                                    "securityForm" ++ String.padLeft 12 '0' (String.fromInt (model.eventClock + 1))
+                            in
+                            ( { model
+                                | eventClock = model.eventClock + 1
+                                , pendingSecurityFormRequest = Just { requestId = requestId, kind = "passkey-remove", action = "passkey-remove", credentialRef = Just id }
+                              }
+                            , [ RuntimePrivateAccountFormRequest
+                                    { requestId = requestId
+                                    , kind = "passkey-remove"
+                                    , action = "passkey-remove"
+                                    , account = Nothing
+                                    , ownerRef = stamp.ownerRef
+                                    , accountGeneration = stamp.accountGeneration
+                                    , connectionGeneration = stamp.connectionGeneration
+                                    }
+                              ]
+                            )
+
+                        Nothing ->
+                            update (RuntimeDomainActionRequested (RuntimeDomain.PasskeyRemove id Nothing)) model
 
         PasskeyRemoveCancelled ->
             ( { model | passkeyRemoveArmed = Nothing }, [] )

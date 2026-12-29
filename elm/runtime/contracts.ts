@@ -113,8 +113,9 @@ type DomainPayloads = {
   'account-security.present': { readonly presentationRef: string; readonly action: 'present' | 'copy' | 'dismiss'; readonly selection?: 'secret' | 'uri' | 'codes' };
   'account-security.passkey-list': Record<string, never>;
   'account-security.passkey-rename': { readonly credentialRef: CredentialRef; readonly label: string };
-  'account-security.passkey-remove': { readonly credentialRef: CredentialRef; readonly confirm: true };
-  'webauthn.begin': { readonly ceremony: 'register' | 'authenticate'; readonly account: AccountId | null };
+  'account-security.passkey-remove': { readonly credentialRef: CredentialRef; readonly confirm: true; readonly formRef?: string | null };
+  'account-security.passkey-lock': { readonly confirm: true; readonly formRef?: string | null };
+  'webauthn.begin': { readonly ceremony: 'register' | 'authenticate'; readonly account: AccountId | null; readonly formRef?: string | null };
   'webauthn.cancel': { readonly ceremonyRef: string };
   'continuation.list': Record<string, never>;
   'continuation.remember': { readonly continuationRef: string; readonly enabled: boolean };
