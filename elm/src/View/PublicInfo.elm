@@ -145,7 +145,58 @@ view page =
             [ h2 [ id ("public-info-" ++ key ++ "-statement"), class "site-h2" ] [ text "The statement" ]
             , p [] [ text item.statement ]
             ]
+        , extraSections page
         ]
+
+
+extraSections : PublicInfoPage -> Html Msg
+extraSections page =
+    case page of
+        Accessibility ->
+            section [ class "site-section", attribute "aria-labelledby" "a11y-details-heading" ]
+                [ h2 [ id "a11y-details-heading", class "site-h2" ] [ text "WCAG 2.1 AA commitments" ]
+                , Html.ul [ class "site-sheet-list" ]
+                    [ Html.li [] [ text "Full keyboard operability across navigation, rooms, quick switcher (Ctrl/Cmd+K), dialogs, and media tabs, with Escape close and focus return." ]
+                    , Html.li [] [ text "WCAG AA contrast tokens across dark and light looks, plus an explicit High contrast toggle and prefers-contrast support." ]
+                    , Html.li [] [ text "Motion controls honoring prefers-reduced-motion as well as explicit Reduce motion and Use less data switches." ]
+                    , Html.li [] [ text "Live-region announcements for route changes, inbox unread counts, connection recovery, typing indicators, and message delivery." ]
+                    , Html.li [] [ text "44px minimum touch targets on mobile layouts and zero horizontal overflow across 320px–1920px viewports." ]
+                    ]
+                ]
+
+        Glossary ->
+            section [ class "site-section", attribute "aria-labelledby" "glossary-terms-heading" ]
+                [ h2 [ id "glossary-terms-heading", class "site-h2" ] [ text "Core terms" ]
+                , Html.dl [ class "site-status-facts" ]
+                    [ Html.dt [] [ text "Onyx" ], Html.dd [] [ text "The Elm 0.19.1 web client, progressive web app, and public IRC network." ]
+                    , Html.dt [] [ text "Onyx Server" ], Html.dd [] [ text "The pure-Zig IRCv3/IRCX daemon powering the network with TLS 1.3 and WSS." ]
+                    , Html.dt [] [ text "Cadence" ], Html.dd [] [ text "End-to-end encrypted voice, video, and screen-share media transport." ]
+                    , Html.dt [] [ text "Mooring" ], Html.dd [] [ text "Post-quantum encrypted server-to-server mesh links and group key channels." ]
+                    , Html.dt [] [ text "Event Spine" ], Html.dd [] [ text "Typed, bounded server event and observability stream replacing legacy wallops/snotes." ]
+                    , Html.dt [] [ text "Helix" ], Html.dd [] [ text "Restart preservation layer carrying custody and presence across daemon upgrades." ]
+                    , Html.dt [] [ text "Local Vault" ], Html.dd [] [ text "Owner-scoped encrypted IndexedDB storage keeping history and search on this device." ]
+                    ]
+                ]
+
+        Integrations ->
+            section [ class "site-section", attribute "aria-labelledby" "integrations-details-heading" ]
+                [ h2 [ id "integrations-details-heading", class "site-h2" ] [ text "Safety boundaries" ]
+                , Html.ul [ class "site-sheet-list" ]
+                    [ Html.li [] [ text "Outbound webhooks and bot grants are explicitly scoped to a room, verb, and TTL." ]
+                    , Html.li [] [ text "Untrusted wire text and link-preview payloads render as text nodes only — never raw HTML." ]
+                    , Html.li [] [ text "External preview images stay behind an explicit per-host consent click unless same-origin." ]
+                    ]
+                ]
+
+        Agents ->
+            section [ class "site-section", attribute "aria-labelledby" "agents-details-heading" ]
+                [ h2 [ id "agents-details-heading", class "site-h2" ] [ text "Automation contract" ]
+                , Html.ul [ class "site-sheet-list" ]
+                    [ Html.li [] [ text "Bot accounts are visibly identified via WHOIS numeric 335 and carry scoped BOTGRANT permissions." ]
+                    , Html.li [] [ text "Automated actions never bypass E2EE trust verification, room moderation, or rate limits." ]
+                    , Html.li [] [ text "Credentials, signing keys, and local message history remain strictly in browser-private storage." ]
+                    ]
+                ]
 
 
 contextLine : PublicInfoPage -> Html Msg

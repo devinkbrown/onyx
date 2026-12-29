@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { AccountId, EndpointId, NetworkId, OwnerRef, OwnerSnapshot, RequestContext, RequestId, RuntimeFactoryContext, SendAdmission } from './contracts';
+import type { AccountId, EndpointId, NetworkId, OwnerRef, OwnerSnapshot, RequestContext, RequestId, RuntimeFactoryContext } from './contracts';
 
 export type PushReason = 'unsupported' | 'guest' | 'offline' | 'permission-denied' | 'subscription-failed' | 'binding-failed' | 'server-rejected' | 'timeout-unknown' | 'node-changed' | 'stale-owner' | 'storage-unavailable' | 'operation-pending' | null;
 export type PushPreviewPolicy = 'private' | 'sender-only' | 'message-preview';
@@ -203,11 +203,6 @@ export function createPlatformPrivateStore(factory: IDBFactory | null = typeof i
   };
 }
 
-function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/u, '');
-}
 async function sha256(value: BufferSource, cryptoApi: Crypto): Promise<string> {
   const digest = await cryptoApi.subtle.digest('SHA-256', value);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -233,7 +228,6 @@ export function createPushLifecycle(context: PushLifecycleDependencies): {
   dispose(): void;
 } {
   const deps = { ...context, ...context.platform, indexedDB: context.indexedDB, crypto: context.crypto, timeoutMs: context.timeoutMs };
-  const now = deps.now ?? (() => Date.now());
   const timeoutMs = Math.max(500, Math.min(deps.timeoutMs ?? 8000, 30000));
   const inFlight = new Map<string, { owner: OwnerSnapshot; requestId: RequestId; verb: 'SUBSCRIBE' | 'UNSUBSCRIBE'; node: EndpointId; settle: (result: 'registered' | 'removed' | 'rejected' | 'unknown') => void; cancelTimer: () => void }>();
   const ambiguous = new Map<string, number>();

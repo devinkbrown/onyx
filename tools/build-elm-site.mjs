@@ -81,7 +81,7 @@ async function stampServiceWorker(outDir, mediaAssetPaths) {
   // stages beside the app, not by this route document, so its bytes never match
   // a precache hash. One mismatched shell asset fails the whole worker install
   // and strands every returning visitor on their old build, so keep it out.
-  const routes = entries.filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !['brand', 'assets', 'onyxos', 'marketing'].includes(entry.name))
+  const routes = entries.filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !['brand', 'assets', 'onyxos', 'marketing', 'screenshots', 'source'].includes(entry.name))
     .map(entry => `/${entry.name}/`).sort();
   const paths = [
     { path: '/', file: 'index.html' },
@@ -227,6 +227,15 @@ async function main() {
       execFileSync(esbuild, ['--minify', `--outfile=${cssFile}.min`, cssFile], { stdio: 'pipe' });
       await rename(`${cssFile}.min`, cssFile);
     }
+    const swFile = resolve(outDir, 'sw.js');
+    execFileSync(esbuild, ['--minify', '--target=es2022', '--keep-names', `--outfile=${swFile}.min`, swFile], { stdio: 'pipe' });
+    const minifiedSw = await readFile(`${swFile}.min`, 'utf8');
+    if (minifiedSw.split('__ONYX_SW_BUILD_CONFIG__').length === 2) {
+      await rename(`${swFile}.min`, swFile);
+    } else {
+      const { rm } = await import('node:fs/promises');
+      await rm(`${swFile}.min`, { force: true });
+    }
   } catch (err) {
     console.log(`WARN: esbuild asset minify skipped: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -239,6 +248,10 @@ async function main() {
   // to fail a worker install.
   await copyDirFiles(resolve(ELM_DIR, 'marketing'), resolve(outDir, 'marketing'),
     (await readdir(resolve(ELM_DIR, 'marketing'))).filter(name => /\.(webp|jpg)$/.test(name)).sort());
+  await copyDirFiles(resolve(ROOT, 'public', 'screenshots'), resolve(outDir, 'screenshots'),
+    (await readdir(resolve(ROOT, 'public', 'screenshots'))).filter(name => /\.(png|webp|jpg)$/.test(name)).sort());
+  await copyDirFiles(resolve(ROOT, 'public', 'source', 'onyxos'), resolve(outDir, 'source', 'onyxos'),
+    (await readdir(resolve(ROOT, 'public', 'source', 'onyxos'))).filter(name => !name.startsWith('.')).sort());
   await copyDirFiles(resolve(ROOT, 'public'), outDir, [
     'manifest.json',
     'favicon.ico',

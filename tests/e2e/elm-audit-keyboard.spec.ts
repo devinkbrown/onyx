@@ -47,10 +47,9 @@ test('AUD-KEY-1 keyboard-only: gate → room → send → inbox → mention → 
   const bell = page.getByTestId('inbox-bell');
   await bell.focus();
   await page.keyboard.press('Enter');
-  const inbox = page.getByRole('dialog', { name: 'Notification inbox' });
+  const inbox = page.getByRole('dialog', { name: 'Inbox' });
   await expect(inbox).toBeVisible();
-  f = await focused(page);
-  expect.soft(await inbox.evaluate((el, path) => el.contains(document.activeElement), f.path), 'focus moves into the inbox').toBeTruthy();
+  expect.soft(await inbox.evaluate(el => el.contains(document.activeElement)), 'focus moves into the inbox').toBeTruthy();
   // Jump to a mention through the inbox row.
   const mentionRow = inbox.getByRole('button', { name: /Open notification from #root/ }).first();
   if (await mentionRow.count()) {
@@ -75,7 +74,6 @@ test('AUD-KEY-1 keyboard-only: gate → room → send → inbox → mention → 
   const youDialog = page.getByRole('dialog', { name: 'You', exact: true });
   await expect(youDialog).toBeFocused();
   await page.keyboard.press('Tab');
-  f = await focused(page);
   expect.soft(await youDialog.evaluate(el => el.contains(document.activeElement)), 'Tab stays inside You dialog').toBeTruthy();
   await page.keyboard.press('Escape');
   await expect(youDialog).toBeHidden();

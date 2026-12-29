@@ -534,7 +534,7 @@ view =
                         render { noted | showNotificationCenter = True, navSection = Nav.Rooms }
                 in
                 Expect.all
-                    [ \_ -> q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "inbox-panel") ] |> Query.has [ Selector.attribute (Attr.attribute "aria-modal" "true"), Selector.attribute (Attr.attribute "aria-label" "Notification inbox") ]
+                    [ \_ -> q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "inbox-panel") ] |> Query.has [ Selector.attribute (Attr.attribute "aria-modal" "true"), Selector.attribute (Attr.attribute "aria-labelledby" "inbox-title") ]
                     , \_ -> q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "inbox-bell") ] |> Query.has [ Selector.attribute (Attr.attribute "aria-expanded" "true"), Selector.attribute (Attr.attribute "aria-haspopup" "dialog") ]
                     , \_ -> q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "inbox-row") ] |> Query.has [ Selector.attribute (Attr.attribute "data-type" "mention"), Selector.attribute (Attr.attribute "data-unread" "true") ]
                     , \_ -> q |> Query.find [ Selector.attribute (Attr.attribute "data-testid" "inbox-backdrop") ] |> Event.simulate Event.click |> Event.expect NotificationCenterClosed

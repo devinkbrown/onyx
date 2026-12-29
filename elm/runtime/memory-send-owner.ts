@@ -197,7 +197,7 @@ export function createMemorySendOwner(deps: MemorySendOwnerDeps) {
         digest: null, status: 'prepared', reason: null, createdAt: deps.now(), admissionInProgress: false };
       // Claim and dedupe before the first await or any possible wire bytes.
       bucket.entries.set(entry.recordId, entry); bucket.byIntent.set(intent.clientIntentId, entry); bucket.bodyBytes += body.length;
-      let plan: MemoryLivePlan | null = null;
+      let plan: MemoryLivePlan | null;
       let admissionAttempted = false;
       try {
         const digest = await semanticDigest(snapshot as MemoryChatIntent);

@@ -36,7 +36,7 @@ view result recoveryView webAuthnView accountStatus busy canCreateAttachment act
         , p [ class "onyx-advanced-lede" ] [ text "Local services and recovery: attachments, devices, room encryption, backups, and notification registration for this browser." ]
         , serverMessages serverNotices
         , eventSubscriptionsView eventSubscriptions
-        , View.OperDesk.view { isOper = isOper, subscriptions = eventSubscriptions, onCommand = App.ComposerInput }
+        , View.OperDesk.view { isOper = isOper, subscriptions = eventSubscriptions, onCommand = \cmd -> if String.endsWith " " cmd then App.ComposerInput cmd else App.ExecuteSlashCommand { target = activeTarget, command = cmd } }
         , section [ class "runtime-services", Html.Attributes.attribute "aria-label" "Local service controls" ]
         [ h2 [] [ text "Local services" ]
         , p [] [ text "Inspect attachment, message delivery, update, and notification state. Results are scoped to this connection." ]
@@ -52,10 +52,10 @@ view result recoveryView webAuthnView accountStatus busy canCreateAttachment act
                 , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-status" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Check recovery-code status" ]
                 , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "recovery-generate" Nothing Nothing)), Html.Attributes.disabled busy ] [ text "Generate recovery codes" ]
                 , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" accountName)), Html.Attributes.disabled (busy || not accountProven) ] [ text "Register a passkey in this browser" ]
-                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" accountName)), Html.Attributes.disabled (busy || accountName == Nothing) ] [ text "Sign in with a passkey" ]
+                , button [ onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" accountName)), Html.Attributes.disabled busy ] [ text "Sign in with a passkey" ]
                 ]
             ]
-        , Html.details [ class "runtime-services-group" ]
+        , Html.details [ class "runtime-services-group", Html.Attributes.attribute "open" "" ]
             [ Html.summary [] [ text "Sessions, attachments & workspaces" ]
             , div [ class "runtime-services-actions" ]
                 [ button [ onClick (App.RuntimeDomainActionRequested RuntimeDomain.ListSessionCredentials), Html.Attributes.disabled (busy || not accountProven) ] [ text "List saved attachments" ]

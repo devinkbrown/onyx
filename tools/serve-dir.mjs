@@ -83,10 +83,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let HOST = '127.0.0.1';
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
+    if (arg === '--') { continue; }
     if (arg === '--port' && args[i + 1]) { PORT = Number(args[i + 1]); i += 1; }
     else if (arg === '--host') {
       if (args[i + 1] && !args[i + 1].startsWith('--')) { HOST = args[i + 1]; i += 1; }
       else HOST = '0.0.0.0';
+    } else if (arg.startsWith('--')) {
+      console.error(`FAIL: unknown flag ${arg}`);
+      process.exit(1);
     } else if (!ROOT) ROOT = arg;
     else PORT = Number(arg);
   }

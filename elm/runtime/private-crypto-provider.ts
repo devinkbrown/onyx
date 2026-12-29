@@ -11,7 +11,7 @@ import type {
   AccountId, ConversationId, ConversationKeyScheme, OwnerSnapshot, PrivateIdentity, Transport, RequestContext,
   RequestId, MessageId,
 } from './contracts';
-import { makeMessageId, makeNetworkId, makeRequestId } from './contracts';
+import { makeMessageId, makeRequestId } from './contracts';
 import { prepareGroupWelcome } from '../../src/lib/e2ee/groupWelcome';
 import { RoomEpochKeyring } from '../../src/lib/e2ee/groupKeyring';
 import { GroupSession, type VerifiedGroupEpochMaterial } from '../../src/lib/e2ee/groupSession';
@@ -273,6 +273,48 @@ function requestResult(db: IDBDatabase, store: string, mode: IDBTransactionMode,
     tx.onabort = () => reject(tx.error ?? new Error('idb-abort'));
   });
 }
+function atomicConfirmPin(db: IDBDatabase, key: IDBValidKey, nextPin: TrustedGroupSignerPin, isStillActive: () => boolean): Promise<'pinned' | 'already-pinned' | 'blocked'> {
+  return new Promise((resolve) => {
+    let tx: IDBTransaction;
+    try { tx = db.transaction('trusted-signers', 'readwrite'); } catch { resolve('blocked'); return; }
+    let outcome: 'pinned' | 'already-pinned' | 'blocked' = 'blocked';
+    const store = tx.objectStore('trusted-signers');
+    const getReq = store.get(key);
+    getReq.onerror = () => { outcome = 'blocked'; try { tx.abort(); } catch { /* ignore */ } };
+    getReq.onsuccess = () => {
+      if (!isStillActive()) { outcome = 'blocked'; try { tx.abort(); } catch { /* ignore */ } return; }
+      const prior = getReq.result as TrustedGroupSignerPin | undefined;
+      if (prior) {
+        outcome = prior.deleted !== true && prior.signerPub === nextPin.signerPub ? 'already-pinned' : 'blocked';
+        return;
+      }
+      const addReq = store.add(nextPin, key);
+      addReq.onsuccess = () => { outcome = 'pinned'; };
+      addReq.onerror = () => { outcome = 'blocked'; try { tx.abort(); } catch { /* ignore */ } };
+    };
+    tx.oncomplete = () => resolve(isStillActive() ? outcome : 'blocked');
+    tx.onerror = () => resolve('blocked');
+    tx.onabort = () => resolve('blocked');
+  });
+}
+function atomicTombstonePin(db: IDBDatabase, key: IDBValidKey, account: string, deviceId: string, fallbackSignerPub: string, isStillActive: () => boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    let tx: IDBTransaction;
+    try { tx = db.transaction('trusted-signers', 'readwrite'); } catch { resolve(false); return; }
+    const store = tx.objectStore('trusted-signers');
+    const getReq = store.get(key);
+    getReq.onerror = () => { try { tx.abort(); } catch { /* ignore */ } };
+    getReq.onsuccess = () => {
+      if (!isStillActive()) { try { tx.abort(); } catch { /* ignore */ } return; }
+      const prior = getReq.result as TrustedGroupSignerPin | undefined;
+      const putReq = store.put({ account, deviceId, signerPub: prior?.signerPub ?? fallbackSignerPub, deleted: true } satisfies TrustedGroupSignerPin, key);
+      putReq.onerror = () => { try { tx.abort(); } catch { /* ignore */ } };
+    };
+    tx.oncomplete = () => resolve(isStillActive());
+    tx.onerror = () => resolve(false);
+    tx.onabort = () => resolve(false);
+  });
+}
 function persistAcceptedAndPromoteEscrow(db: IDBDatabase, acceptedKey: string, acceptedRow: unknown, escrowKey: string, expected: { scope: string; room: string; epoch: number; commitHashHex: string }): Promise<boolean> {
   return new Promise((resolve) => {
     let tx: IDBTransaction; try { tx = db.transaction(['accepted-controls', 'epoch-backups'], 'readwrite'); } catch { resolve(false); return; }
@@ -378,8 +420,8 @@ function backupUsage(db: IDBDatabase, scope: string): Promise<{ count: number; b
     const req = tx.objectStore('epoch-backups').openCursor(); let count = 0; let bytes = 0; let failed = false;
     req.onsuccess = () => {
       const cursor = req.result; if (!cursor) return;
-      const row = cursor.value as Partial<BackupRecord>;
-      if (row.scope === scope) { count++; bytes += row.bytes?.byteLength ?? 0; }
+      const row = cursor.value as Partial<BackupRecord> & { ciphertext?: Uint8Array };
+      if (row.scope === scope) { count++; bytes += (row.bytes?.byteLength ?? 0) + (row.ciphertext?.byteLength ?? 0); }
       if (count > 128 || bytes > 64 * 1024 * 1024) { failed = true; try { tx.abort(); } catch { /* already finishing */ } return; }
       cursor.continue();
     };
@@ -860,7 +902,9 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
           if (!matches) return null;
         } else {
           const pinKey = `${scope}\0${account}\0${row.deviceId}`;
-          const pin = await requestResult(privateDb.db, 'trusted-signers', 'readonly', pinKey).catch(() => null) as TrustedGroupSignerPin | null;
+          let pin: TrustedGroupSignerPin | null | undefined;
+          try { pin = await requestResult(privateDb.db, 'trusted-signers', 'readonly', pinKey) as TrustedGroupSignerPin | null | undefined; }
+          catch { return null; }
           // A device removed from this room by explicit user action carries a
           // local tombstone pin: it is excluded from recipients (it receives no
           // new epoch keys). An unpinned or mismatched device still fails closed.
@@ -912,12 +956,18 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       if (!entry || row.account.toLowerCase() !== peerAccount.toLowerCase() || await deriveGroupDeviceId(entry) !== row.deviceId) { peerKeys.forEach((x) => x.publicKey.fill(0)); return null; }
       const signerB64 = toB64url(entry.signerPub);
       const pinKey = `${scope}\0${peerAccount.toLowerCase()}\0${row.deviceId}`;
-      const pin = await requestResult(privateDb.db, 'trusted-signers', 'readonly', pinKey).catch(() => null) as TrustedGroupSignerPin | null;
+      let pin: TrustedGroupSignerPin | null | undefined;
+      try { pin = await requestResult(privateDb.db, 'trusted-signers', 'readonly', pinKey) as TrustedGroupSignerPin | null | undefined; }
+      catch { peerKeys.forEach((x) => x.publicKey.fill(0)); return null; }
+      if (pin?.deleted === true && pin.account.toLowerCase() === peerAccount.toLowerCase() && pin.deviceId === row.deviceId) {
+        continue;
+      }
       if (!active(owner) || !pin || pin.deleted === true || pin.signerPub !== signerB64 || !isValidP256UncompressedPublicKey(entry.encryptionPub)) {
         peerKeys.forEach((x) => x.publicKey.fill(0)); return null;
       }
       peerKeys.push({ publicKey: entry.encryptionPub.slice(), b64: toB64url(entry.encryptionPub) });
     }
+    if (peerKeys.length === 0) return null;
     const nonceBodies: Uint8Array[] = [];
     try {
       const localPublic = new Uint8Array(await crypto.subtle.exportKey('raw', local.wrapping.publicKey));
@@ -970,11 +1020,10 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const local = identity;
     const store = {
       async get(account: string, deviceId: string): Promise<TrustedGroupSignerPin | null> {
-        if (!privateDb || !active(owner)) return null;
+        if (!privateDb || !active(owner)) throw new Error('trusted-store-unavailable');
         const key = `${stableScope(owner, local.deviceId)}\0${account}\0${deviceId}`;
-        const saved = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key)
-          .catch(() => null) as TrustedGroupSignerPin | null | undefined;
-        if (!active(owner) || identity !== local) return null;
+        const saved = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key) as TrustedGroupSignerPin | null | undefined;
+        if (!active(owner) || identity !== local) throw new Error('stale-owner');
         if (saved !== undefined || account !== owner.accountId?.toLowerCase() || deviceId !== local.deviceId) return saved ?? null;
 
         // An enrolled device already has an owner-bound signing key. Use it
@@ -993,7 +1042,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       async delete(account: string, deviceId: string): Promise<void> {
         if (!privateDb || !active(owner)) throw new Error('trusted-store-unavailable');
         const key = `${stableScope(owner, local.deviceId)}\0${account}\0${deviceId}`;
-        const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
+        const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key) as TrustedGroupSignerPin | null | undefined;
         if (!active(owner)) throw new Error('stale-owner');
         if (prior) await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { ...prior, deleted: true });
       },
@@ -1427,14 +1476,14 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const key = `${scope}\0${saved.accountId}\0${saved.deviceId}`;
     // Same per-account lane as first-use pinning, so a first-contact pin for
     // another device of this account cannot interleave with this write.
-    return withAccountPinLane(saved.accountId, async () => {
-      const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
-      if (!active(owner)) return 'blocked' as const;
-      if (prior) return prior.deleted !== true && prior.signerPub === saved.signerB64 ? 'already-pinned' as const : 'blocked' as const;
-      try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account: saved.accountId, deviceId: saved.deviceId, signerPub: saved.signerB64, provenance: 'user-confirmed' } satisfies TrustedGroupSignerPin); }
-      catch { return 'blocked' as const; }
-      return active(owner) ? 'pinned' as const : 'blocked' as const;
-    }).catch(() => 'blocked' as const);
+    return withAccountPinLane(saved.accountId, async () =>
+      atomicConfirmPin(
+        privateDb.db,
+        key,
+        { account: saved.accountId, deviceId: saved.deviceId, signerPub: saved.signerB64, provenance: 'user-confirmed' },
+        () => active(owner)
+      )
+    ).catch(() => 'blocked' as const);
   }
   async function tombstoneDevicePin(owner: OwnerSnapshot, accountId: string, deviceId: string): Promise<boolean> {
     if (!active(owner) || !/^[A-Za-z0-9_.-]{1,32}$/u.test(deviceId) || !/^[A-Za-z0-9_.@-]{1,64}$/u.test(accountId) || !await ensureIdentity(owner, false) || !identity) return false;
@@ -1445,12 +1494,9 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const privateDb = await ensureDB(); const scope = identity ? stableScope(owner, identity.deviceId) : null;
     if (!row || !privateDb || !scope || !active(owner)) return false;
     const key = `${scope}\0${account}\0${deviceId}`;
-    return withAccountPinLane(account, async () => {
-      const prior = await requestResult(privateDb.db, 'trusted-signers', 'readonly', key).catch(() => null) as TrustedGroupSignerPin | null;
-      try { await requestResult(privateDb.db, 'trusted-signers', 'readwrite', key, { account, deviceId, signerPub: prior?.signerPub ?? row.directoryKey ?? '', deleted: true } satisfies TrustedGroupSignerPin); }
-      catch { return false; }
-      return active(owner);
-    }).catch(() => false);
+    return withAccountPinLane(account, async () =>
+      atomicTombstonePin(privateDb.db, key, account, deviceId, row.directoryKey ?? '', () => active(owner))
+    ).catch(() => false);
   }
   async function isTrustedDevicePinned(owner: OwnerSnapshot, accountId: AccountId, deviceId: string): Promise<boolean> {
     if (!active(owner) || !/^[A-Za-z0-9_.-]{1,32}$/u.test(deviceId) || !/^[A-Za-z0-9_.@-]{1,64}$/u.test(accountId)
@@ -1804,8 +1850,12 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
           for (const item of clear) item.plaintext = null;
           return null;
         }
-        const opened = clear.filter((item) => item.plaintext !== null);
-        return opened.length === 1 ? opened[0]!.plaintext : null;
+        const opened = clear.filter((item): item is { candidate: { deviceId: string; publicB64: string }; plaintext: string } => item.plaintext !== null);
+        if (opened.length === 0) return null;
+        const first = opened[0]!.plaintext;
+        // Static-static ECDH opens every multi-device seal we authored to the peer;
+        // accept when every opened device seal agrees on identical plaintext.
+        return opened.every((item) => item.plaintext === first) ? first : null;
       } finally {
         candidates.length = 0;
       }
@@ -2004,7 +2054,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       audiencePrefix: input.audiencePrefix ?? null, body: input.body });
     if (!canonical) return { kind: 'blocked', reason: 'invalid' };
     const observedPolicy = input.operation === 'memo-send' ? null : deps.conversationPolicy(input.owner, input.conversationId);
-    if (canonical.audiencePrefix !== null && (input.operation !== 'privmsg' || !String(input.conversationId).startsWith('#')
+    if (canonical.audiencePrefix !== null && (input.operation !== 'privmsg' || !(String(input.conversationId).startsWith('#') || String(input.conversationId).startsWith('&'))
       || observedPolicy?.encryption !== 'plain' || !observedPolicy.eligible)) { canonical.bytes.fill(0); return { kind: 'blocked', reason: 'policy' }; }
     const expectedPolicyRevision = observedPolicy && observedPolicy.encryption !== 'unknown'
       ? observedPolicy.revision : LOCAL_QUEUE_POLICY;
@@ -2023,7 +2073,11 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       audiencePrefix: input.audiencePrefix ?? null, body: input.body });
     const payloadCommitment = hmacTuple ? await queuedIntentCommitment({ context: contextAfterSeal, grant, canonicalBytes: hmacTuple.bytes }) : null;
     hmacTuple?.bytes.fill(0);
-    if (!payloadCommitment || !localRequestCurrent(inputContext(input)) || !workspaceGrantValid(grant)) { sealed.bytes.fill(0); return { kind: 'blocked', reason: !localRequestCurrent(inputContext(input)) ? 'stale-owner' : 'policy' }; }
+    if (!payloadCommitment || !localRequestCurrent(inputContext(input)) || !workspaceGrantValid(grant)) {
+      sealed.bytes.fill(0);
+      if (!localRequestCurrent(inputContext(input)) || !workspaceGrantValid(grant)) return { kind: 'blocked', reason: 'stale-owner' };
+      return { kind: 'blocked', reason: 'storage-unavailable' };
+    }
     return { kind: 'sealed-local', bytes: sealed.bytes, policyRevision: expectedPolicyRevision, payloadCommitment };
   };
   const inputContext = (input: { owner: OwnerSnapshot; requestId: RequestId }): RequestContext => ({ schemaVersion: 1, requestId: input.requestId, owner: input.owner });
@@ -2053,7 +2107,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       && (input.operation !== 'memo-send' || /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(String(input.conversationId)));
     if (!makeRequestId(input.clientIntentId) || !(input.payload instanceof Uint8Array) || input.payload.byteLength > MAX_QUEUED_CIPHERTEXT_BYTES
       || !targetValid) return { kind: 'held', reason: 'policy' };
-    let opened = await workspaceCrypt({ context, grant, conversationId: input.conversationId,
+    const opened = await workspaceCrypt({ context, grant, conversationId: input.conversationId,
       exactBinding: input.targetKey, purpose: `outbox:${input.clientIntentId}`, bytes: input.payload, opening: true });
     if (opened.kind !== 'opened' && input.operation === 'privmsg' && input.messageKind === undefined
       && input.replyTo === undefined && input.audiencePrefix === undefined && String(input.conversationId) !== input.targetKey) {
@@ -2404,7 +2458,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       if (!opened) return { kind: 'blocked', reason: 'wrong-password-or-corrupt' };
       const payload = opened.payload;
       if (payload.networkId !== input.configuredNetworkId) return { kind: 'blocked', reason: 'wrong-network' };
-      if (payload.accountId !== owner.accountId && owner.accountId !== null) return { kind: 'blocked', reason: 'wrong-account' };
+      if (payload.accountId.toLowerCase() !== owner.accountId?.toLowerCase() && owner.accountId !== null) return { kind: 'blocked', reason: 'wrong-account' };
       const requestedRoom = deps.conversationPolicy(owner, input.conversationId)?.room ?? String(input.conversationId);
       if (payload.room !== requestedRoom) return { kind: 'blocked', reason: 'wrong-room' };
       const verifiedEvidence = await verifyPortableCheckpoint(payload, opened.epochKey, opened.signerPublicKey);
@@ -2448,7 +2502,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
     const capturedGrantValid = candidate.grantRef !== null && !!grant && workspaceGrantValid(grant)
       && grant.ref === candidate.grantRef && grant.scope.networkId === candidate.payload.networkId
       && (grant.scope.kind === 'account'
-        ? grant.scope.accountId === candidate.payload.accountId
+        ? grant.scope.accountId.toLowerCase() === candidate.payload.accountId.toLowerCase()
         : context.owner.accountId === null && context.owner.physicalRef !== null
           && grant.scope.physicalRef === context.owner.physicalRef);
     if (candidate.grantRef !== null && !capturedGrantValid) return { kind: 'blocked', reason: 'workspace-locked' };
@@ -2463,7 +2517,7 @@ export function createPrivateCryptoProvider(deps: PrivateCryptoDeps) {
       finally { approvedHistoryCheckpoints.delete(candidate.checkpointRef); }
     }
     if (!grant || !workspaceGrantValid(grant) || grant.scope.kind !== 'account' || grant.scope.networkId !== candidate.payload.networkId
-      || grant.scope.accountId !== candidate.payload.accountId || !localRequestCurrent(context)) {
+      || grant.scope.accountId.toLowerCase() !== candidate.payload.accountId.toLowerCase() || !localRequestCurrent(context)) {
       candidate.epochKey.fill(0); candidate.signerPublicKey.fill(0); return { kind: 'blocked', reason: 'workspace-locked' };
     }
     const evidence = await verifyPortableCheckpoint(candidate.payload, candidate.epochKey, candidate.signerPublicKey);

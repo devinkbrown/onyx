@@ -188,9 +188,9 @@ for (const width of [320, 390, 768]) {
     await expect(page.getByRole('dialog', { name: 'Pictures, files, and links', exact: true })).toBeHidden();
     await page.screenshot({ path: test.info().outputPath('mobile-client.png') });
     await page.getByRole('button', { name: 'Notifications', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Notification inbox' })).toBeInViewport();
+    await expect(page.getByRole('dialog', { name: 'Inbox' })).toBeInViewport();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Notification inbox' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Inbox' })).toBeHidden();
     // You: a dialog that never becomes the location; full screen on phones.
     const you = nav.getByTestId('nav-you');
     await you.click();

@@ -101,11 +101,11 @@ function emptyRecording(): MediaRecordingSnapshot {
 function foldNick(nick: string): string {
   // RFC1459 folding is conservative if a deployment advertises ASCII: a
   // collision can only invalidate a roster, never authorize a recording.
-  return nick.toLowerCase().replace(/[\[\\\]^]/gu, character => ({ '[': '{', ']': '}', '\\': '|', '^': '~' })[character] ?? character);
+  return nick.toLowerCase().replace(/[[\\\]]|\^/gu, character => ({ '[': '{', ']': '}', '\\': '|', '^': '~' })[character] ?? character);
 }
 
 function validNick(nick: string): boolean {
-  return nick.length >= 1 && nick.length <= 64 && /^[A-Za-z\[\]\\^_`{|}][A-Za-z0-9\[\]\\^_`{|}-]{0,63}$/u.test(nick);
+  return nick.length >= 1 && nick.length <= 64 && /^[A-Za-z[\\\]^_`{|}][A-Za-z0-9[\\\]^_`{|}-]{0,63}$/u.test(nick);
 }
 
 function canonicalCount(raw: string | undefined): number | null {
@@ -122,7 +122,7 @@ function parseRecordUpdate(fields: readonly string[]): RecordUpdate | null {
   if (fields.length === 4 && (direct === 'started' || direct === 'stopped' || direct === 'active=0' || direct === 'active=1')) {
     return { actor: null, status: direct };
   }
-  if (fields.length === 5 && direct === 'active=1' && /^by=[A-Za-z0-9\[\]\\^_`{|}-]{1,64}$/u.test(fields[4] ?? '')) {
+  if (fields.length === 5 && direct === 'active=1' && /^by=[A-Za-z0-9[\\\]^_`{|}-]{1,64}$/u.test(fields[4] ?? '')) {
     return { actor: null, status: 'active=1' };
   }
   const actor = fields[3];
@@ -419,7 +419,7 @@ export function createMediaRecordingControl(deps: MediaRecordingControlDependenc
     const privateStatus = fields[3];
     const broadcastStatus = fields[4];
     const isStart = request.requestedAction === 'start'
-      && (privateStatus === 'started' || /^active=1$/u.test(privateStatus ?? '') && /^by=[A-Za-z0-9\[\]\\^_`{|}-]{1,64}$/u.test(fields[4] ?? '')
+      && (privateStatus === 'started' || /^active=1$/u.test(privateStatus ?? '') && /^by=[A-Za-z0-9[\\\]^_`{|}-]{1,64}$/u.test(fields[4] ?? '')
         || foldNick(fields[3] ?? '') === foldNick(deps.currentNick(request.context.owner) ?? '') && (broadcastStatus === 'started' || /^active=1(?:$|\s)/u.test(broadcastStatus ?? '')));
     const isStop = request.requestedAction === 'stop'
       && (privateStatus === 'stopped' || privateStatus === 'active=0'

@@ -124,7 +124,7 @@ export function auditPage(phone) {
   const parse = c => {
     const m = c.match(/rgba?\(([^)]+)\)/);
     if (!m) return null;
-    const p = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
     return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
   };
   const lum = ({ r, g, b }) => {

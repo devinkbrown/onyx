@@ -83,6 +83,27 @@ ircxV2Catalog =
     [ "IRCX CAPS", "IRCX LIMITS", "IRCX STATS", "IRCX DIRECTORY", "IRCX ROOM", "IRCX DATA-POLICY", "IRCX TAGS", "IRCX INSPECT", "IRCX CLONES", "IRCX AUDITORIUM", "IRCX BLUEPRINT" ]
 
 
+sanitizeToken : String -> String
+sanitizeToken raw =
+    raw
+        |> String.filter (\c -> Char.toCode c >= 0x20 && Char.toCode c /= 0x7F)
+        |> String.trim
+
+
+sanitizeChannel : String -> String
+sanitizeChannel raw =
+    let
+        clean =
+            sanitizeToken raw
+                |> String.filter (\c -> c /= ' ' && c /= ',')
+    in
+    if String.startsWith "#" clean || String.startsWith "&" clean then
+        clean
+
+    else
+        ""
+
+
 {-| Build `IRCX <SUB>`. Channel args are validated to `#`/`&` prefix. -}
 ircxDirectoryCommand : IrcxDirectorySubcommand -> CommandLine
 ircxDirectoryCommand sub =
@@ -91,13 +112,17 @@ ircxDirectoryCommand sub =
         Limits -> "IRCX LIMITS"
         Stats -> "IRCX STATS"
         Directory -> "IRCX DIRECTORY"
-        Room ch -> "IRCX ROOM " ++ ch
+        Room ch ->
+            String.trim ("IRCX ROOM " ++ sanitizeChannel ch)
         DataPolicy -> "IRCX DATA-POLICY"
         Tags -> "IRCX TAGS"
-        Inspect ch -> "IRCX INSPECT " ++ ch
+        Inspect ch ->
+            String.trim ("IRCX INSPECT " ++ sanitizeChannel ch)
         Clones -> "IRCX CLONES"
-        Auditorium ch -> "IRCX AUDITORIUM " ++ ch
-        Blueprint ch -> "IRCX BLUEPRINT " ++ ch
+        Auditorium ch ->
+            String.trim ("IRCX AUDITORIUM " ++ sanitizeChannel ch)
+        Blueprint ch ->
+            String.trim ("IRCX BLUEPRINT " ++ sanitizeChannel ch)
 
 
 {-| MODEX presets (0.12.0). -}

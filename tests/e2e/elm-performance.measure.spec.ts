@@ -119,32 +119,101 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
     const routeName = `perf.measure.${mode}`;
     const wire = await installWire(page, routeName, { roster: ROSTER_COUNT, joinRooms: ROOM_COUNT, deferInitialRows: true });
     await page.addInitScript(() => {
-      const perf = window as any;
-      const vaultDrain: any = {
+      interface PerfOwner {
+        ownerRef: unknown;
+        networkId: unknown;
+        accountId: unknown;
+        accountGeneration: unknown;
+        connectionGeneration: unknown;
+        physicalRef: unknown;
+      }
+      interface PerfCallRecord {
+        callId: number;
+        runtimeSequence: number;
+        owner: PerfOwner | null;
+        target: string | null;
+        scopeKey: string | null;
+        offeredRows: number;
+        startedAt: number;
+        settledAt: number | null;
+        settled: boolean;
+        status: string;
+        affected: number;
+      }
+      interface PerfDrainSnapshot {
+        found: boolean;
+        ready: boolean;
+        messageId: string;
+        callId?: number;
+        runtimeSequence?: number;
+        owner?: PerfOwner | null;
+        ownerCurrent?: boolean;
+        target?: string | null;
+        targetMatches?: boolean;
+        offeredRows?: number;
+        status?: string;
+        affected?: number;
+        pendingTargetCalls?: number | null;
+        settled?: boolean;
+        settlementElapsedMs?: number | null;
+        expectedTarget?: string;
+        guardExpired?: boolean;
+        persistenceSettlementMs?: number;
+      }
+      interface PerfRuntimeApi {
+        ownerSnapshot: () => PerfOwner | null;
+        isCurrent: (owner: PerfOwner | null) => boolean;
+        vaultPut: (rows: unknown) => Promise<{ status?: string; affected?: number }>;
+      }
+      interface PerfRuntimeBundle {
+        createBrowserRuntime: (...args: unknown[]) => PerfRuntimeApi;
+      }
+      interface PerfVaultDrain {
+        runtimeSequence: number;
+        currentRuntime: PerfRuntimeApi | null;
+        nextCallId: number;
+        pendingByScope: Map<string, Map<number, PerfCallRecord>>;
+        latestByMessageId: Map<string, PerfCallRecord>;
+        listeners: Set<() => void>;
+        snapshot?: (messageId: string, expectedTarget: string) => PerfDrainSnapshot;
+        waitForSettlement?: (messageId: string, expectedTarget: string, guardMs: number) => Promise<PerfDrainSnapshot>;
+      }
+      interface PerfWindow extends Window {
+        __perfVaultDrain?: PerfVaultDrain;
+        __perfInputs?: number[];
+        __perfInputEvents?: number;
+        __perfInputGeneration?: number;
+        __perfInputCohort?: boolean;
+        __perfTasks?: Array<{ start: number; duration: number }>;
+        __perfLongTaskUnavailable?: boolean;
+        __perfGetMetrics?: () => Promise<{ JSHeapUsedSize?: number } | undefined>;
+      }
+      const perf = window as PerfWindow;
+      const vaultDrain: PerfVaultDrain = {
         runtimeSequence: 0,
-        currentRuntime: null as any,
+        currentRuntime: null,
         nextCallId: 0,
-        pendingByScope: new Map<string, Map<number, any>>(),
-        latestByMessageId: new Map<string, any>(),
+        pendingByScope: new Map<string, Map<number, PerfCallRecord>>(),
+        latestByMessageId: new Map<string, PerfCallRecord>(),
         listeners: new Set<() => void>(),
       };
-      const ownerSnapshot = (owner: any) => owner && ({
+      const ownerSnapshot = (owner: PerfOwner | null | undefined): PerfOwner | null => owner ? ({
         ownerRef: owner.ownerRef,
         networkId: owner.networkId,
         accountId: owner.accountId,
         accountGeneration: owner.accountGeneration,
         connectionGeneration: owner.connectionGeneration,
         physicalRef: owner.physicalRef,
-      });
-      const sameOwner = (left: any, right: any) => !!left && !!right
+      }) : null;
+      const sameOwner = (left: PerfOwner | null | undefined, right: PerfOwner | null | undefined) => !!left && !!right
         && left.ownerRef === right.ownerRef && left.networkId === right.networkId && left.accountId === right.accountId
         && left.accountGeneration === right.accountGeneration && left.connectionGeneration === right.connectionGeneration
         && left.physicalRef === right.physicalRef;
-      const snapshotFor = (messageId: string, expectedTarget: string) => {
+      const snapshotFor = (messageId: string, expectedTarget: string): PerfDrainSnapshot => {
         const call = vaultDrain.latestByMessageId.get(messageId);
         if (!call) return { found: false, ready: false, messageId, expectedTarget };
         const runtime = vaultDrain.currentRuntime;
-        let currentOwner = null;
+        let currentOwner: PerfOwner | null = null;
         try { currentOwner = runtime ? ownerSnapshot(runtime.ownerSnapshot()) : null; } catch { /* fail closed */ }
         const ownerCurrent = call.runtimeSequence === vaultDrain.runtimeSequence && sameOwner(call.owner, currentOwner)
           && !!runtime && runtime.isCurrent(call.owner);
@@ -170,7 +239,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
         };
       };
       const notifyVaultDrain = () => { for (const listener of [...vaultDrain.listeners]) listener(); };
-      const waitForVaultDrain = (messageId: string, expectedTarget: string, guardMs: number) => new Promise<any>(resolve => {
+      const waitForVaultDrain = (messageId: string, expectedTarget: string, guardMs: number) => new Promise<PerfDrainSnapshot>(resolve => {
         const startedAt = performance.now();
         let completed = false;
         let timer = 0;
@@ -195,28 +264,29 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
       vaultDrain.snapshot = snapshotFor;
       vaultDrain.waitForSettlement = waitForVaultDrain;
       perf.__perfVaultDrain = vaultDrain;
-      let runtimeBundle: any;
+      let runtimeBundle: PerfRuntimeBundle | unknown;
       // Observe only the public vaultPut completion promise in this test facade; never retain row bodies.
       Object.defineProperty(window, 'OnyxRuntime', {
         configurable: true,
         enumerable: true,
         get: () => runtimeBundle,
-        set: (value: any) => {
-          if (!value || typeof value.createBrowserRuntime !== 'function') { runtimeBundle = value; return; }
-          const createBrowserRuntime = value.createBrowserRuntime;
-          runtimeBundle = Object.assign({}, value, {
-            createBrowserRuntime: function (this: any, ...args: any[]) {
+        set: (value: unknown) => {
+          const bundle = value as Partial<PerfRuntimeBundle> | null;
+          if (!bundle || typeof bundle.createBrowserRuntime !== 'function') { runtimeBundle = value; return; }
+          const createBrowserRuntime = bundle.createBrowserRuntime;
+          runtimeBundle = Object.assign({}, bundle, {
+            createBrowserRuntime: function (this: unknown, ...args: unknown[]) {
               const api = createBrowserRuntime.apply(this, args);
               const runtimeSequence = ++vaultDrain.runtimeSequence;
-              const facade = Object.create(api);
+              const facade = Object.create(api) as PerfRuntimeApi;
               Object.defineProperty(facade, 'vaultPut', {
                 configurable: false,
                 enumerable: true,
                 writable: false,
                 value: (rows: unknown) => {
-                  const inputRows = Array.isArray(rows) ? rows : [];
+                  const inputRows = Array.isArray(rows) ? rows as Array<{ target?: unknown; wireMessageId?: unknown }> : [];
                   const owner = ownerSnapshot(api.ownerSnapshot());
-                  const targets = [...new Set(inputRows.map((row: any) => typeof row?.target === 'string' ? row.target.toLowerCase() : null))];
+                  const targets = [...new Set(inputRows.map((row) => typeof row?.target === 'string' ? row.target.toLowerCase() : null))];
                   const target = targets.length === 1 && typeof targets[0] === 'string' ? targets[0] : null;
                   const scopeKey = target === null || !owner ? null : JSON.stringify([
                     runtimeSequence, owner.ownerRef, owner.networkId, owner.accountId, owner.accountGeneration,
@@ -259,11 +329,11 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
                     }
                     notifyVaultDrain();
                   };
-                  let promise: Promise<any>;
-                  try { promise = api.vaultPut.call(facade, rows as any); }
+                  let promise: Promise<{ status?: string; affected?: number }>;
+                  try { promise = api.vaultPut.call(facade, rows); }
                   catch (error) { settle('rejected', 0); throw error; }
                   Promise.resolve(promise).then(
-                    (result: any) => settle(typeof result?.status === 'string' ? result.status : 'unavailable', result?.affected),
+                    (result) => settle(typeof result?.status === 'string' ? result.status : 'unavailable', result?.affected ?? 0),
                     () => settle('rejected', 0),
                   );
                   return promise;
@@ -325,7 +395,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
     const composer = page.getByLabel('Message', { exact: true });
     await composer.click();
     await page.evaluate(() => {
-      const perf = window as any;
+      const perf = window as Window & { __perfInputGeneration: number; __perfInputs: number[]; __perfInputEvents: number; __perfInputCohort: boolean };
       perf.__perfInputGeneration += 1;
       perf.__perfInputs = [];
       perf.__perfInputEvents = 0;
@@ -333,14 +403,14 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
     });
     for (let index = 0; index < 50; index++) await composer.press(String.fromCharCode(97 + (index % 26)));
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
-      const perf = window as any;
+      const perf = window as Window & { __perfInputCohort: boolean; __perfInputGeneration: number };
       perf.__perfInputCohort = false;
       perf.__perfInputGeneration += 1;
       resolve();
     }))));
     const inputMeasurement = await page.evaluate(() => {
-      const perf = window as any;
-      return { eventCount: perf.__perfInputEvents as number, latencies: [...perf.__perfInputs] as number[] };
+      const perf = window as Window & { __perfInputEvents: number; __perfInputs: number[] };
+      return { eventCount: perf.__perfInputEvents, latencies: [...perf.__perfInputs] };
     });
     const inputLatencies = inputMeasurement.latencies;
 
@@ -366,7 +436,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
           await expect(page.getByText(`fixture event cycle ${cycle} item ${cpuProfileCohort - 1}`, { exact: true })).toHaveCount(1, { timeout: 10_000 });
           if (process.env.ONYX_ELM_PERF_CPU_PROFILE_PERSISTENCE === '1') {
             // Diagnostic only: extend the profile through persistence settlement to attribute write-path cost.
-            const settlement = await page.evaluate(([messageId, target, guard]) => (window as any).__perfVaultDrain.waitForSettlement(messageId, target, guard), [`evt-${cycle}-${cpuProfileCohort - 1}`, '#perf-0', 120_000] as const);
+            const settlement = await page.evaluate(([messageId, target, guard]) => (window as Window & { __perfVaultDrain: { waitForSettlement: (id: string, t: string, g: number) => Promise<{ ready: boolean; persistenceSettlementMs: number; offeredRows?: number; callId?: number }> } }).__perfVaultDrain.waitForSettlement(messageId, target, guard), [`evt-${cycle}-${cpuProfileCohort - 1}`, '#perf-0', 120_000] as const);
             test.info().annotations.push({ type: 'performance-diagnostic', description: `settlement ${JSON.stringify({ ready: settlement.ready, ms: settlement.persistenceSettlementMs, offeredRows: settlement.offeredRows, callId: settlement.callId })}` });
           }
         } finally {
@@ -396,10 +466,62 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
       const persistenceMessageId = `evt-${cycle}-999`;
       const expectedOwnerKey = JSON.stringify([`custom:wss://perf.measure.${mode}.test/ws`, 'account', 'perfaccount']);
       const targetKey = JSON.stringify([`custom:wss://perf.measure.${mode}.test/ws`, 'rfc1459', '#perf-0']);
-      const sample: any = await withObservationWatchdog(page.evaluate(async ({ start, heapSupported, ownerKey, targetKey, messageId, target, guardMs, traceMark }) => {
+      interface PerfSample {
+        persistenceReady: boolean;
+        persistenceStatus?: string;
+        persistenceGuardExpired?: boolean;
+        elapsedMs?: number;
+        domNodes?: number;
+        messageRows?: number;
+        loadedRows?: number;
+        retainedRows?: number;
+        persistenceMessageId?: string;
+        persistenceSettlementMs?: number;
+        persistenceSettlementGuardMs?: number;
+        persistenceOfferRows?: number | null;
+        persistenceAffectedRows?: number | null;
+        persistenceRuntimeSequence?: number;
+        persistenceOwnerKeyMatches?: boolean;
+        persistenceTargetMatches?: boolean;
+        persistenceTargetPendingCalls?: number | null;
+        persistenceOwnerCurrent?: boolean;
+        persistenceLatestCallUnchanged?: boolean;
+        persistenceDurableMessagePresent?: boolean;
+        persistenceCompletionCriterion?: string;
+        heapUsedBytes?: number | null;
+        activePagePostGcHeapUsedBytes?: number | null;
+        longTasks?: number[];
+      }
+      const sample: PerfSample = await withObservationWatchdog(page.evaluate(async ({ start, heapSupported, ownerKey, targetKey, messageId, target, guardMs, traceMark }) => {
         const persistenceStartedAt = performance.now();
         if (traceMark) performance.mark(`${traceMark}:start`);
-        const observer = (window as any).__perfVaultDrain;
+        const win = window as Window & {
+          __perfVaultDrain?: {
+            waitForSettlement: (id: string, t: string, g: number) => Promise<{
+              ready: boolean;
+              guardExpired?: boolean;
+              status?: string;
+              owner?: { networkId: unknown; accountId: unknown } | null;
+              ownerCurrent?: boolean;
+              targetMatches?: boolean;
+              pendingTargetCalls?: number | null;
+              offeredRows?: number;
+              affected?: number;
+              callId?: number;
+              runtimeSequence?: number;
+            }>;
+            snapshot: (id: string, t: string) => {
+              ready: boolean;
+              callId?: number;
+              targetMatches?: boolean;
+              pendingTargetCalls?: number | null;
+              ownerCurrent?: boolean;
+            };
+          };
+          __perfGetMetrics?: () => Promise<{ JSHeapUsedSize?: number } | undefined>;
+          __perfTasks: Array<{ start: number; duration: number }>;
+        };
+        const observer = win.__perfVaultDrain;
         if (!observer || typeof observer.waitForSettlement !== 'function') {
           return { persistenceReady: false, persistenceStatus: 'observer-unavailable', persistenceGuardExpired: true,
             persistenceSettlementMs: performance.now() - persistenceStartedAt, persistenceSettlementGuardMs: guardMs };
@@ -426,11 +548,11 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
           const req = indexedDB.open('onyx-vault'); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
         });
         try {
-          const retained = await new Promise<any[]>((resolve, reject) => {
+          const retained = await new Promise<Array<{ row?: { messageId?: unknown } }>>((resolve, reject) => {
             const req = idb.transaction('messages_owned').objectStore('messages_owned').index('by-owner-target').getAll(IDBKeyRange.only([ownerKey, targetKey]));
-            req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+            req.onsuccess = () => resolve(req.result as Array<{ row?: { messageId?: unknown } }>); req.onerror = () => reject(req.error);
           });
-          const metrics = await (window as any).__perfGetMetrics?.();
+          const metrics = await win.__perfGetMetrics?.();
           const finalDrain = observer.snapshot(messageId, target);
           const durableMessagePresent = retained.some(item => item?.row?.messageId === messageId);
           const latestCallUnchanged = finalDrain.callId === settlement.callId;
@@ -460,7 +582,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
             persistenceCompletionCriterion: 'latest target snapshot ready, exact owner and target current, no target writes pending, final message present in owned target index, durable rows <= 400',
             heapUsedBytes: heapSupported ? metrics?.JSHeapUsedSize ?? null : null,
             activePagePostGcHeapUsedBytes: null as number | null,
-            longTasks: (window as any).__perfTasks.filter((task: any) => task.start >= start).map((task: any) => task.duration),
+            longTasks: win.__perfTasks.filter((task) => task.start >= start).map((task) => task.duration),
           };
         } finally {
           idb.close();
@@ -496,7 +618,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
         }
       }
       sample.activePagePostGcHeapUsedBytes = postGcActiveHeapUsedBytes;
-      const maxLong = sample.longTasks.length ? Math.max(...sample.longTasks) : null;
+      const maxLong = sample.longTasks && sample.longTasks.length ? Math.max(...sample.longTasks) : null;
       if (typeof maxLong === 'number') totalIngestMaxLongTask = Math.max(totalIngestMaxLongTask, maxLong);
       ingestion.push(sample);
       if (cycle === 2) checkpoint(mode, 'ingestion-midpoint');
@@ -566,7 +688,7 @@ async function measureMode(browser: Browser, mode: 'desktop' | 'mobile') {
     const postGcHeapAtCycle5 = postGcHeaps.length === ingestion.length ? postGcHeaps[4] : null;
     const lastThreeCycleActivePostGcHeapGrowthPercent = postGcHeapAtCycle3 != null && postGcHeapAtCycle5 != null && postGcHeapAtCycle3 > 0
       ? ((postGcHeapAtCycle5 - postGcHeapAtCycle3) / postGcHeapAtCycle3) * 100 : null;
-    const events = await page.evaluate(() => ({ longTaskApiAvailable: !(window as any).__perfLongTaskUnavailable }));
+    const events = await page.evaluate(() => ({ longTaskApiAvailable: !(window as Window & { __perfLongTaskUnavailable?: boolean }).__perfLongTaskUnavailable }));
     await page.goto('/');
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const domAfterCleanup = await page.evaluate(() => document.querySelectorAll('*').length);

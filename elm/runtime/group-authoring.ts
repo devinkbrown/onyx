@@ -104,6 +104,20 @@ export function createGroupAuthoring(deps: GroupAuthoringDeps) {
       if (!Number.isSafeInteger(head.epoch) || head.epoch < 0 || head.epoch >= U32_MAX
         || req.expectedEpoch !== head.epoch || !eq(req.expectedCommitHash, head.commitHash)
         || head.accountId !== req.owner.accountId) return null;
+      // Release stale ambiguous room locks once the authenticated room head has reconciled past them.
+      const lockKey = `${req.owner.networkId}\0${req.owner.accountId ?? ''}\0${req.conversationId}`;
+      const lockedRequestId = roomLocks.get(lockKey);
+      if (lockedRequestId !== undefined) {
+        const lockedOp = operations.get(lockedRequestId);
+        if (lockedOp && (lockedOp.status.phase === 'recipient-delivery-unknown' || lockedOp.cancelled) && lockedOp.plan.nextEpoch <= head.epoch) {
+          roomLocks.delete(lockKey);
+          erasePlan(lockedOp.plan);
+          lockedOp.commitId?.fill(0);
+          lockedOp.commitHash?.fill(0);
+          operations.delete(lockedRequestId);
+          operationsByNonce.delete(lockedOp.operationNonce);
+        }
+      }
       const signer = await deps.signingPublic({ ...req, conversationId: req.conversationId });
       if (!signer || disposed || !deps.isCurrent(req.owner) || !authorMatchesDirectory(directory, head.accountId, head.deviceId, signer)) return null;
       if (!await deps.authorizeAuthor(req.owner, req.conversationId, head.accountId, head.deviceId) || !deps.isCurrent(req.owner)) return null;
@@ -169,7 +183,14 @@ export function createGroupAuthoring(deps: GroupAuthoringDeps) {
           if (deps.isCurrent(plan.owner)) deps.setRoomSendGate(plan.owner, plan.conversationId, 'paused-membership-change');
           return false;
         }
-        const digest = await buildMembershipDigest({ networkId: plan.owner.networkId, priorEpoch: latestHead.epoch, priorCommitHash: latestHead.commitHash, localAccount: latestHead.accountId, localDeviceId: latestHead.deviceId, directory: latestDirectory });
+        const digest = await buildMembershipDigest({
+          networkId: plan.owner.networkId,
+          priorEpoch: acceptedCommitCurrent ? plan.priorEpoch : latestHead.epoch,
+          priorCommitHash: acceptedCommitCurrent ? plan.priorCommitHash : latestHead.commitHash,
+          localAccount: latestHead.accountId,
+          localDeviceId: latestHead.deviceId,
+          directory: latestDirectory,
+        });
         if (!digest) return false;
         const same = eq(digest, plan.membershipDigest); digest.fill(0);
         if (!same) deps.setRoomSendGate(plan.owner, plan.conversationId, 'paused-membership-change');

@@ -182,14 +182,16 @@ privateManagementSection sectionId title description forms =
 privatePasskeySection : Model -> Html Msg
 privatePasskeySection model =
     section [ class "onyx-account-section", id "acct-passkeys-title", tabindex -1 ]
-        [ h3 [ class "onyx-account-section__title" ] [ text "Passkeys" ]
-        , p [ class "onyx-account-hint" ]
+        ([ h3 [ class "onyx-account-section__title" ] [ text "Passkeys" ]
+         , p [ class "onyx-account-hint" ]
             [ text "Passkey challenge and response bytes stay in the private browser runtime. A browser prompt may be denied if transient user activation has expired by the time the server challenge arrives." ]
-        , div [ class "onyx-account-actions" ]
+         , div [ class "onyx-account-actions" ]
             [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "register" model.accountName)) ] [ text "Register a passkey" ]
             , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" model.accountName)) ] [ text "Sign in with a passkey" ]
             ]
-        ]
+         , passkeyListWrap model
+         ]
+        )
 
 
 sectionNav : Html Msg
@@ -787,12 +789,50 @@ securitySection model =
         section [ class "onyx-account-section", id "acct-two-factor-authentication-title", tabindex -1 ]
             [ h3 [ class "onyx-account-section__title" ] [ text "Two-factor authentication" ]
             , p [ class "onyx-account-hint", attribute "role" "status" ]
-                [ text "Authenticator secrets and confirmation codes are handled in the private local-services panel. They are never shown in this account view." ]
+                [ text "Authenticator secrets and confirmation codes are handled in the private browser form. They are never shown in this account view." ]
             , div [ class "onyx-account-actions" ]
                 [ button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-status" Nothing Nothing)) ] [ text "Check authenticator status" ]
                 , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-enroll" Nothing Nothing)) ] [ text "Set up authenticator" ]
                 , button [ type_ "button", onClick (App.RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "totp-disable" Nothing Nothing)) ] [ text "Disable authenticator" ]
                 ]
+            , case model.runtimeDomainResult of
+                Just res ->
+                    if res.domain == "account-security" || res.domain == "webauthn" then
+                        let
+                            statusText =
+                                case res.status of
+                                    RuntimeDomain.Pending ->
+                                        "pending"
+
+                                    RuntimeDomain.Held ->
+                                        "held"
+
+                                    RuntimeDomain.TransportAdmitted ->
+                                        "sent"
+
+                                    RuntimeDomain.Accepted ->
+                                        "accepted"
+
+                                    RuntimeDomain.Unknown ->
+                                        "unknown"
+
+                                    RuntimeDomain.Blocked ->
+                                        "blocked"
+
+                                    RuntimeDomain.Failed ->
+                                        "failed"
+
+                                    RuntimeDomain.Cancelled ->
+                                        "cancelled"
+                        in
+                        p [ class "onyx-account-hint", attribute "role" "status", attribute "aria-live" "polite" ]
+                            [ text ("Last security action (" ++ res.action ++ "): " ++ statusText ++ Maybe.withDefault "" (Maybe.map (\r -> " (" ++ r ++ ")") res.reason)) ]
+
+                    else
+                        text ""
+
+                Nothing ->
+                    text ""
             ]
 
     else
@@ -1129,6 +1169,7 @@ keytransSection model =
                 [ text "Refresh transparency root" ]
             ]
          ]
+            ++ keytransNotices model
         )
 
 
@@ -1184,7 +1225,6 @@ deviceKeysSection model =
          , p [ class "onyx-account-hint" ]
             [ text "Older versions published every browser under the shared id “browser”. After publishing this device's stable key, remove that legacy entry if it is still listed." ]
          ]
-            ++ keytransNotices model
         )
 
 
@@ -1995,16 +2035,31 @@ dataSection model =
              , p [ class "onyx-account-hint" ]
                 [ text "This removes your identity. Other people keep their own copies." ]
              , div [ class "onyx-account-actions" ]
-                [ button
-                    [ type_ "button"
-                    , class "onyx-account-drop-arm"
-                    , attribute "data-testid" "account-drop-arm"
-                    , onClick DropArmed
-                    ]
-                    [ text "Delete account…" ]
+                [ if model.runtimeOwnerStamp /= Nothing then
+                    button
+                        [ type_ "button"
+                        , class "onyx-account-drop-arm"
+                        , attribute "data-testid" "account-drop-arm"
+                        , onClick (App.RuntimePrivateAccountFormRequested { kind = "account-drop", action = "account-drop", account = Nothing })
+                        ]
+                        [ text "Delete account…" ]
+
+                  else
+                    button
+                        [ type_ "button"
+                        , class "onyx-account-drop-arm"
+                        , attribute "data-testid" "account-drop-arm"
+                        , onClick DropArmed
+                        ]
+                        [ text "Delete account…" ]
                 ]
              ]
-                ++ dropConfirmBlock model
+                ++ (if model.runtimeOwnerStamp /= Nothing then
+                        []
+
+                    else
+                        dropConfirmBlock model
+                   )
             )
         , dataVerbsStatus model
         ]

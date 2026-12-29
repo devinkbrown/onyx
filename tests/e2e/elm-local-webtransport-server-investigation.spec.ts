@@ -369,7 +369,7 @@ function makeWssWireObserver(expectedUrl: string, accountName: string, targetRoo
   }
 
   function attach(url: string, addSent: SubscribeFrames, addReceived: SubscribeFrames): void {
-    let matchesExpectedUrl = false;
+    let matchesExpectedUrl: boolean;
     try { matchesExpectedUrl = new URL(url).href === new URL(expectedUrl).href; } catch { return; }
     if (!matchesExpectedUrl) return;
     proof.attempts += 1;

@@ -57,7 +57,6 @@ formation model =
                 ]
                 [ div [ class "chb-create-header" ]
                     [ span [ class "chb-eyebrow" ] [ text "Create" ]
-                    , h2 [] [ text "Start a room" ]
                     , p [ class "chb-create-lead" ]
                         [ text "A room is a shared conversation. Name it, choose an optional look, and share the invite before you enter." ]
                     ]

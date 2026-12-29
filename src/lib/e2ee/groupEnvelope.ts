@@ -71,8 +71,10 @@ export function buildGroupAad(room: string, keyEpoch: number): Uint8Array | null
  */
 export function parseGroupEnvelope(text: string): GroupEnvelopeParts | null {
   if (!isGroupEnvelope(text)) return null;
-  const raw = fromB64url(text.slice(GROUP_ENVELOPE_PREFIX.length));
-  if (!raw || raw.length < MIN_BODY_BYTES || raw.length > MAX_GROUP_ENVELOPE_BODY_BYTES) {
+  const encoded = text.slice(GROUP_ENVELOPE_PREFIX.length);
+  if (!encoded || !/^[A-Za-z0-9_-]+$/u.test(encoded)) return null;
+  const raw = fromB64url(encoded);
+  if (!raw || toB64url(raw) !== encoded || raw.length < MIN_BODY_BYTES || raw.length > MAX_GROUP_ENVELOPE_BODY_BYTES) {
     return null;
   }
   const version = raw[0]!;

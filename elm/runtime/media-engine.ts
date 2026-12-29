@@ -323,7 +323,13 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
       }
       if (req.kind === 'voice') await active.joinVoice(req.conversationId, stream, lease.audioContext);
       else await active.joinVideo(req.conversationId, stream, lease.audioContext);
-      if (generation !== callGeneration || !contextValid(req)) return { ...status(), reason: 'owner-changed' };
+      if (generation !== callGeneration || !contextValid(req)) {
+        if (active.getLocalStream() !== stream) {
+          stream.getTracks().forEach(track => track.stop());
+          await lease.audioContext?.close().catch(() => {});
+        }
+        return { ...status(), reason: 'owner-changed' };
+      }
       activeCallRef = req.callRef ?? active.getCallRef(); activeEngineCallRef = active.getCallRef();
       activeCallConversationId = req.conversationId;
       const selectedInput = deviceDirectory.selectedInputRef(req.owner);
@@ -683,7 +689,7 @@ export function createMediaEngine(deps: MediaEngineDependencies): {
   };
   const hasActiveWork = (candidate: OwnerSnapshot): boolean => {
     if (!contextValid({ schemaVersion: 1, requestId: 'AAAAAAAAAAAAAAAAAAAAAA' as never, owner: candidate })) return false;
-    let callActive = false;
+    let callActive: boolean;
     try {
       const call = engine?.getCallState();
       callActive = call?.callState === 'in_call' && typeof call.callChannel === 'string' && call.callChannel.length > 0;

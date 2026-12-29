@@ -171,13 +171,13 @@ describe('deviceSigningKeys', () => {
       expect(await deviceSigningKeys()).toBeNull();
     } finally { IDBDatabase.prototype.transaction = original; }
   });
-  it('never exposes or caches a generated identity when IDB put throws', async () => {
-    const original = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ..._args: Parameters<typeof original>) {
+  it('never exposes or caches a generated identity when IDB add throws', async () => {
+    const original = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (this: IDBObjectStore, ..._args: Parameters<typeof original>) {
       throw new DOMException('quota', 'QuotaExceededError');
     } as typeof original;
     try { expect(await deviceSigningKeys()).toBeNull(); expect(await deviceSigningKeys()).toBeNull(); }
-    finally { IDBObjectStore.prototype.put = original; }
+    finally { IDBObjectStore.prototype.add = original; }
   });
   it('fails closed on malformed, extractable, and mismatched stored signing pairs without rotating them', async () => {
     await writeStoredSigning({ nope: true }); expect(await deviceSigningKeys()).toBeNull(); _resetDeviceSigningForTests();

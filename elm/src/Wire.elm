@@ -133,6 +133,7 @@ type StandardReplyKind
     = Event
     | Fail
     | Warn
+    | Note
 
 
 type alias StandardReply =
@@ -354,6 +355,9 @@ parseIrcMessage raw =
                 parseTags line
         in
         if not (withinUtf8ByteLimit (rawPrefixOf afterTags) maxIrcPrefixLength) then
+            emptyMessage
+
+        else if String.any (\c -> c == ',' || isWireBad c) (rawPrefixOf afterTags) then
             emptyMessage
 
         else
@@ -1433,10 +1437,10 @@ parseSaslMechanisms value =
         (String.split "," value)
 
 
-{-| Parse source-supported FAIL / WARN standard replies. Fail-closed on bounds. -}
+{-| Parse source-supported FAIL / WARN / NOTE standard replies. Fail-closed on bounds. -}
 parseStandardReply : IrcMessage -> Maybe StandardReply
 parseStandardReply msg =
-    if msg.command /= "FAIL" && msg.command /= "WARN" then
+    if msg.command /= "FAIL" && msg.command /= "WARN" && msg.command /= "NOTE" then
         Nothing
 
     else if List.isEmpty msg.params || List.length msg.params > maxStandardReplyParams then
@@ -1487,8 +1491,11 @@ parseStandardReply msg =
                         if msg.command == "FAIL" then
                             Fail
 
-                        else
+                        else if msg.command == "WARN" then
                             Warn
+
+                        else
+                            Note
                     , command = String.toUpper command
                     , code = String.toUpper code
                     , context = context

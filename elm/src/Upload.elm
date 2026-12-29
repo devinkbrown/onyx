@@ -402,15 +402,11 @@ sanitizeAttachmentUrl url =
                 Nothing
 
     else
-        -- No `://`: `new URL(trimmed, base)` still honors a bare
-        -- `scheme:` head, so only http(s) pass through verbatim.
+        -- No `://`: `new URL(trimmed, base)` still honors bare `scheme:` heads
+        -- (including `http:evil.com` without `//`), so reject every scheme here.
         case splitScheme trimmed of
-            Just scheme ->
-                if scheme == "http" || scheme == "https" then
-                    Just trimmed
-
-                else
-                    Nothing
+            Just _ ->
+                Nothing
 
             Nothing ->
                 Just trimmed
@@ -537,7 +533,7 @@ buildAttachmentMessage spec =
 
                 caption =
                     Maybe.map
-                        (\c -> String.left maxAttachmentCaption (dropFirstControl (String.trim c)))
+                        (\c -> String.left maxAttachmentCaption (String.filter (\ch -> Char.toCode ch >= 0x20 && Char.toCode ch /= 0x7F) (String.trim c)))
                         spec.caption
                         |> Maybe.andThen
                             (\c ->
@@ -1150,7 +1146,7 @@ splitHostPort authority =
                 if String.isEmpty tail then
                     Just ( "[" ++ inner ++ "]", "" )
 
-                else if String.startsWith ":" tail && allDigits (String.dropLeft 1 tail) && not (String.isEmpty (String.dropLeft 1 tail)) then
+                else if String.startsWith ":" tail && validPortNumber (String.dropLeft 1 tail) then
                     Just ( "[" ++ inner ++ "]", tail )
 
                 else
@@ -1172,11 +1168,23 @@ splitHostPort authority =
                     host =
                         String.join ":" (List.take (List.length parts - 1) parts)
                 in
-                if String.contains ":" host || String.isEmpty portPart || not (allDigits portPart) then
+                if String.contains ":" host || not (validPortNumber portPart) then
                     Nothing
 
                 else
                     Just ( host, ":" ++ portPart )
+
+
+validPortNumber : String -> Bool
+validPortNumber value =
+    allDigits value
+        && (case String.toInt value of
+                Just n ->
+                    n >= 1 && n <= 65535
+
+                Nothing ->
+                    False
+           )
 
 
 allDigits : String -> Bool
@@ -1739,6 +1747,22 @@ isPrivateIPv6Value hextets =
                 -- NAT64 well-known prefix maps straight onto IPv4
                 embeddedV4 h6 h7
 
+            else if h0 == 0x64 && h1 == 0xFF9B && h2 == 1 then
+                -- NAT64 local-use prefix (64:ff9b:1::/48)
+                True
+
+            else if h0 == 0x2002 then
+                -- 6to4 embeds IPv4 in h1..h2 (2002::/16)
+                True
+
+            else if h0 == 0x0100 && h1 == 0 && h2 == 0 && h3 == 0 then
+                -- Discard-only prefix (100::/64)
+                True
+
+            else if Bitwise.and h0 0xFF00 == 0xFF00 then
+                -- Multicast (ff00::/8)
+                True
+
             else
                 Bitwise.and h0 0xFE00
                     == 0xFC00
@@ -2123,6 +2147,7 @@ isSameOriginHttpUrl origin url =
         case ( parseAbsoluteUrl origin, parseAbsoluteUrl url ) of
             ( Just o, Just u ) ->
                 (u.scheme == "http" || u.scheme == "https")
+                    && u.scheme == o.scheme
                     && u.authority == o.authority
 
             _ ->

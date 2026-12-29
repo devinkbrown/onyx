@@ -16,6 +16,7 @@ import Html.Lazy as Lazy
 import Html.Attributes exposing (attribute, class, classList, controls, datetime, disabled, for, href, id, placeholder, preload, rel, src, style, tabindex, target, type_, value)
 import Html.Events exposing (on, onClick, onInput, onSubmit)
 import Ircx
+import MessageFormat
 import MessageWindow
 import Nav
 import Json.Decode as Decode
@@ -501,6 +502,7 @@ threadPanelDialog model =
                                                     False
                                         )
                                         channel.messages
+                                        |> List.reverse
 
                                 Nothing ->
                                     []
@@ -923,7 +925,7 @@ forumCard model channel counts summary =
                 Just message ->
                     span [ class "shell-topic-card-preview" ]
                         [ span [ class "shell-topic-card-author" ] [ text message.from ]
-                        , span [] [ text (clippedTopicPreview (Maybe.withDefault message.body message.plaintext)) ]
+                        , span [] [ text (clippedTopicPreview (App.displayBody message)) ]
                         ]
             ]
         , button
@@ -1441,7 +1443,7 @@ messageRow model target searchId prev replies m =
             Maybe.withDefault False (Maybe.map (\previous -> isContinuation previous m) prev)
 
         fromSelf =
-            m.from == model.ourNick
+            App.ircCaseKey model m.from == App.ircCaseKey model model.ourNick
 
         menuOffer =
             menuMsgid model target m
@@ -1463,14 +1465,14 @@ messageRow model target searchId prev replies m =
         hasThread =
             Maybe.withDefault False (Maybe.map (\msgid -> Dict.member msgid replies) m.msgid)
 
+        hasTranslation =
+            Maybe.withDefault False (Maybe.map (\msgid -> Dict.member msgid model.translations) m.msgid)
+
         display =
             App.displayBody m
     in
-    -- Keep the keyed row a lazy node even when it gains an open menu,
-    -- search highlight, or other model-dependent presentation. Elm then
-    -- diffs the same article element and preserves its focus and anchors.
     if m.pending || m.outboxId /= Nothing || m.edited || deliveryUnknown || searchCurrent
-        || menuOpen || hasThread || not (List.isEmpty m.reactions)
+        || menuOpen || hasThread || hasTranslation || not (List.isEmpty m.reactions)
         || String.contains "[file" display || String.contains "://" display then
         let
             uncertainDelivery =
@@ -1488,9 +1490,10 @@ messageRow model target searchId prev replies m =
             , searchCurrent = searchCurrent
             , deliveryUnknown = deliveryUnknown
             , uncertainDelivery = uncertainDelivery
-            , body = messageBody model m display
+            , body = messageBody model target m display
             , notes = messageNotes model m deliveryUnknown uncertainDelivery
             , boosts = boostBar model target m
+            , translation = inlineTranslation model target m
             , thread = threadIndicator target replies m
             }
 
@@ -1516,9 +1519,10 @@ settledMessageRow target zone clock continuation fromSelf offerMenu m =
         , searchCurrent = False
         , deliveryUnknown = False
         , uncertainDelivery = False
-        , body = messageCaption m presented.caption
+        , body = messageCaption target m presented.caption
         , notes = text ""
         , boosts = text ""
+        , translation = text ""
         , thread = text ""
         }
 
@@ -1538,6 +1542,7 @@ type alias RowView =
     , body : List (Html Msg)
     , notes : Html Msg
     , boosts : Html Msg
+    , translation : Html Msg
     , thread : Html Msg
     }
 
@@ -1666,8 +1671,81 @@ renderMessageRow view =
             , span [ class "onyx-body" ] view.body
             , view.notes
             , view.boosts
+            , view.translation
             , view.thread
             ]
+
+
+inlineTranslation : Model -> String -> App.ChatMessage -> Html Msg
+inlineTranslation model target m =
+    case m.msgid |> Maybe.andThen (\id -> Dict.get id model.translations |> Maybe.map (\entry -> ( id, entry ))) of
+        Nothing ->
+            text ""
+
+        Just ( msgid, entry ) ->
+            div
+                [ class "onyx-inline-translation"
+                , attribute "role" "status"
+                , attribute "aria-live" "polite"
+                , attribute "aria-label" ("On-device translation for message from " ++ m.from)
+                ]
+                [ div [ class "onyx-inline-translation-head" ]
+                    [ span [] [ text (Translate.languageLabel entry.lang) ] ]
+                , p [ class "onyx-inline-translation-text" ]
+                    [ text
+                        (case entry.status of
+                            App.TranslationPending ->
+                                "Translating on this device…"
+
+                            App.TranslationDone ->
+                                entry.text
+
+                            App.TranslationBusy ->
+                                "On-device translation is busy. Retry in a moment."
+
+                            App.TranslationFailed ->
+                                "On-device translation failed. Retry when the local model is ready."
+                        )
+                    ]
+                , div [ class "onyx-inline-translation-actions" ]
+                    (List.filterMap identity
+                        [ if entry.status == App.TranslationBusy || entry.status == App.TranslationFailed then
+                            Just
+                                (button
+                                    [ type_ "button"
+                                    , onClick (App.MessageTranslate { target = target, msgid = msgid })
+                                    ]
+                                    [ text "Retry" ]
+                                )
+
+                          else
+                            Nothing
+                        , if entry.status == App.TranslationDone then
+                            Just
+                                (button
+                                    [ type_ "button"
+                                    , disabled (entry.copy == App.TranslationCopyPending)
+                                    , onClick (App.MessageTranslationCopy { msgid = msgid })
+                                    ]
+                                    [ text "Copy translation" ]
+                                )
+
+                          else
+                            Nothing
+                        , if entry.status /= App.TranslationPending then
+                            Just
+                                (button
+                                    [ type_ "button"
+                                    , onClick (App.MessageTranslationDismiss { msgid = msgid })
+                                    ]
+                                    [ text "Dismiss" ]
+                                )
+
+                          else
+                            Nothing
+                        ]
+                    )
+                ]
 
 
 messageNotes : Model -> App.ChatMessage -> Bool -> Bool -> Html Msg
@@ -1943,7 +2021,7 @@ messageMenuPanel model target m =
                     more =
                         List.filterMap identity
                             [ if caps.canQuote then
-                                Just (menuItem ("Quote " ++ actionTarget ++ " in composer") "Quote" (App.MessageQuote { target = target, from = m.from, body = m.body }))
+                                Just (menuItem ("Quote " ++ actionTarget ++ " in composer") "Quote" (App.MessageQuote { target = target, from = m.from, body = App.displayBody m }))
 
                               else
                                 Nothing
@@ -2189,13 +2267,7 @@ translationBlocks model open m msgid actionTarget =
                                         [ type_ "button"
                                         , class "onyx-msg-menu-translation-action"
                                         , attribute "aria-label" ("Copy translated text for " ++ actionTarget)
-                                        , attribute "disabled"
-                                            (if entry.copy == App.TranslationCopyPending then
-                                                "true"
-
-                                             else
-                                                "false"
-                                            )
+                                        , Html.Attributes.disabled (entry.copy == App.TranslationCopyPending)
                                         , onClick (App.MessageTranslationCopy { msgid = msgid })
                                         ]
                                         [ text "Copy translation" ]
@@ -2532,40 +2604,142 @@ passes, everything else renders a `FileChip` link with
 `target=_blank`, so no `javascript:` href can reach the DOM),
 plus one inline-media unfurl per direct image/video/audio URL,
 plus the first-link OG preview card when fetched. -}
-messageBody : Model -> App.ChatMessage -> String -> List (Html Msg)
-messageBody model m display =
+messageBody : Model -> String -> App.ChatMessage -> String -> List (Html Msg)
+messageBody model target m display =
     let
         presented =
             Upload.extractAttachmentPresentation display
     in
-    messageCaption m presented.caption
+    messageCaption target m presented.caption
         ++ List.map (attachmentCard model m) presented.attachments
         ++ mediaUnfurls model m presented
         ++ [ previewCard model m display ]
 
 
-messageCaption : App.ChatMessage -> String -> List (Html Msg)
-messageCaption m caption =
+messageCaption : String -> App.ChatMessage -> String -> List (Html Msg)
+messageCaption target m caption =
+    let
+        rendered =
+            renderFormattedCaption target caption
+    in
     case m.replyTo of
         Just ref ->
-            [ replyContext ref, text caption ]
+            replyContext target ref :: rendered
 
         Nothing ->
-            [ text caption ]
+            rendered
+
+
+renderFormattedCaption : String -> String -> List (Html Msg)
+renderFormattedCaption convTarget caption =
+    case MessageFormat.parse caption of
+        [] ->
+            [ text "" ]
+
+        [ MessageFormat.Paragraph [ MessageFormat.Plain s ] ] ->
+            [ text s ]
+
+        blocks ->
+            blocks
+                |> List.map (renderFormatBlock convTarget)
+                |> List.intersperse (Html.br [] [])
+
+
+renderFormatBlock : String -> MessageFormat.Block -> Html Msg
+renderFormatBlock convTarget block =
+    case block of
+        MessageFormat.Paragraph inlines ->
+            span [] (List.map (renderFormatInline convTarget) inlines)
+
+        MessageFormat.Quote inlines ->
+            span [ class "onyx-inline-quote" ] (List.map (renderFormatInline convTarget) inlines)
+
+        MessageFormat.CodeBlock { lang, code } ->
+            div [ class "onyx-code-block" ]
+                [ div [ class "onyx-code-head" ]
+                    [ span [ class "onyx-code-lang" ] [ text (Maybe.withDefault "code" lang) ]
+                    , button
+                        [ type_ "button"
+                        , class "onyx-code-copy"
+                        , attribute "aria-label" "Copy code block"
+                        , onClick (App.MessageCodeCopy code)
+                        ]
+                        [ text "Copy" ]
+                    ]
+                , Html.pre [] [ Html.code [] [ text code ] ]
+                ]
+
+
+renderFormatInline : String -> MessageFormat.Inline -> Html Msg
+renderFormatInline convTarget inline =
+    case inline of
+        MessageFormat.Plain s ->
+            text s
+
+        MessageFormat.Bold s ->
+            strong [] [ text s ]
+
+        MessageFormat.Italic s ->
+            Html.em [] [ text s ]
+
+        MessageFormat.Strike s ->
+            Html.s [] [ text s ]
+
+        MessageFormat.Code s ->
+            Html.code [ class "onyx-inline-code" ] [ text s ]
+
+        MessageFormat.Link { url, label } ->
+            a
+                [ href url
+                , target "_blank"
+                , rel "noopener noreferrer"
+                , class "onyx-inline-link"
+                ]
+                [ text label ]
+
+        MessageFormat.Mention nick ->
+            button
+                [ type_ "button"
+                , class "onyx-inline-mention"
+                , attribute "aria-label" ("Open profile for " ++ nick)
+                , onClick (App.UserProfileOpened { nick = nick, channel = convTarget })
+                ]
+                [ text ("@" ++ nick) ]
+
+        MessageFormat.RoomRef room ->
+            button
+                [ type_ "button"
+                , class "onyx-inline-room"
+                , attribute "aria-label" ("Open room " ++ room)
+                , onClick (App.ChannelSelect room)
+                ]
+                [ text room ]
 
 
 {-| Reply context line (mirrors the oracle `shell-msg-reply` block:
 sender plus the sanitized preview clipped to 80 chars). -}
-replyContext : App.ReplyRef -> Html Msg
-replyContext ref =
+replyContext : String -> App.ReplyRef -> Html Msg
+replyContext target ref =
     if String.isEmpty (String.trim ref.from) then
         -- The parent is not in this buffer (gone, or never loaded):
         -- say so instead of rendering a blank quote.
         div [ class "shell-msg-reply shell-msg-reply--missing", attribute "aria-label" "Reply to an unavailable message" ]
             [ span [] [ text "Original message unavailable" ] ]
 
-    else
+    else if String.isEmpty (String.trim ref.id) then
         div [ class "shell-msg-reply", attribute "aria-label" ("Replying to " ++ ref.from) ]
+            [ span [ class "shell-msg-reply-from" ] [ text ref.from ]
+            , span [] [ text (clippedReplyPreview ref.text) ]
+            ]
+
+    else
+        button
+            [ type_ "button"
+            , class "shell-msg-reply shell-msg-reply--jump"
+            , attribute "aria-label" ("Replying to " ++ ref.from)
+            , attribute "title" ("Jump to message from " ++ ref.from)
+            , onClick (App.ReplyJump { target = target, msgid = ref.id })
+            ]
             [ span [ class "shell-msg-reply-from" ] [ text ref.from ]
             , span [] [ text (clippedReplyPreview ref.text) ]
             ]

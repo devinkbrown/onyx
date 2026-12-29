@@ -228,11 +228,14 @@ export function createBrowserPlatform(input: {
     document.addEventListener('compositionstart', compositionStart, true);
     document.addEventListener('compositionend', compositionEnd, true);
   }
+  const normalizeNavPath = (pathname: string): string =>
+    pathname === '/' || pathname.endsWith('/') ? pathname : `${pathname}/`;
   const clientPathOkay = (): boolean => {
     try {
       const here = new URL(window.location.href);
-      return here.origin === input.applicationOrigin && input.allowedPaths.includes(here.pathname)
-        && !!navigator.serviceWorker?.controller;
+      return here.origin === input.applicationOrigin
+        && (input.allowedPaths.includes(here.pathname) || input.allowedPaths.includes(normalizeNavPath(here.pathname)))
+        && !!input.serviceWorker?.controller;
     } catch { return false; }
   };
   const claimNotificationRoute = async (context: RequestContext): Promise<PendingNotificationRoute | null> => {

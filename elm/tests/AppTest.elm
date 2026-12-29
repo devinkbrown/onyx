@@ -12,6 +12,7 @@ import Attribution
 import Base64Url
 import Cadence
 import Char
+import ConnectGate
 import Dict
 import DmCipher
 import Expect
@@ -35,6 +36,7 @@ import Isupport
 import Prefs exposing (ExperienceMode(..), ReactionDensity(..))
 import RoomMedia exposing (RoomMediaFilter(..))
 import RoomPolicy
+import Route
 import Moderation
 import Multiline
 import Session
@@ -44,6 +46,7 @@ import Set
 import Test exposing (Test, describe, test)
 import Time
 import TopicRead
+import Url
 import Wire exposing (SaslMechanism(..))
 import VaultSeenIds
 
@@ -20362,7 +20365,7 @@ suite =
                             Tuple.first (feed acc line)
 
                         rooms =
-                            blank
+                            { blank | caps = [ "no-implicit-names" ] }
                                 |> (\m -> step m ":me!u@h JOIN #c")
                                 |> (\m -> step m ":me!u@h JOIN #d")
                                 -- Age past the fixture JOINs' own burst
@@ -26333,7 +26336,7 @@ suite =
                             { blankRecoveryCodes | busy = True, error = Just "old" }
 
                         ( counted, _ ) =
-                            feed { blank | recoveryCodes = busy } ":irc.example NOTICE kai :RECOVERYCODES: 3 unused codes"
+                            feed { blank | ourNick = "kai", recoveryCodes = busy } ":irc.example NOTICE kai :RECOVERYCODES: 3 unused codes"
 
                         ( minted, _ ) =
                             feed counted ":irc.example NOTICE kai :RECOVERYCODES: generated 10 single-use codes — keep them safe"
@@ -26360,7 +26363,7 @@ suite =
                 \_ ->
                     let
                         ( first, _ ) =
-                            feed blank ":irc.example NOTICE kai :RECOVERYCODES: 1. ABCDE-FGHJK"
+                            feed { blank | ourNick = "kai" } ":irc.example NOTICE kai :RECOVERYCODES: 1. ABCDE-FGHJK"
 
                         ( second, _ ) =
                             feed first ":irc.example NOTICE kai :RECOVERYCODES: 2. KMNPQ-RSTVW"
@@ -26384,13 +26387,13 @@ suite =
                             { blankRecoveryCodes | remaining = Just 3, freshCodes = [ "A", "B" ] }
 
                         ( emptied, _ ) =
-                            feed { blank | recoveryCodes = stocked } ":irc.example NOTICE kai :RECOVERYCODES: all recovery codes cleared"
+                            feed { blank | ourNick = "kai", recoveryCodes = stocked } ":irc.example NOTICE kai :RECOVERYCODES: all recovery codes cleared"
 
                         ( logged, _ ) =
-                            feed { blank | recoveryCodes = stocked } ":irc.example NOTICE kai :RECOVERYCODES: login ok — one code used"
+                            feed { blank | ourNick = "kai", recoveryCodes = stocked } ":irc.example NOTICE kai :RECOVERYCODES: login ok — one code used"
 
                         ( noted, _ ) =
-                            feed blank ":irc.example NOTICE kai :RECOVERYCODES: something unexpected"
+                            feed { blank | ourNick = "kai" } ":irc.example NOTICE kai :RECOVERYCODES: something unexpected"
                     in
                     Expect.all
                         [ \_ -> Expect.equal (Just 0) emptied.recoveryCodes.remaining
@@ -26754,13 +26757,13 @@ suite =
                             { fields | account = Just "zoe" }
 
                         ( settled, _ ) =
-                            feed pending ":irc.example NOTICE me :account=kai flags=3 secure=on"
+                            feed pending ":irc.example NOTICE kai :account=kai flags=3 secure=on"
 
                         ( stray, _ ) =
-                            feed totpLive ":irc.example NOTICE me :account=kai flags=3"
+                            feed totpLive ":irc.example NOTICE kai :account=kai flags=3"
 
                         ( mismatch, _ ) =
-                            feed pending ":irc.example NOTICE me :account=zoe flags=3"
+                            feed pending ":irc.example NOTICE kai :account=zoe flags=3"
 
                         ( retired, _ ) =
                             feed pending ":irc.example BOGUS ACCOUNTINFO :account=kai flags=3"
@@ -29787,6 +29790,115 @@ suite =
                         , \_ -> Expect.equal Dict.empty bounded.pendingLabels
                         , \_ -> Expect.equal Labels.maxPendingLabeledSends (Dict.size bounded.uncertainLabels)
                         , \_ -> Expect.equal [] (List.filter (String.contains "PRIVMSG") (sendLines boundedOut))
+                        ]
+                        ()
+            ]
+        , describe "Waves 7-25 protocol and interaction invariants"
+            [ test "ExecuteSlashCommand dispatches slash command while preserving hidden composer draft" <|
+                \_ ->
+                    let
+                        joined =
+                            joinFirst { blank | ourNick = "me", composer = "draft in progress", activeChannel = Just "#c" } "me" "#c"
+
+                        ( next, out ) =
+                            update (ExecuteSlashCommand { target = Just "#c", command = "/mode #c +n" }) joined
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal "draft in progress" next.composer
+                        , \_ -> Expect.equal [ "MODE #c +n\r\n" ] (sendLines out)
+                        ]
+                        ()
+            , test "NOTE standard reply logs server notes and ignores user-spoofed and MEDIA notes" <|
+                \_ ->
+                    let
+                        ( noted, noteOut ) =
+                            feed blank ":irc.example NOTE REGISTER VERIFY_REQUIRED :check your email"
+
+                        ( spoofed, spoofOut ) =
+                            feed blank ":mallory!u@h NOTE REGISTER VERIFY_REQUIRED :spoof"
+
+                        ( mediaPrivate, mediaOut ) =
+                            feed blank ":irc.example NOTE MEDIA RECORD #c :private"
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just "check your email") (List.head noted.serviceLog)
+                        , \_ -> Expect.equal [] noteOut
+                        , \_ -> Expect.equal [] spoofed.serviceLog
+                        , \_ -> Expect.equal [] spoofOut
+                        , \_ -> Expect.equal [] mediaPrivate.serviceLog
+                        , \_ -> Expect.equal [] mediaOut
+                        ]
+                        ()
+            , test "ReplyJump focuses an existing message and ignores unknown IDs" <|
+                \_ ->
+                    let
+                        joined =
+                            joinFirst { blank | ourNick = "me" } "me" "#c"
+
+                        ( withRow, _ ) =
+                            feed joined "@msgid=m-reply-1 :bob!u@h PRIVMSG #c :hello"
+
+                        ( jumped, jumpOut ) =
+                            update (ReplyJump { target = "#c", msgid = "m-reply-1" }) withRow
+
+                        ( missed, missOut ) =
+                            update (ReplyJump { target = "#c", msgid = "missing-id" }) withRow
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal (Just "m-reply-1") jumped.historyLanding
+                        , \_ -> Expect.equal [] jumpOut
+                        , \_ -> Expect.equal withRow.historyLanding missed.historyLanding
+                        , \_ -> Expect.equal [] missOut
+                        ]
+                        ()
+            , test "UrlChanged parses deep-link query params and arms sign-in gate" <|
+                \_ ->
+                    let
+                        url : Url.Url
+                        url =
+                            { protocol = Url.Https
+                            , host = "eshmaki.me"
+                            , port_ = Nothing
+                            , path = "/app/"
+                            , query = Just "join=%23lobby&at=1700000000000&signin=1"
+                            , fragment = Nothing
+                            }
+
+                        ( next, _ ) =
+                            update (UrlChanged url) { blank | accountName = Nothing }
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal Route.App next.route
+                        , \_ -> Expect.equal (Just "#lobby") next.pendingDeepLinkJoin
+                        , \_ -> Expect.equal (Just "1700000000000") next.pendingDeepLinkAt
+                        , \_ -> Expect.equal (Just ConnectGate.SignIn) (Maybe.map .mode next.connectGate)
+                        ]
+                        ()
+            , test "SCRAM 903 defers authentication until SaslScramVerified confirms server-final proof" <|
+                \_ ->
+                    let
+                        pendingScram =
+                            { blank
+                                | sasl = SaslPending Wire.ScramSha256
+                                , saslScramVerified = False
+                                , saslAwaitingServerVerify = False
+                            }
+
+                        ( awaiting, awaitOut ) =
+                            feed pendingScram ":irc.example 903 alice :SASL authentication successful"
+
+                        ( verified, verifyOut ) =
+                            update (SaslScramVerified { mech = "SCRAM-SHA-256" }) awaiting
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal True awaiting.saslAwaitingServerVerify
+                        , \_ -> Expect.equal False awaiting.saslAuthenticated
+                        , \_ -> Expect.equal (SaslPending Wire.ScramSha256) awaiting.sasl
+                        , \_ -> Expect.equal [] awaitOut
+                        , \_ -> Expect.equal SaslIdle verified.sasl
+                        , \_ -> Expect.equal True verified.saslAuthenticated
+                        , \_ -> Expect.equal False verified.saslAwaitingServerVerify
+                        , \_ -> Expect.equal True (List.member SaslTimerCleared verifyOut)
                         ]
                         ()
             ]

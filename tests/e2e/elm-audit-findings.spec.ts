@@ -46,13 +46,13 @@ test('P0-2 server notices are not filed as a direct message with yourself', asyn
   // Server notices live somewhere calm (a server/system conversation or the inbox "Other" filter), not as mentions.
   await page.getByTestId('inbox-bell').click();
   await page.getByRole('button', { name: /Needs you/ }).click();
-  await expect(page.getByRole('dialog', { name: 'Notification inbox' }).getByText(/connecting from|CHACHA20|mesh: 2 nodes/)).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Inbox' }).getByText(/connecting from|CHACHA20|mesh: 2 nodes/)).toHaveCount(0);
 });
 
 test('P0-3 inbox rows read as sentences with separate kind, context and text, and protocol errors are not notifications', async ({ page }) => {
   await openRoot(page);
   await page.getByTestId('inbox-bell').click();
-  const inbox = page.getByRole('dialog', { name: 'Notification inbox' });
+  const inbox = page.getByRole('dialog', { name: 'Inbox' });
   await expect(inbox).toBeVisible();
   await expect.soft(inbox, 'inbox dialog is modal').toHaveAttribute('aria-modal', 'true');
   const row = inbox.getByTestId('inbox-row').filter({ hasText: /call later/ }).first();
@@ -588,7 +588,7 @@ test('P1-11 every sheet is a modal dialog: aria-modal, Escape closes, focus retu
   await boot(page);
   await waitLive(page);
   const cases: Array<{ id: string; open: () => Promise<void>; opener: () => import('@playwright/test').Locator; name: RegExp | string }> = [
-    { id: 'inbox', open: async () => { await page.getByTestId('inbox-bell').focus(); await page.keyboard.press('Enter'); }, opener: () => page.getByTestId('inbox-bell'), name: 'Notification inbox' },
+    { id: 'inbox', open: async () => { await page.getByTestId('inbox-bell').focus(); await page.keyboard.press('Enter'); }, opener: () => page.getByTestId('inbox-bell'), name: 'Inbox' },
     { id: 'browse', open: async () => { const b = page.getByRole('button', { name: 'Browse rooms', exact: true }).first(); await b.focus(); await page.keyboard.press('Enter'); }, opener: () => page.getByRole('button', { name: 'Browse rooms', exact: true }).first(), name: 'Browse rooms' },
     { id: 'start', open: async () => { const b = page.getByRole('button', { name: 'Start a room', exact: true }).first(); await b.focus(); await page.keyboard.press('Enter'); }, opener: () => page.getByRole('button', { name: 'Start a room', exact: true }).first(), name: 'Start a room' },
   ];
@@ -699,7 +699,7 @@ test('P1-20 nav You button does not reference a missing dialog id while closed',
 test('P1-21 opening a mention from the inbox lands focus on that message', async ({ page }) => {
   await openRoot(page);
   await page.getByTestId('inbox-bell').click();
-  const inbox = page.getByRole('dialog', { name: 'Notification inbox' });
+  const inbox = page.getByRole('dialog', { name: 'Inbox' });
   const row = inbox.getByRole('button', { name: /Open notification from trev in #root/ }).first();
   await expect(row).toBeVisible();
   await row.click();

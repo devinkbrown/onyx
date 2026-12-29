@@ -603,9 +603,9 @@ protocolDisclosure model channel =
                     |> List.filter (\c -> c /= '+')
                     |> Set.fromList
             , privacyCapActive = List.member "onyx/privacy" model.caps
-            , onToggleFlag = \flag enable -> App.ComposerInput ("/mode " ++ channel ++ (if enable then " +" else " -") ++ String.fromChar flag)
-            , onQueryList = \mode -> App.ComposerInput ("/mode " ++ channel ++ " " ++ mode)
-            , onCompose = App.ComposerInput
+            , onToggleFlag = \flag enable -> App.ExecuteSlashCommand { target = Just channel, command = "/mode " ++ channel ++ (if enable then " +" else " -") ++ String.fromChar flag }
+            , onQueryList = \mode -> App.ExecuteSlashCommand { target = Just channel, command = "/mode " ++ channel ++ " " ++ mode }
+            , onCompose = \cmd -> if String.endsWith " " cmd || cmd == "/rename #" then App.ComposerInput cmd else App.ExecuteSlashCommand { target = Just channel, command = cmd }
             }
         , p [] [ text "This is a read-only view of the room’s last known mode state. Changes above wait for a server reply before the interface updates." ]
         , Html.code []
@@ -692,4 +692,3 @@ deskCandidates model channel =
                 |> List.map .nick
                 |> List.filter (\nick -> String.trim nick /= "" && String.toLower nick /= String.toLower model.ourNick)
                 |> List.sort
-                |> List.take 12

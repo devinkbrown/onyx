@@ -81,6 +81,7 @@ landing model =
                     , p [ class "community-lede" ] [ text Community.mainRoomDescription ]
                     , div [ class "site-cta community-actions" ]
                         [ a [ class "site-cta-primary", href (Community.inviteHref Community.mainRoom) ] [ text "Join as a guest" ]
+                        , a [ class "site-cta-secondary", href "/app/" ] [ text "Open Onyx" ]
                         , a [ class "site-cta-secondary", href "/community/" ] [ text "Explore rooms" ]
                         ]
                     ]
@@ -89,8 +90,51 @@ landing model =
                     , Html.figcaption [] [ text "Example conversation" ]
                     ]
                 ]
+            , section [ class "site-section site-pillars", attribute "aria-labelledby" "pillars-heading" ]
+                [ h2 [ id "pillars-heading", class "site-sheet-h2" ] [ text "Built for communities that stay" ]
+                , div [ class "site-pillar-grid" ]
+                    [ pillarCard "Rooms without noise" "Public and private rooms over IRCv3 and IRCX, with topics, replies, reactions, pins, and moderation."
+                    , pillarCard "Private direct messages" "End-to-end encrypted DMs and rooms seal on your device and fail closed when keys do not match."
+                    , pillarCard "Voice and video calls" "Opt-in Cadence calls inside any room or DM — you choose when to join, mute, share, or leave."
+                    , pillarCard "Local-first history" "Recent messages and search stay on this device in an encrypted owner-scoped store."
+                    , pillarCard "No ads, no tracking" "Open-source AGPL-3.0+ client and pure Zig server. No telemetry, no behavioral profiles."
+                    , pillarCard "Open network protocol" "Modern TLS 1.3 and WSS transport. Check live reachability on Status or inspect the spec sheet."
+                    ]
+                ]
+            , section [ class "site-section site-pq-band", attribute "aria-labelledby" "pq-heading" ]
+                [ h2 [ id "pq-heading", class "site-sheet-h2" ] [ text "Backed by Onyx Server 0.13.0" ]
+                , p [ class "site-sheet-p" ] [ text "Server-to-server Mooring links use post-quantum encryption, typed Event Spine observability, and Helix restart preservation — while browsers stay simple, fast, and installable." ]
+                , div [ class "site-cta" ]
+                    [ a [ class "site-cta-secondary", href "/reference/" ] [ text "Read technical reference" ]
+                    , a [ class "site-cta-secondary", href "/status/" ] [ text "Check network status" ]
+                    , a [ class "site-cta-secondary", href "/stats/" ] [ text "View live room stats" ]
+                    ]
+                ]
+            , section [ class "site-section site-faq", attribute "aria-labelledby" "faq-heading" ]
+                [ h2 [ id "faq-heading", class "site-sheet-h2" ] [ text "Common questions" ]
+                , Html.details []
+                    [ Html.summary [] [ text "Do I need an account to try Onyx?" ]
+                    , p [] [ text "No. You can join public rooms such as #root as a guest right in your browser, and claim an account later if you want." ]
+                    ]
+                , Html.details []
+                    [ Html.summary [] [ text "Is Onyx free and open source?" ]
+                    , p [] [ text "Yes. Both the Elm web client and Onyx Server are AGPL-3.0+ with no ads." ]
+                    ]
+                , Html.details []
+                    [ Html.summary [] [ text "Can I install it as an app?" ]
+                    , p [] [ text "Yes. Onyx works as an installable Progressive Web App in supporting browsers, with optional desktop packages on Download." ]
+                    ]
+                ]
             ]
         , PublicFrame.footer "/" "Explore Onyx"
+        ]
+
+
+pillarCard : String -> String -> Html msg
+pillarCard title copy =
+    div [ class "site-pillar-card" ]
+        [ h3 [] [ text title ]
+        , p [] [ text copy ]
         ]
 
 
@@ -121,8 +165,8 @@ specHeader : Html Msg
 specHeader =
     section [ class "site-sheet-head", attribute "aria-labelledby" "spec-heading" ]
         [ div [ class "site-sheet-head-row" ]
-            [ span [ class "site-sheet-eyebrow" ] [ text "ONYX — IRC CLIENT FOR ONYX SERVER 0.12.0" ]
-            , span [ class "site-sheet-doc" ] [ text "SPEC SHEET · COLLOQUIAL BUILD / TECHNICAL REFERENCE" ]
+            [ span [ class "site-sheet-eyebrow" ] [ text "ONYX — IRC CLIENT FOR ONYX SERVER 0.13.0" ]
+            , span [ class "site-sheet-doc" ] [ text "SPEC SHEET · POST-QUANTUM BUILD / TECHNICAL REFERENCE" ]
             ]
         , h1 [ id "spec-heading", class "site-sheet-title" ]
             [ text "Onyx"
@@ -135,7 +179,7 @@ specHeader =
             ]
         , div [ class "site-cta site-sheet-cta" ]
             [ a [ class "site-cta-primary", href "/app/" ] [ text "Open Onyx" ]
-            , a [ class "site-cta-secondary", href "/invite?join=%23root" ] [ text "Public room #root" ]
+            , a [ class "site-cta-secondary", href "/invite/?join=%23root" ] [ text "Public room #root" ]
             , a [ class "site-cta-link", href sourceUrl ] [ text "Source" ]
             , a [ class "site-cta-link", href serverUrl ] [ text "Onyx Server" ]
             ]
@@ -152,7 +196,7 @@ identityStrip =
         [ ul [ class "site-sheet-strip-list" ]
             [ li [ class "site-sheet-stat" ] [ span [ class "site-sheet-stat-k" ] [ text "NETWORK" ], span [ class "site-sheet-stat-v" ] [ text "Onyx" ], span [ class "site-sheet-stat-d" ] [ text "wire NETWORK name" ] ]
             , li [ class "site-sheet-stat" ] [ span [ class "site-sheet-stat-k" ] [ text "TRANSPORT" ], span [ class "site-sheet-stat-v" ] [ text "wss :8080" ], span [ class "site-sheet-stat-d" ] [ text "TLS 1.3 · UTF8ONLY" ] ]
-            , li [ class "site-sheet-stat" ] [ span [ class "site-sheet-stat-k" ] [ text "ENGINE" ], span [ class "site-sheet-stat-v" ] [ text "onyx-server 0.12.0" ], span [ class "site-sheet-stat-d" ] [ text "pure Zig · no C interop" ] ]
+            , li [ class "site-sheet-stat" ] [ span [ class "site-sheet-stat-k" ] [ text "ENGINE" ], span [ class "site-sheet-stat-v" ] [ text "onyx-server 0.13.0" ], span [ class "site-sheet-stat-d" ] [ text "pure Zig · PQ Mooring" ] ]
             , li [ class "site-sheet-stat" ] [ span [ class "site-sheet-stat-k" ] [ text "LICENSE" ], span [ class "site-sheet-stat-v" ] [ text "AGPL-3.0+" ], span [ class "site-sheet-stat-d" ] [ text "client + server" ] ]
             ]
         ]
@@ -163,23 +207,23 @@ surfaceIndex =
     section [ class "site-sheet-index", attribute "aria-labelledby" "index-heading" ]
         [ h2 [ id "index-heading", class "site-sheet-h2" ] [ text "Index" ]
         , ol [ class "site-sheet-index-list" ]
-            [ li [] [ a [ href "#s-transport" ] [ text "Transport & registration" ] ]
-            , li [] [ a [ href "#s-commands" ] [ text "179 commands" ] ]
-            , li [] [ a [ href "#s-caps" ] [ text "47 capabilities" ] ]
-            , li [] [ a [ href "#s-modes" ] [ text "Modes" ] ]
-            , li [] [ a [ href "#s-mesh" ] [ text "Mesh & event spine" ] ]
-            , li [] [ a [ href "#s-media" ] [ text "Media" ] ]
-            , li [] [ a [ href "#s-shots" ] [ text "The app" ] ]
-            , li [] [ a [ href "#s-wire" ] [ text "Wire sample" ] ]
+            [ li [] [ a [ href "#s-transport", attribute "target" "_self" ] [ text "Transport & registration" ] ]
+            , li [] [ a [ href "#s-commands", attribute "target" "_self" ] [ text "179 commands" ] ]
+            , li [] [ a [ href "#s-caps", attribute "target" "_self" ] [ text "47 capabilities" ] ]
+            , li [] [ a [ href "#s-modes", attribute "target" "_self" ] [ text "Modes" ] ]
+            , li [] [ a [ href "#s-mesh", attribute "target" "_self" ] [ text "Mesh & event spine" ] ]
+            , li [] [ a [ href "#s-media", attribute "target" "_self" ] [ text "Media" ] ]
+            , li [] [ a [ href "#s-shots", attribute "target" "_self" ] [ text "The app" ] ]
+            , li [] [ a [ href "#s-wire", attribute "target" "_self" ] [ text "Wire sample" ] ]
             ]
         ]
 
 
 transportSection : Html Msg
 transportSection =
-    section [ id "s-transport", class "site-sheet-section", attribute "aria-labelledby" "transport-heading" ]
+    section [ id "s-transport", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "transport-heading" ]
         [ h2 [ id "transport-heading", class "site-sheet-h2" ] [ text "1 — Transport & registration" ]
-        , p [ class "site-sheet-p" ] [ text "Onyx Server is modern-only: no STARTTLS, no WEBIRC, no identd, no DCC proxy, no OPER, no NickServ pseudo-clients. Services are server commands." ]
+        , p [ class "site-sheet-p" ] [ text "Onyx Server is modern-only: no STARTTLS, no WEBIRC, no identd, no DCC proxy, no NickServ pseudo-clients. Services are server commands, and operator access is scoped under oper.security (OPER, GRANT, REVOKE, AUDIT)." ]
         , table [ class "site-sheet-table" ]
             [ thead [] [ tr [] [ th [] [ text "Port" ], th [] [ text "Transport" ], th [] [ text "Use" ], th [] [ text "Client" ] ] ]
             , tbody []
@@ -206,7 +250,7 @@ transportSection =
 
 commandSection : Html Msg
 commandSection =
-    section [ id "s-commands", class "site-sheet-section", attribute "aria-labelledby" "commands-heading" ]
+    section [ id "s-commands", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "commands-heading" ]
         [ h2 [ id "commands-heading", class "site-sheet-h2" ] [ text "2 — 179 command spellings" ]
         , p [ class "site-sheet-p" ] [ text "174 registry names (incl. MODLIST) + 5 lower-connection (PASS/USER/CAP/AUTHENTICATE/PING). Each family covers a task surface; COMMANDS <name> reports the effective surface for the caller." ]
         , table [ class "site-sheet-table" ]
@@ -227,7 +271,7 @@ commandSection =
 
 capSection : Html Msg
 capSection =
-    section [ id "s-caps", class "site-sheet-section", attribute "aria-labelledby" "caps-heading" ]
+    section [ id "s-caps", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "caps-heading" ]
         [ h2 [ id "caps-heading", class "site-sheet-h2" ] [ text "3 — 47 capabilities" ]
         , p [ class "site-sheet-p" ] [ text "live_cap_metadata.zig declares 47 names over 46 CapIds (two no-implicit-names spellings share one ID). SASL and STS depend on runtime policy." ]
         , table [ class "site-sheet-table" ]
@@ -251,7 +295,7 @@ capSection =
 
 modeSection : Html Msg
 modeSection =
-    section [ id "s-modes", class "site-sheet-section", attribute "aria-labelledby" "modes-heading" ]
+    section [ id "s-modes", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "modes-heading" ]
         [ h2 [ id "modes-heading", class "site-sheet-h2" ] [ text "4 — Modes" ]
         , div [ class "site-sheet-two" ]
             [ div [ class "site-sheet-box" ]
@@ -283,7 +327,7 @@ modeSection =
 
 meshSection : Html Msg
 meshSection =
-    section [ id "s-mesh", class "site-sheet-section", attribute "aria-labelledby" "mesh-heading" ]
+    section [ id "s-mesh", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "mesh-heading" ]
         [ h2 [ id "mesh-heading", class "site-sheet-h2" ] [ text "5 — Mesh & Event Spine" ]
         , p [ class "site-sheet-p" ] [ text "Undertow CRDT projection, Mooring PQ links, signed-origin events, retained replay authority. MESSAGE_V2: stable signed identity/time, transactional publication, Helix-preserved RAM custody." ]
         , table [ class "site-sheet-table" ]
@@ -309,7 +353,7 @@ meshSection =
 
 mediaSection : Html Msg
 mediaSection =
-    section [ id "s-media", class "site-sheet-section", attribute "aria-labelledby" "media-heading" ]
+    section [ id "s-media", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "media-heading" ]
         [ h2 [ id "media-heading", class "site-sheet-h2" ] [ text "6 — Media" ]
         , p [ class "site-sheet-p" ] [ text "MEDIA control, SFU planners and quality advisors. Native Cadence UDP, selected WebRTC, browser binary-WS relay. Client-held E2EE control, transcode-free native/WebRTC bridge." ]
         , div [ class "site-sheet-two" ]
@@ -327,7 +371,7 @@ mediaSection =
 
 appShotsSection : Html Msg
 appShotsSection =
-    section [ id "s-shots", class "site-sheet-section", attribute "aria-labelledby" "shots-heading" ]
+    section [ id "s-shots", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "shots-heading" ]
         [ h2 [ id "shots-heading", class "site-sheet-h2" ] [ text "7 — The app" ]
         , p [ class "site-sheet-p" ] [ text "The same client on a phone: room, encrypted DM, and inbox." ]
         , div [ class "site-sheet-shot-row" ]
@@ -340,7 +384,7 @@ appShotsSection =
 
 wireSection : Html Msg
 wireSection =
-    section [ id "s-wire", class "site-sheet-section", attribute "aria-labelledby" "wire-heading" ]
+    section [ id "s-wire", tabindex -1, class "site-sheet-section", attribute "aria-labelledby" "wire-heading" ]
         [ h2 [ id "wire-heading", class "site-sheet-h2" ] [ text "8 — Wire sample" ]
         , p [ class "site-sheet-p" ] [ text "One frame per WS message, no trailing CRLF. Client splits on /\\r?\\n/ only — never buffers across frames." ]
         , div [ class "site-sheet-wire" ]
@@ -362,9 +406,11 @@ closeSection =
     section [ class "site-sheet-close", attribute "aria-labelledby" "close-heading" ]
         [ div [ class "site-sheet-close-panel" ]
             [ div []
-                [ h2 [ id "close-heading", class "site-sheet-h2" ] [ text "Spec ends. Client starts at " ]
-                , a [ class "site-sheet-mono", href "/app/" ] [ text "/app" ]
-                , text "."
+                [ h2 [ id "close-heading", class "site-sheet-h2" ]
+                    [ text "Spec ends. Client starts at "
+                    , a [ class "site-sheet-mono", href "/app/" ] [ text "/app" ]
+                    , text "."
+                    ]
                 , p [ class "site-sheet-p" ] [ text "Open Onyx, pick a name (guest or account), join #root or make a room. History is kept on this device; E2EE requires both devices to support it." ]
                 ]
             , div [ class "site-sheet-close-actions" ]

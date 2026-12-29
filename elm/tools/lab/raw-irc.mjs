@@ -121,8 +121,8 @@ export class RawIrcClient {
 
   #setCommandClass(line) {
     const untagged = line.startsWith('@') ? line.slice(line.indexOf(' ') + 1) : line;
-    const [verb = '', sub = '', third = ''] = untagged.split(/\s+/u);
-    const command = verb.toUpperCase(); const arg = sub.toUpperCase(); const detail = third.toUpperCase();
+    const [verb = '', sub = ''] = untagged.split(/\s+/u);
+    const command = verb.toUpperCase(); const arg = sub.toUpperCase();
     let commandClass = null;
     if (command === 'CAP' && arg === 'LS') commandClass = 'CAP_LS';
     else if (command === 'CAP' && arg === 'REQ') commandClass = 'CAP_REQ';

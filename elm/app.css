@@ -28,8 +28,8 @@
   --onyx-info: #65adf5;
   --onyx-ok: #5fcf8a;
   --onyx-warn: #e8a33d;
-  --onyx-bad: #e5484d;
-  --onyx-bad-soft: rgba(229, 72, 77, 0.14);
+  --onyx-bad: #ff6b6f;
+  --onyx-bad-soft: rgba(255, 107, 111, 0.14);
   --onyx-focus: #e8a33d;
   --onyx-veil: rgba(0, 0, 0, 0.5);
   /* Identity-avatar swatch ground (ocean defaults from
@@ -70,13 +70,13 @@
   --onyx-text: #1a1a17;
   --onyx-dim: #5a5a53;
   --onyx-faint: #66665f;
-  --onyx-accent: #9a5f00;
-  --onyx-accent-hover: #7f4e00;
-  --onyx-accent-soft: rgba(154, 95, 0, 0.12);
+  --onyx-accent: #824f00;
+  --onyx-accent-hover: #693f00;
+  --onyx-accent-soft: rgba(130, 79, 0, 0.12);
   --onyx-accent-ink: #fffaf0;
-  --onyx-info: #0065b0;
-  --onyx-ok: #1f7a46;
-  --onyx-warn: #9a5f00;
+  --onyx-info: #005b9e;
+  --onyx-ok: #176137;
+  --onyx-warn: #824f00;
   --onyx-bad: #b3261e;
   --onyx-bad-soft: rgba(179, 38, 30, 0.1);
   --onyx-focus: #0065b0;
@@ -99,13 +99,13 @@
     --onyx-text: #1a1a17;
     --onyx-dim: #5a5a53;
     --onyx-faint: #66665f;
-    --onyx-accent: #9a5f00;
-    --onyx-accent-hover: #7f4e00;
-    --onyx-accent-soft: rgba(154, 95, 0, 0.12);
+    --onyx-accent: #824f00;
+    --onyx-accent-hover: #693f00;
+    --onyx-accent-soft: rgba(130, 79, 0, 0.12);
     --onyx-accent-ink: #fffaf0;
-    --onyx-info: #0065b0;
-    --onyx-ok: #1f7a46;
-    --onyx-warn: #9a5f00;
+    --onyx-info: #005b9e;
+    --onyx-ok: #176137;
+    --onyx-warn: #824f00;
     --onyx-bad: #b3261e;
     --onyx-bad-soft: rgba(179, 38, 30, 0.1);
     --onyx-focus: #0065b0;
@@ -1989,6 +1989,7 @@ html, body {
 .onyx-gate-skip { margin-top: 12px; font-size: 13px; color: var(--onyx-dim); line-height: 1.5; }
 .onyx-gate-skip p { margin: 4px 0 0; }
 .onyx-gate-link {
+  display: inline-flex; align-items: center;
   min-height: 44px; padding: 10px 0; font: inherit; font-weight: 650;
   color: var(--onyx-accent); background: none; border: 0; cursor: pointer;
   text-decoration: underline; text-underline-offset: 3px;
@@ -2580,7 +2581,7 @@ html, body {
 :root[data-font-scale="sm"] { --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13.5px; --fs-body: 14px; --fs-lg: 16px; }
 :root[data-font-scale="md"] { --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-body: 16px; --fs-lg: 18px; }
 :root[data-font-scale="lg"] { --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 16.5px; --fs-body: 18px; --fs-lg: 20px; }
-:root[data-font-scale] .onyx-shell .onyx-msg-text { font-size: var(--fs-body); }
+:root[data-font-scale] .onyx-shell .onyx-body { font-size: var(--fs-body); }
 
 :root[data-density="compact"] .onyx-shell .onyx-message { padding-block: 2px; }
 :root[data-density="compact"] .onyx-shell .onyx-avatar--sm { width: 1.65rem; height: 1.65rem; font-size: 0.65rem; }
@@ -2589,14 +2590,13 @@ html, body {
 :root[data-density="roomy"] .onyx-shell .onyx-avatar--sm { width: 2.25rem; height: 2.25rem; font-size: 0.78rem; }
 :root[data-density="roomy"] .onyx-shell .onyx-rail-conversation { min-height: 52px; padding-block: 8px; }
 
-:root[data-hide-events="1"] .onyx-shell .onyx-system { display: none; }
+:root[data-hide-events="true"] .onyx-shell .onyx-system { display: none; }
 
-:root[data-width="narrow"] .onyx-shell .onyx-transcript { max-width: 720px; margin-inline: auto; width: 100%; }
-:root[data-width="wide"] .onyx-shell .onyx-transcript { max-width: 1040px; margin-inline: auto; width: 100%; }
+:root[data-width="measured"] .onyx-shell .onyx-transcript { max-width: 820px; margin-inline: auto; width: 100%; }
 :root[data-width="full"] .onyx-shell .onyx-transcript { max-width: none; width: 100%; }
-:root[data-reader="1"] .onyx-shell .onyx-msg-text { max-width: 68ch; line-height: 1.65; }
+:root[data-reader="true"] .onyx-shell .onyx-body { max-width: 68ch; line-height: 1.65; }
 
-:root[data-reduce-motion="1"] *, :root[data-reduce-motion="1"] *::before, :root[data-reduce-motion="1"] *::after {
+:root[data-reduce-motion="true"] *, :root[data-reduce-motion="true"] *::before, :root[data-reduce-motion="true"] *::after {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
@@ -2609,13 +2609,13 @@ html, body {
   }
 }
 
-:root[data-high-contrast="1"] .onyx-shell,
-:root[data-high-contrast="1"] .ap {
+:root[data-high-contrast="true"] .onyx-shell,
+:root[data-high-contrast="true"] .ap {
   --onyx-line: var(--onyx-line-strong);
   --onyx-dim: var(--onyx-text);
   --onyx-faint: var(--onyx-text);
 }
-:root[data-high-contrast="1"] .onyx-shell :focus-visible { outline-width: 3px; }
+:root[data-high-contrast="true"] .onyx-shell :focus-visible { outline-width: 3px; }
 @media (prefers-contrast: more) {
   .onyx-shell, .ap {
     --onyx-line: var(--onyx-line-strong);
@@ -2625,7 +2625,7 @@ html, body {
   .onyx-shell :focus-visible { outline-width: 3px; }
 }
 
-:root[data-reduce-transparency="1"] .ap-background-host { background-image: none !important; }
+:root[data-reduce-transparency="true"] .ap-background-host { background-image: none !important; }
 .ap-background-host[data-background-id="deep-current"] { background-image: radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--onyx-info) 18%, transparent), transparent 60%); }
 .ap-background-host[data-background-id="caustics"] { background-image: radial-gradient(circle at 75% 15%, color-mix(in srgb, var(--onyx-accent) 16%, transparent), transparent 55%), radial-gradient(circle at 20% 80%, color-mix(in srgb, var(--onyx-info) 14%, transparent), transparent 55%); }
 .ap-background-host[data-background-id="bioluminescence"] { background-image: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--onyx-info) 22%, transparent), transparent 65%); }
@@ -2698,6 +2698,7 @@ html, body {
   background: var(--onyx-panel);
 }
 .onyx-call-remote-stage, .onyx-call-local-video {
+  position: relative;
   min-height: 160px;
   border-radius: var(--r-md);
   background: var(--onyx-bg);
@@ -2709,6 +2710,31 @@ html, body {
   color: var(--onyx-dim);
   font-size: var(--fs-sm);
 }
+.onyx-call-video-el {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.onyx-call-stage-hint {
+  position: absolute;
+  inset: auto 0 8px 0;
+  text-align: center;
+  pointer-events: none;
+  color: var(--onyx-dim);
+  font-size: var(--fs-xs);
+}
+.onyx-call-bar-actions { display: inline-flex; align-items: center; gap: 6px; }
+.onyx-call-bar-btn { min-height: 30px; padding: 0 10px; border: 1px solid var(--onyx-line); border-radius: var(--r-pill); background: var(--onyx-panel-2); color: var(--onyx-text); font-size: var(--fs-xs); cursor: pointer; }
+.onyx-call-bar-btn[aria-pressed="true"] { border-color: var(--onyx-accent); background: var(--onyx-accent-soft); color: var(--onyx-text); }
+.onyx-call-bar-leave { border-color: var(--onyx-bad); background: var(--onyx-bad-soft); color: var(--onyx-bad); }
+.onyx-connect-veil { position: fixed; inset: 0; }
+.onyx-connect-veil-bg { position: absolute; inset: 0; }
+.onyx-connect-dialog { position: relative; z-index: 1; }
+.onyx-connect-account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.onyx-gate-alt-actions { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); }
+.onyx-shell > .onyx-shell-bg { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+.onyx-shell > .onyx-shell-column { position: relative; z-index: 1; }
 .onyx-call-tile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -2740,7 +2766,7 @@ html, body {
   background: var(--onyx-panel);
 }
 .onyx-call-dock button { min-height: var(--hit); }
-.onyx-call-dock button[aria-pressed="true"] { border-color: var(--onyx-accent); background: var(--onyx-accent-soft); }
+.onyx-call-dock button[aria-pressed="true"] { border-color: var(--onyx-accent); background: var(--onyx-accent-soft); color: var(--onyx-text); }
 .onyx-call-dock .onyx-calls-leave { background: var(--onyx-bad-soft); border-color: var(--onyx-bad); color: var(--onyx-bad); }
 .onyx-call-react-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .onyx-call-diagnostics { border: 1px solid var(--onyx-line); border-radius: var(--r-md); background: var(--onyx-panel); padding: var(--sp-2) var(--sp-3); }
@@ -2795,7 +2821,10 @@ html, body {
   padding: max(12vh, env(safe-area-inset-top)) var(--sp-4) var(--sp-4);
   background: var(--onyx-veil);
 }
+.onyx-quickswitch-backdrop { position: absolute; inset: 0; }
 .onyx-quickswitch-panel {
+  position: relative;
+  z-index: 1;
   width: min(540px, 100%);
   max-height: 70dvh;
   display: flex;

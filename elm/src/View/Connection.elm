@@ -22,6 +22,12 @@ dialog model =
     else
         div [ class "onyx-connect-veil" ]
             [ div
+                [ class "onyx-connect-veil-bg"
+                , attribute "aria-hidden" "true"
+                , onClick ConnectionDialogClose
+                ]
+                []
+            , div
                 [ class "onyx-connect-dialog"
                 , attribute "role" "dialog"
                 , attribute "aria-modal" "true"
@@ -50,7 +56,11 @@ dialog model =
                         else
                             div [ class "onyx-connect-account" ]
                                 [ p [] [ text ("Signed in as " ++ account ++ ".") ]
-                                , button [ type_ "button", onClick ConnectionAccountSettings ] [ text "Account settings" ]
+                                , div [ class "onyx-connect-account-actions" ]
+                                    [ button [ type_ "button", onClick ConnectionAccountSettings ] [ text "Account settings" ]
+                                    , button [ type_ "button", onClick SessionLogoutRequested ] [ text "Sign out" ]
+                                    ]
+                                , nameForm model
                                 ]
 
                     Nothing ->

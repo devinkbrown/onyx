@@ -145,19 +145,26 @@ function readStoredSigningPair(): Promise<StoredSigningRead> {
   });
 }
 
-function persistSigningPair(kp: CryptoKeyPair): Promise<boolean> {
+function persistSigningPair(kp: CryptoKeyPair): Promise<'added' | 'exists' | 'failed'> {
   return new Promise((resolve) => {
     void openKeysDb().then((db) => {
-      if (!db) { resolve(false); return; }
+      if (!db) { resolve('failed'); return; }
       let settled = false;
-      const finish = (ok: boolean) => { if (!settled) { settled = true; db.close(); resolve(ok); } };
+      let existed = false;
+      const finish = (outcome: 'added' | 'exists' | 'failed') => { if (!settled) { settled = true; db.close(); resolve(outcome); } };
       try {
         const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put(kp, KEY_ID);
-        tx.oncomplete = () => finish(true);
-        tx.onerror = tx.onabort = () => finish(false);
-      } catch { finish(false); }
-    }).catch(() => resolve(false));
+        const req = tx.objectStore(STORE).add(kp, KEY_ID);
+        req.onerror = (event) => {
+          if (req.error?.name === 'ConstraintError') {
+            existed = true;
+            event.preventDefault();
+          }
+        };
+        tx.oncomplete = () => finish(existed ? 'exists' : 'added');
+        tx.onerror = tx.onabort = () => finish(existed ? 'exists' : 'failed');
+      } catch { finish('failed'); }
+    }).catch(() => resolve('failed'));
   });
 }
 
@@ -181,7 +188,11 @@ export function deviceSigningKeys(): Promise<DeviceSigningKeys | null> {
         ['sign', 'verify'],
       )) as CryptoKeyPair;
       const persisted = await persistSigningPair(kp);
-      if (!persisted) return null;
+      if (persisted === 'failed') return null;
+      if (persisted === 'exists') {
+        const winner = await readStoredSigningPair();
+        return winner.kind === 'pair' ? await withPublic(winner.keyPair) : null;
+      }
       return await withPublic(kp);
     } catch {
       return null;

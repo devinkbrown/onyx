@@ -497,7 +497,7 @@ describe('private crypto provider', () => {
         workspaceRef: 'workspace-rich', installationDeviceId: 'install-rich', localWorkspaceEpoch: 1 },
       stableLocalOwnerKey: JSON.stringify(['local-owner-v1', 'account', 'net', 'acct', 'install-rich']), ref: Symbol('workspace-rich'),
     };
-    let activeOwner = { ...owner, accountId: 'acct' as AccountId };
+    const activeOwner = { ...owner, accountId: 'acct' as AccountId };
     let policy = { revision: 'plain-v1', encryption: 'plain' as const, eligible: true, room: null, epoch: null };
     const provider = createPrivateCryptoProvider({ ...input, indexedDB, ownerSnapshot: () => activeOwner,
       isCurrent: (candidate) => candidate.ownerRef === owner.ownerRef,

@@ -215,7 +215,26 @@ tools model isRoom =
                 ]
 
           else
-            text ""
+            let
+                encryptedDm =
+                    case model.activeChannel of
+                        Just target ->
+                            App.vaultPrivacyFor model target == App.DmPrivacyEncrypted
+
+                        Nothing ->
+                            False
+            in
+            if encryptedDm then
+                span [ class "onyx-room-status-pills" ]
+                    [ span [ class "onyx-room-e2ee-pill", attribute "title" "End-to-end encrypted direct message", attribute "aria-label" "End-to-end encrypted direct message" ]
+                        [ span [ class "onyx-icon", attribute "data-icon" "lock", attribute "aria-hidden" "true" ] []
+                        , text "Encrypted"
+                        ]
+                    , callButton model
+                    ]
+
+            else
+                span [ class "onyx-room-status-pills" ] [ callButton model ]
         , button
             [ type_ "button"
             , id "onyx-message-search-trigger"
@@ -307,7 +326,7 @@ callButton model =
             model.connection == App.Live
 
         joined =
-            App.selfInRoom model room
+            not (App.isChannelName model room) || App.selfInRoom model room
     in
     if inThisCall then
         button
@@ -602,7 +621,7 @@ roomHosting model channel =
                 [ Html.summary [] [ text "Plan a room event" ]
                 , form [ class "onyx-room-event-form", preventDefaultOn "submit" submit ]
                     [ label [] [ text "Event name", input [ name "event-title", type_ "text", required True, Html.Attributes.maxlength App.maxEventTitleChars ] [] ]
-                    , label [] [ text "Start time (UTC)", input [ name "event-time", type_ "datetime-local", required True ] [] ]
+                    , label [] [ text "Start time (UTC, YYYY-MM-DD HH:MM)", input [ name "event-time", type_ "datetime-local", required True ] [] ]
                     , button [ type_ "submit" ] [ text "Publish event" ]
                     , if event /= Nothing then
                         button [ type_ "button", onClick RoomEventCancel ] [ text "Cancel event" ]

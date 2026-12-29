@@ -148,12 +148,6 @@ function validPolicySnapshot(value: unknown): value is ScheduledPolicySnapshot {
     && typeof record.policyBinding === 'string' && record.policyBinding.length > 0 && record.policyBinding.length <= 2048
     && !/[\u0000-\u001f\u007f]/u.test(record.semanticRevision) && !/[\u0000-\u001f\u007f]/u.test(record.policyBinding);
 }
-function samePolicySnapshot(a: ScheduledPolicySnapshot, b: ScheduledPolicySnapshot): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === 'unknown' || b.kind === 'unknown') return a.kind === 'unknown' && b.kind === 'unknown';
-  return a.semanticRevision === b.semanticRevision && a.privacy === b.privacy
-    && a.peerAccountId === b.peerAccountId && a.policyBinding === b.policyBinding;
-}
 function validBody(body: string): boolean {
   if (!body.trim() || CONTROL.test(body) || encoder.encode(body).byteLength > MAX_BODY_BYTES) return false;
   const roundtrip = encoder.encode(body);
@@ -161,7 +155,7 @@ function validBody(body: string): boolean {
 }
 function validMetadata(input: Omit<PersistedPayload, 'version' | 'body'>): boolean {
   return Number.isSafeInteger(input.revision) && input.revision > 0 && validRef(input.operationId) && !!makeRequestId(input.clientIntentId) && !!makeConversationId(input.conversationId)
-    && input.conversationId.startsWith('#') && typeof input.targetKey === 'string' && input.targetKey.length > 0
+    && (input.conversationId.startsWith('#') || input.conversationId.startsWith('&')) && typeof input.targetKey === 'string' && input.targetKey.length > 0
     && input.targetKey.length <= 512 && !/[\s\u0000-\u001f\u007f]/u.test(input.targetKey)
     && Number.isSafeInteger(input.dueAtMs) && input.dueAtMs > 0
     && (input.messageKind === 'message' || input.messageKind === 'action')
@@ -173,7 +167,7 @@ function decodeRow(value: unknown, id: string): StoredRow | null {
   if (!value || typeof value !== 'object') return null;
   const row = value as Partial<StoredRow>;
   if (row.id !== id || typeof row.ownerKey !== 'string' || row.ownerKey.length > 512 || typeof row.operationId !== 'string' || !validRef(row.operationId)
-    || !makeRequestId(row.clientIntentId) || typeof row.conversationId !== 'string' || !makeConversationId(row.conversationId) || !row.conversationId.startsWith('#')
+    || !makeRequestId(row.clientIntentId) || typeof row.conversationId !== 'string' || !makeConversationId(row.conversationId) || !(row.conversationId.startsWith('#') || row.conversationId.startsWith('&'))
     || typeof row.targetKey !== 'string' || row.targetKey.length < 1 || row.targetKey.length > 512 || /[\s\u0000-\u001f\u007f]/u.test(row.targetKey)
     || !Number.isSafeInteger(row.dueAtMs) || (row.dueAtMs ?? 0) <= 0 || !Number.isSafeInteger(row.revision) || (row.revision ?? -1) < 1
     || (row.messageKind !== 'message' && row.messageKind !== 'action')
@@ -533,7 +527,7 @@ async function readInputBytes(inputRef: string, context: RequestContext, ticket:
       replyTo: input.replyTo, audiencePrefix: input.audiencePrefix })) return base(input, 'invalid', input.scheduleRef, old.revision, 'volatile');
     const bytes = await readInputBytes(input.inputRef, input, ticket, 'edit');
     if (!bytes || !ownerStillCurrent(ticket, input)) { bytes?.fill(0); return base(input, 'stale-owner', input.scheduleRef, old.revision, 'volatile'); }
-    if (rows?.get(old.operationId) !== old || old.revision !== input.expectedRevision || old.state !== 'scheduled') {
+    if (rows?.get(old.operationId) !== old || old.revision !== input.expectedRevision || (old.state !== 'scheduled' && old.state !== 'policy-review')) {
       bytes.fill(0); return base(input, 'conflict', input.scheduleRef, old.revision, 'volatile');
     }
     if (deps.checkDispatchPolicy({ context: input, ticket, conversationId: old.conversationId, targetKey, captured: capturedPolicy }) !== 'compatible') {
@@ -542,7 +536,7 @@ async function readInputBytes(inputRef: string, context: RequestContext, ticket:
     if (volatileBytes - old.body.byteLength + bytes.byteLength > MAX_VOLATILE_BYTES) { bytes.fill(0); return base(input, 'quota', input.scheduleRef, old.revision, 'volatile'); }
     old.body.fill(0); volatileBytes = Math.max(0, volatileBytes - old.body.byteLength) + bytes.byteLength;
     old.body = bytes; old.dueAtMs = input.dueAtMs; old.messageKind = input.messageKind; old.replyTo = input.replyTo;
-    old.audiencePrefix = input.audiencePrefix; old.capturedPolicy = capturedPolicy; old.revision += 1;
+    old.audiencePrefix = input.audiencePrefix; old.capturedPolicy = capturedPolicy; old.revision += 1; old.state = 'scheduled';
     return base(input, 'edited', input.scheduleRef, old.revision, 'volatile');
   }
   async function dispatchVolatile(input: RequestContext & { scheduleRef: string; expectedRevision: number }, ticket: LocalNamespaceTicket): Promise<ScheduledResult> {
@@ -552,7 +546,7 @@ async function readInputBytes(inputRef: string, context: RequestContext, ticket:
     if (row.state === 'dispatching' && row.claimNonce && activeVolatileClaims.has(row.claimNonce))
       return base(input, 'delivery-unknown', row.operationId, row.revision, 'volatile');
     if (row.state === 'dispatching') {
-      let state: VolatileScheduleStatus = 'unknown';
+      let state: VolatileScheduleStatus;
       try { state = await deps.volatileStatus?.(input, row.clientIntentId) ?? 'unknown'; } catch { state = 'unknown'; }
       if (!ownerStillCurrent(ticket, input)) return base(input, 'stale-owner', row.operationId, row.revision, 'volatile');
       if (state === 'server-accepted') { rows?.delete(row.operationId); wipeVolatile(row); return base(input, 'server-accepted', row.operationId, row.revision, 'volatile'); }
@@ -560,7 +554,7 @@ async function readInputBytes(inputRef: string, context: RequestContext, ticket:
       return base(input, 'delivery-unknown', row.operationId, row.revision, 'volatile');
     }
     if (row.state === 'delivery-unknown') {
-      let state: VolatileScheduleStatus = 'unknown';
+      let state: VolatileScheduleStatus;
       try { state = await deps.volatileStatus?.(input, row.clientIntentId) ?? 'unknown'; } catch { state = 'unknown'; }
       if (!ownerStillCurrent(ticket, input)) return base(input, 'stale-owner', row.operationId, row.revision, 'volatile');
       if (state === 'server-accepted') { rows?.delete(row.operationId); wipeVolatile(row); return base(input, 'server-accepted', row.operationId, row.revision, 'volatile'); }

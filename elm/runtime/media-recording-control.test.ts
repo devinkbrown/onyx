@@ -29,8 +29,7 @@ function fixture(options: {
   const timers = new Map<number, () => void>();
   let nextTimer = 0;
   let currentCallRef: MediaCallRef = context.callRef;
-  let service!: ReturnType<typeof createMediaRecordingControl>;
-  service = createMediaRecordingControl({
+  const service: ReturnType<typeof createMediaRecordingControl> = createMediaRecordingControl({
     ownerSnapshot: () => owner,
     isCurrent: candidate => candidate === owner,
     isCallCurrent: candidate => candidate.callRef === currentCallRef && candidate.conversationId === context.conversationId,
@@ -230,8 +229,7 @@ describe('server-authoritative recording consent control', () => {
   });
 
   it('does not send after a pending observer retires the exact call', async () => {
-    let f: ReturnType<typeof fixture>;
-    f = fixture({ onEmit: result => { if (result.recording.rosterState === 'pending') f.service.retireCall(context); } });
+    const f: ReturnType<typeof fixture> = fixture({ onEmit: result => { if (result.recording.rosterState === 'pending') f.service.retireCall(context); } });
     const result = await f.service.refresh(context);
     expect(result.recording.requestState).toBe('unknown');
     expect(result.recording.reason).toBe('call-ended');
@@ -240,9 +238,8 @@ describe('server-authoritative recording consent control', () => {
   });
 
   it('does not restore a drained roster barrier after a synchronous JOIN and ROSTER-END', async () => {
-    let f: ReturnType<typeof fixture>;
     let rosterSends = 0;
-    f = fixture({ onSend: kind => {
+    const f: ReturnType<typeof fixture> = fixture({ onSend: kind => {
       if (kind !== 'roster' || rosterSends++ > 0) return;
       f.ingress(':irc.example EVENT Alice MEDIA JOIN #media Bob voice');
       f.ingress(f.end(0));

@@ -685,5 +685,29 @@ updatePreference prefs key value =
         "localHistory" ->
             { prefs | localHistory = value == "true" }
 
+        "hideEvents" ->
+            { prefs | hideEvents = value == "true" }
+
+        "reader" ->
+            { prefs | readerMode = value == "true" }
+
+        "width" ->
+            { prefs | width = widthFromString value |> Maybe.withDefault prefs.width }
+
+        "highContrast" ->
+            { prefs | highContrast = value == "true" }
+
+        "reduceTransparency" ->
+            { prefs | reduceTransparency = value == "true" }
+
+        "topicTools" ->
+            { prefs | topicTools = value == "true" }
+
+        "reactionDensity" ->
+            { prefs | reactionDensity = reactionDensityFromString value |> Maybe.withDefault prefs.reactionDensity }
+
+        "experienceMode" ->
+            { prefs | experienceMode = experienceModeFromString value |> Maybe.withDefault prefs.experienceMode }
+
         _ ->
             prefs

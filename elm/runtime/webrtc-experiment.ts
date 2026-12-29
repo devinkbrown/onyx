@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { OwnerSnapshot, RequestContext } from './contracts';
-import type { CaptureKind, CaptureLease } from './media-capture';
+import type { CaptureLease } from './media-capture';
 
 export interface WebRtcExperimentContext extends RequestContext {
   readonly conversationId: string;

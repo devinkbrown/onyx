@@ -224,7 +224,7 @@ PRIVMSG. Preserve any spaces on the substantive line.
 -}
 singleContentLine : String -> Maybe String
 singleContentLine text =
-    case String.split "\n" text |> List.filter (not << String.isEmpty << String.trim) of
+    case splitLogicalLines text |> List.filter (not << String.isEmpty << String.trim) of
         [ line ] ->
             Just line
 

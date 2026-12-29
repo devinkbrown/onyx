@@ -1766,4 +1766,147 @@ describe('browser runtime domain envelope', () => {
       expect(after.rows.map(item => item.wireMessageId)).toEqual(['fresh-1']);
     });
   });
+
+  it('proves pre-001 SASL account even when NICK changes to account before 001', () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    memoryLocalStorage();
+    const url = 'wss://fixture.test:8080/';
+    const runtime = createBrowserRuntime({ networkId: 'sasl-nick-net', endpointId: 'sasl-nick-ep', trustedEndpoints: [], initialUrl: url,
+      endpointRegistry: [{ url, networkId: 'sasl-nick-net', endpointId: 'sasl-nick-ep' }], onLines: () => {} });
+    dispose = () => runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket = FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK guest');
+    runtime.sendLine('USER webchat 0 * :guest');
+    socket.server(':fixture.test 900 guest guest!webchat@h kain :You are now logged in as kain');
+    socket.server(':fixture.test 903 guest :SASL authentication successful');
+    runtime.sendLine('NICK kain');
+    socket.server(':guest!webchat@h NICK :kain');
+    socket.server(':fixture.test 001 kain :Welcome to Onyx');
+    expect(runtime.ownerSnapshot().accountId).toBe('kain');
+  });
+
+  it('sends a signed-in plaintext room message via volatile fallback when onyx-vault and onyx-workspaces IDB fail', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    memoryLocalStorage();
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (name === 'onyx-vault' || name === 'onyx-workspaces') {
+        const fake = {
+          result: undefined,
+          error: new DOMException('Blocked', 'UnknownError'),
+          onupgradeneeded: null as (() => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => fake.onerror?.());
+        return fake as unknown as IDBOpenDBRequest;
+      }
+      return open(name, version);
+    });
+    const url = 'wss://fixture.test/ws';
+    const runtime = createBrowserRuntime({ networkId: 'vault-fail-net', endpointId: 'vault-fail-ep',
+      trustedEndpoints: [], initialUrl: url, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    const socket = registerAccount(runtime, 'vaultfail', 'vaultacct');
+    FixtureWebSocket.autoProp = false;
+    FixtureWebSocket.onSend = (connection, line) => {
+      if (line === 'PROP #protected') connection.server(':fixture.test 818 vaultfail #protected encryption-policy :required');
+      if (line.startsWith('PROP #')) connection.server(`:fixture.test 819 vaultfail ${line.slice(5)} :End of properties`);
+    };
+    runtime.sendLine('JOIN #root');
+    runtime.sendLine('JOIN #protected');
+    const send = (requestId: string, conversationId: string) => runtime.dispatchDomain(domainCommand(runtime, requestId, 'journal', 'queue', {
+      clientIntentId: requestId, conversationId, intent: 'chat', text: 'volatile fallback canary', replyTo: null, messageKind: 'message', audiencePrefix: null,
+    }));
+    const result = await send('vault-plain-fallback-0001', '#root');
+    expect(result).toMatchObject({ status: 'transport-admitted', view: { kind: 'journal', entries: [{ durability: 'volatile' }] } });
+    expect((await send('vault-protected-block-001', '#protected')).status).toBe('blocked');
+    expect(socket.sent.filter(line => parseIRCMessage(line).command === 'PRIVMSG').map(line => parseIRCMessage(line).params[0])).toEqual(['#root']);
+  });
+
+  it('retries PROP after 421 and 800 RPL_IRCX so sending to #root succeeds', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    memoryLocalStorage();
+    const url = 'wss://fixture.test/ws';
+    const runtime = createBrowserRuntime({ networkId: 'ircx-retry-net', endpointId: 'ircx-retry-ep',
+      trustedEndpoints: [], initialUrl: url, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    const socket = registerAccount(runtime, 'ircxnick', 'ircxacct');
+    let ircxEnabled = false;
+    FixtureWebSocket.autoProp = false;
+    FixtureWebSocket.onSend = (connection, line) => {
+      if (line === 'PROP #root') {
+        if (!ircxEnabled) connection.server(':fixture.test 421 ircxnick PROP :IRCX command requires ISIRCX');
+        else connection.server(':fixture.test 819 ircxnick #root :End of properties');
+      }
+    };
+    runtime.sendLine('JOIN #root');
+    await vi.waitFor(() => expect(socket.sent.some(line => line.trim() === 'PROP #root')).toBe(true));
+    ircxEnabled = true;
+    socket.server(':fixture.test 800 ircxnick 1 0 PLAIN 512 :OID=visible');
+    await vi.waitFor(() => expect(socket.sent.filter(line => line.trim() === 'PROP #root').length).toBeGreaterThanOrEqual(2));
+    const result = await runtime.dispatchDomain(domainCommand(runtime, 'ircx-prop-send-0000000001', 'journal', 'queue', {
+      clientIntentId: 'ircx-prop-send-0000000001', conversationId: '#root', intent: 'chat', text: 'after ircx', replyTo: null, messageKind: 'message', audiencePrefix: null,
+    }));
+    expect(result.status).toBe('transport-admitted');
+    expect(socket.sent.filter(line => parseIRCMessage(line).command === 'PRIVMSG').map(line => parseIRCMessage(line).params[0])).toEqual(['#root']);
+  });
+
+  it('allows sending in #root after IDENTIFY *ATTACH when onyx-vault IDB fails', async () => {
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: FixtureWebSocket });
+    FixtureWebSocket.instances.length = 0;
+    memoryLocalStorage();
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (name === 'onyx-vault') {
+        const fake = {
+          result: undefined,
+          error: new DOMException('Blocked', 'UnknownError'),
+          onupgradeneeded: null as (() => void) | null,
+          onsuccess: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onblocked: null as (() => void) | null,
+        };
+        queueMicrotask(() => fake.onerror?.());
+        return fake as unknown as IDBOpenDBRequest;
+      }
+      return open(name, version);
+    });
+    const url = 'wss://fixture.test/ws';
+    const runtime = createBrowserRuntime({ networkId: 'attach-send-net', endpointId: 'attach-send-ep',
+      trustedEndpoints: [], initialUrl: url, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    expect(runtime.connect().kind).toBe('transport-admitted');
+    const socket = FixtureWebSocket.instances.at(-1)!;
+    socket.open();
+    runtime.sendLine('CAP LS 302');
+    runtime.sendLine('NICK guest');
+    runtime.sendLine('USER fixture 0 * :Fixture');
+    runtime.sendLine('CAP END');
+    socket.server(':fixture.test 005 guest ACCOUNTATTACH :supported');
+    const guestOwner = runtime.ownerSnapshot();
+    expect(runtime.privateIdentify({
+      account: 'kain', password: 'fixture words', requestId: 'attach-vault-id-000000001',
+      ownerRef: guestOwner.ownerRef, accountGeneration: Number(guestOwner.accountGeneration),
+      connectionGeneration: Number(guestOwner.connectionGeneration),
+    }).kind).toBe('transport-admitted');
+    socket.server(':guest!u@h NICK :kain');
+    socket.server(':kain!u@h JOIN #root');
+    socket.server(':fixture.test 353 kain = #root :@kain');
+    socket.server(':fixture.test 366 kain #root :End of /NAMES list.');
+    socket.server(':fixture.test NOTICE kain :You are now attached as kain');
+    expect(runtime.ownerSnapshot().accountId).toBe('kain');
+    const result = await runtime.dispatchDomain(domainCommand(runtime, 'attach-send-msg-000000001', 'journal', 'queue', {
+      clientIntentId: 'attach-send-msg-000000001', conversationId: '#root', intent: 'chat', text: 'It fixed it', replyTo: null, messageKind: 'message', audiencePrefix: null,
+    }));
+    expect(result).toMatchObject({ status: 'transport-admitted', view: { kind: 'journal', entries: [{ durability: 'volatile' }] } });
+    expect(socket.sent.filter(line => parseIRCMessage(line).command === 'PRIVMSG').map(line => parseIRCMessage(line).params[0])).toEqual(['#root']);
+  });
 });

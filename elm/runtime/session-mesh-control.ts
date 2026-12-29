@@ -52,9 +52,7 @@ const REF_PATTERN = /^[A-Za-z0-9_-]{22,128}$/u;
 const HEX32 = /^[0-9a-f]{32}$/u;
 const HEX_NODE = /^[0-9a-f]{1,16}$/u;
 const DECIMAL = /^(?:0|[1-9][0-9]*)$/u;
-const SIGNED_DECIMAL = /^(?:0|-?[1-9][0-9]*)$/u;
 const MAX_I64 = 9_223_372_036_854_775_807n;
-const MAX_SIGNED_I64 = 9_223_372_036_854_775_807n;
 const TIMEOUT_MS = 12_000;
 
 function sameOwner(a: OwnerSnapshot, b: OwnerSnapshot): boolean {
@@ -63,10 +61,6 @@ function sameOwner(a: OwnerSnapshot, b: OwnerSnapshot): boolean {
     && a.physicalRef === b.physicalRef && a.ownerRef === b.ownerRef;
 }
 function safeRef(value: string): boolean { return REF_PATTERN.test(value); }
-function validSignedI64(value: string): boolean {
-  if (!SIGNED_DECIMAL.test(value)) return false;
-  try { const parsed = BigInt(value); return parsed >= -MAX_SIGNED_I64 - 1n && parsed <= MAX_SIGNED_I64; } catch { return false; }
-}
 function validUnsignedI64(value: string): boolean {
   if (!DECIMAL.test(value)) return false;
   try { return BigInt(value) <= MAX_I64; } catch { return false; }
@@ -78,12 +72,6 @@ function admissionReason(value: SendAdmission): SessionControlReason {
   if (value.reason === 'offline') return 'offline';
   if (value.reason === 'backpressure') return 'backpressure';
   return 'invalid-request';
-}
-function ownNotice(event: PrivateIngressEvent, prefix: string, nick: string): string | null {
-  if (event.sourceKind !== 'server') return null;
-  const message = parseIRCMessage(event.line);
-  return message.command === 'NOTICE' && message.prefix === prefix && message.params[0] === nick
-    ? message.params.at(-1) ?? '' : null;
 }
 
 interface LocalPrivateRow {
@@ -230,7 +218,7 @@ export function createSessionMeshControl(deps: SessionMeshControlDependencies) {
     if (status === 'ready') { localRows = [...entry.rows]; localOwner = entry.owner; localEpoch = entry.epoch; }
     const view = inventory(entry.context, { mode: 'local', status, localRows: status === 'ready' ? entry.rows.map(row => ({
       rowRef: row.rowRef, index: row.index, signonMs: row.signonMs, state: row.state, current: row.current,
-    })) : localRows.filter(row => localOwner && sameOwner(localOwner, entry.owner)).map(row => ({
+    })) : localRows.filter(_row => localOwner && sameOwner(localOwner, entry.owner)).map(row => ({
       rowRef: row.rowRef, index: row.index, signonMs: row.signonMs, state: row.state, current: row.current,
     })), scanComplete: status === 'ready', reason });
     currentInventory = view;

@@ -73,6 +73,14 @@ test("SCRAM full exchange matches the independent computation", async () => {
   const good = sasl.scramVerify(ub64(`v=${want.serverSig}`));
   assert.deepEqual(good, { kind: "verified" });
 
+  // One-shot exchange: verifying again after success must fail.
+  const replay = sasl.scramVerify(ub64(`v=${want.serverSig}`));
+  assert.equal(replay.kind, "fail");
+
+  // Wrong server signature fails on a fresh exchange.
+  const first2 = sasl.scramFirst("user");
+  const serverFirst2 = `r=${first2.bare.split("r=")[1]}srv2,s=${b64(crypto.randomBytes(16))},i=4096`;
+  assert.equal((await sasl.scramNext(ub64(serverFirst2))).kind, "send");
   const bad = sasl.scramVerify(ub64("v=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="));
   assert.equal(bad.kind, "fail");
   assert.match(bad.reason, /server signature mismatch/);
@@ -279,6 +287,9 @@ test("SCRAM accepts the RFC 7677 floor and the ceiling", async () => {
 });
 
 test("SCRAM client-first escapes '=' and ',' in the saslname", () => {
+  sasl.clearCredentials();
+  assert.equal(sasl.scramFirst("a=b,c", "NONCE").payload, null);
+  sasl.setCredentials("a=b,c", "pencil", false);
   const first = sasl.scramFirst("a=b,c", "NONCE");
   assert.equal(first.bare, "n=a=3Db=2Cc,r=NONCE");
   sasl.clearCredentials();

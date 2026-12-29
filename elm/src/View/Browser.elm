@@ -154,12 +154,14 @@ browserBody model offline rows =
 
     else if List.isEmpty rows then
         div [ class "chb-state" ]
-            [ if String.isEmpty (String.trim model.browserQuery) then
-                p [ class "chb-empty-title" ] [ text "No rooms yet. Start one." ]
+            (if String.isEmpty (String.trim model.browserQuery) then
+                [ p [ class "chb-empty-title" ] [ text "No rooms yet. Start one." ]
+                , button [ type_ "button", class "chb-join", onClick CreateRoomOpen ] [ text "Start a room" ]
+                ]
 
-              else
-                text ("Nothing matches “" ++ String.trim model.browserQuery ++ "”.")
-            ]
+             else
+                [ text ("Nothing matches “" ++ String.trim model.browserQuery ++ "”.") ]
+            )
 
     else
         roomList model offline rows

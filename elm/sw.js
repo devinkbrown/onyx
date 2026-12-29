@@ -115,9 +115,12 @@ function shellWindow(client) {
 }
 
 async function sameOriginWindows() {
-  return (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((client) => {
+  const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((client) => {
     try { return new URL(client.url).origin === self.location.origin; } catch { return false; }
   });
+  const liveIds = new Set(clients.map((client) => client.id));
+  for (const id of clientStates.keys()) if (!liveIds.has(id)) clientStates.delete(id);
+  return clients;
 }
 
 async function inspectClients(targetBuildId, requestId) {
@@ -147,6 +150,7 @@ async function inspectClients(targetBuildId, requestId) {
 }
 
 async function activateWhenSafe(requestId, targetBuildId, replyPort, requesterId) {
+  try {
   if (!validConfig(BUILD_CONFIG) || targetBuildId !== BUILD_ID) {
     postStatus(replyPort, requestId, targetBuildId, 'failed', 'version-mismatch');
     return;
@@ -202,6 +206,9 @@ async function activateWhenSafe(requestId, targetBuildId, replyPort, requesterId
     await broadcastStatus('failed', requestId, targetBuildId, leaseIds);
   }
   finally { jobs.delete(jobKey); }
+  } finally {
+    try { replyPort?.close(); } catch { /* port already closed */ }
+  }
 }
 
 // Status carries no secrets and every Onyx window validates its source, so
@@ -251,8 +258,9 @@ self.addEventListener('install', (event) => {
     if (!metadataResponse.ok || metadataResponse.type === 'opaque') throw new Error('Runtime metadata unavailable');
     const metadataBytes = await metadataResponse.clone().arrayBuffer();
     const expectedMetadata = new TextEncoder().encode(JSON.stringify(BUILD_ENVELOPE));
+    const actualMetadata = new Uint8Array(metadataBytes);
     if (metadataBytes.byteLength !== expectedMetadata.byteLength
-      || !expectedMetadata.every((byte, index) => new Uint8Array(metadataBytes)[index] === byte)) throw new Error('Runtime metadata mismatch');
+      || !expectedMetadata.every((byte, index) => actualMetadata[index] === byte)) throw new Error('Runtime metadata mismatch');
     await cache.put(metadataUrl.href, metadataResponse);
     // One-time migration: the pre-November worker cached every same-origin
     // GET cache-first under `onyx-shell-*` and has no activation protocol,
@@ -426,10 +434,11 @@ self.addEventListener('fetch', (event) => {
   if (!validConfig(BUILD_CONFIG)) return;
   const exactAsset = BUILD_CONFIG.shellAssets.some((asset) => asset.path === url.pathname);
   const metadata = url.pathname === '/runtime-build.json' && validBuildEnvelope(BUILD_ENVELOPE);
-  const navigation = request.mode === 'navigate' && BUILD_CONFIG.publicNavigationPaths.includes(url.pathname);
+  const navPath = url.pathname === '/' || url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+  const navigation = request.mode === 'navigate' && (BUILD_CONFIG.publicNavigationPaths.includes(url.pathname) || BUILD_CONFIG.publicNavigationPaths.includes(navPath));
   if (!exactAsset && !metadata && !navigation) return;
-  const cacheUrl = new URL(url.pathname, self.location.origin).href;
-  event.respondWith(verifiedShellResponse(cacheUrl, url.pathname, navigation));
+  const cacheUrl = new URL(navigation && !BUILD_CONFIG.publicNavigationPaths.includes(url.pathname) ? navPath : url.pathname, self.location.origin).href;
+  event.respondWith(verifiedShellResponse(cacheUrl, navigation ? navPath : url.pathname, navigation));
 });
 
 function validTarget(target, channel) {
@@ -544,7 +553,8 @@ function trustedApplicationClient(source) {
   if (!client || typeof BUILD_CONFIG?.publicNavigationPaths === 'undefined') return null;
   try {
     const url = new URL(client.url);
-    return BUILD_CONFIG.publicNavigationPaths.includes(url.pathname) ? client : null;
+    const navPath = url.pathname === '/' || url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+    return BUILD_CONFIG.publicNavigationPaths.includes(url.pathname) || BUILD_CONFIG.publicNavigationPaths.includes(navPath) ? client : null;
   } catch { return null; }
 }
 

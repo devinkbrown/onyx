@@ -325,7 +325,12 @@ export function createDraftStore(deps: DraftDependencies) {
     },
     unsavedText(request: RequestContext, conversationId: ConversationId): string | null { const ticket = ticketFor(request); return ticket && current(request, ticket) ? unsaved.get(JSON.stringify([ticket.ownerKey, conversationId]))?.text ?? null : null; },
     retireOwner(owner: OwnerSnapshot): void { recoverySelections.retireOwner(owner); },
-    retireScope(scope: import('./local-workspace-owner').LocalWorkspaceScope): void { recoverySelections.retireScope(scope); },
+    retireScope(scope: import('./local-workspace-owner').LocalWorkspaceScope): void {
+      recoverySelections.retireScope(scope);
+      const matchPrefix = `["${scope.networkId}`;
+      for (const key of [...unsaved.keys()]) if (key.startsWith(matchPrefix) || key.includes(scope.workspaceRef)) unsaved.delete(key);
+      for (const key of [...latestRevision.keys()]) if (key.startsWith(matchPrefix) || key.includes(scope.workspaceRef)) latestRevision.delete(key);
+    },
     dispose(): void { disposed = true; recoverySelections.dispose(); unsaved.clear(); latestRevision.clear(); for (const tx of active) { try { tx.abort(); } catch { /* ended */ } } active.clear(); db?.close(); db = null; },
   };
 }

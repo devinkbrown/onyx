@@ -241,7 +241,7 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
       if (!binding) pending.push(() => { if (valid()) callback(); });
       else callback();
     };
-    let driver: AlternativeDriver | null = null;
+    let driver: AlternativeDriver | null;
     try {
       driver = intent.open({
         opened: () => deliver(() => publishState('live', deps.currentOwner())),
@@ -280,6 +280,13 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
     };
     publishState('connecting', owner);
     active.binaryType = 'arraybuffer';
+    let offlineEmitted = false;
+    const emitOfflineOnce = (): void => {
+      if (offlineEmitted || !socketCurrent()) return;
+      offlineEmitted = true;
+      binarySocketBinding = null;
+      publishState('offline', deps.currentOwner());
+    };
     active.addEventListener('open', () => {
       if (!socketCurrent()) { try { active.close(); } catch { /* retired socket */ } return; }
       if (active.protocol !== TEXT_PROTOCOL && active.protocol !== BINARY_PROTOCOL) { closeSocket(active, CLOSE_PROTOCOL, 'Unsupported WebSocket protocol'); return; }
@@ -313,8 +320,8 @@ export function createTransportOwner(deps: TransportOwnerDependencies): Transpor
         if (processIngressLine(line, socketCurrent) === 'stop') return;
       }
     });
-    active.addEventListener('close', () => { if (socketCurrent()) { binarySocketBinding = null; publishState('offline', deps.currentOwner()); } });
-    active.addEventListener('error', () => { if (socketCurrent()) { binarySocketBinding = null; publishState('offline', deps.currentOwner()); } });
+    active.addEventListener('close', emitOfflineOnce);
+    active.addEventListener('error', emitOfflineOnce);
     return { kind: 'transport-admitted' };
   }
   const sendLineInternal = (intent: ValidatedLineIntent, runBeforeSend: boolean): SendAdmission => {

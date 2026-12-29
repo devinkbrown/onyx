@@ -329,7 +329,7 @@ export function createSendAcceptanceRegistry(deps: SendAcceptanceRegistryDepende
       const lines: string[] = [];
       for (let index = 0; index < parsedLines.length; index += 1) {
         const parsed = parsedLines[index]!;
-        let label: string | null = null;
+        let label: string | null;
         let output = originalLines[index]!;
         if (labelMode === 'labelled') {
           do { label = opaqueRef(); } while (labels.has(label));

@@ -407,7 +407,7 @@ async function runProbe(config: ProbeConfig): Promise<ProbeResult> {
   let inbox: ReturnType<typeof createInbox> | null = null;
   let peer: RTCPeerConnection | null = null;
   let retired = false;
-  let result = failureResult(config.mode, stage, 'not-started');
+  let result: ReturnType<typeof failureResult>;
   let activeOwner: OwnerContext | null = null;
   let serverOfferAccepted = false;
   let requestLabel: string | null = null;
@@ -415,7 +415,7 @@ async function runProbe(config: ProbeConfig): Promise<ProbeResult> {
   const browserCodecs: string[] = [];
   let fingerprintGenerated = false;
   let fingerprintSent = false;
-  let sentFingerprint: string | null = null;
+  let sentFingerprint: string | null;
   let totalDeadlineReached = false;
   const deadline = window.setTimeout(() => { totalDeadlineReached = true; retired = true; socket?.close(); }, TOTAL_TIMEOUT_MS);
   const ownerCurrent = () => !retired && socket?.readyState === WebSocket.OPEN;
@@ -518,11 +518,9 @@ async function runProbe(config: ProbeConfig): Promise<ProbeResult> {
       peer.onicecandidate = null;
       peer.onconnectionstatechange = null;
       try { peer.close(); } catch { /* already closed */ }
-      peer = null;
     }
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
     // Drop all application references to the only local fingerprint/SDP and authenticated owner.
-    sentFingerprint = null;
     activeOwner = null;
   }
   return result;

@@ -122,7 +122,7 @@ scheduledSheet model =
 
                         else
                             ul [ class "onyx-scheduled-list", attribute "aria-label" "Scheduled message metadata" ]
-                                (List.map runtimeScheduledRow items)
+                                (List.map (runtimeScheduledRow model) items)
 
                     Nothing ->
                         if List.isEmpty rows then
@@ -138,12 +138,20 @@ scheduledSheet model =
             ]
 
 
-runtimeScheduledRow : RuntimeDomain.ScheduledItem -> Html Msg
-runtimeScheduledRow item =
+runtimeScheduledRow : Model -> RuntimeDomain.ScheduledItem -> Html Msg
+runtimeScheduledRow model item =
     let
         dueLabel =
             Maybe.withDefault "Unknown conversation" item.conversationId
-                ++ (Maybe.map (\instant -> " · " ++ App.millisToIso (toFloat instant)) item.dueAtMs
+                ++ (Maybe.map
+                        (\instant ->
+                            let
+                                isoDate =
+                                    App.millisToIso (toFloat instant) |> String.left 10
+                            in
+                            " · " ++ isoDate ++ " " ++ App.formatRowClock model.zone model.prefs.clock instant
+                        )
+                        item.dueAtMs
                         |> Maybe.withDefault ""
                    )
 

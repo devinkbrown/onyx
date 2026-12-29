@@ -5,7 +5,7 @@
  */
 import {
   makeConversationId, makeRequestId, type AccountId, type ConversationId,
-  canonicalTupleKey, type LocalPhysicalEpoch, type OwnerSnapshot, type PrivateIngressEvent, type RequestId, type SendAdmission, type Transport,
+  canonicalTupleKey, type LocalPhysicalEpoch, type OwnerSnapshot, type PrivateIngressEvent, type SendAdmission, type Transport,
 } from './contracts';
 import { formatIRCLine, normalizeCase, parseIRCMessage, parseNamesPrefix, parsePREFIX } from '../../src/lib/irc/parser';
 import { GroupDeviceDirectoryCollector, encodeGroupDeviceDirectoryEntry, deriveGroupDeviceId, type GroupDeviceDirectorySnapshot } from '../../src/lib/e2ee/groupDeviceDirectory';
@@ -509,11 +509,11 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
         room.modesComplete=false;
         const modeWord=msg.params.find(value=>/^[+-][A-Za-z]+$/u.test(value));
         const actor=msg.nick;
-        if(modeWord){let adding=true;for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(Object.hasOwn(prefixModes,mode))continue;if(adding)room.channelModes.add(mode);else room.channelModes.delete(mode);}}
+        if(modeWord){let adding=modeWord[0]!=='-';for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(Object.hasOwn(modePrefixes,mode))continue;if(adding)room.channelModes.add(mode);else room.channelModes.delete(mode);}}
         const memberNick=msg.params.find((value,index)=>index>0&&room.members.has(normalizeCase(value,scheme)));
         if(modeWord&&memberNick){
           const member=room.members.get(normalizeCase(memberNick,scheme));
-          if(member){let adding=true;for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(adding)member.modes.add(mode);else member.modes.delete(mode);if(member.nick===room.ownNick){if(adding)room.ownModes.add(mode);else room.ownModes.delete(mode);}}}
+          if(member){let adding=modeWord[0]!=='-';for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(adding)member.modes.add(mode);else member.modes.delete(mode);if(member.nick===room.ownNick){if(adding)room.ownModes.add(mode);else room.ownModes.delete(mode);}}}
         }
         if(actor&&own&&normalizeCase(actor,scheme)===normalizeCase(own,scheme)) room.ownNick=actor;
         const old=findRoomPending(owner,'mode',room.target);if(old)clearPending(old);
@@ -527,16 +527,31 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
       return;
     }
     if(!serverSource) return;
+    if(msg.command==='800') {
+      if(msg.params[1]===undefined||msg.params[1]!=='0') {
+        for(const room of rooms.values()) {
+          if(!room.joined||room.propsComplete)continue;
+          const old=findRoomPending(owner,'prop',room.target);if(old)clearPending(old);
+          const p=begin(owner,'prop',room.target);
+          if(p&&send(owner,formatIRCLine('PROP',room.target)).kind!=='transport-admitted')clearPending(p);
+        }
+      }
+      return;
+    }
+    if(msg.command==='421'&&msg.params[1]?.toUpperCase()==='PROP') {
+      for(const p of [...pending.values()])if(p.kind==='prop'&&samePhysical(p.owner,owner))clearPending(p);
+      return;
+    }
     if(msg.command==='324'&&msg.params[1]) {
       const room=getRoom(owner,msg.params[1]);if(!room)return;
       const p=findRoomPending(owner,'mode',room.target);if(!p)return;
       const modeWord=msg.params.find(value=>/^[+-][A-Za-z]+$/u.test(value));
       if(!modeWord)return;
       room.channelModes.clear();
-      {let adding=true;for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(!Object.hasOwn(prefixModes,mode)&&adding)room.channelModes.add(mode);}}
+      {let adding=modeWord[0]!=='-';for(const mode of modeWord.slice(1)){if(mode==='+'){adding=true;continue;}if(mode==='-'){adding=false;continue;}if(!Object.hasOwn(modePrefixes,mode)&&adding)room.channelModes.add(mode);}}
       // Onyx Server letters: x = AUDITORIUM (NAMES visibility is rank-filtered),
-      // h = HIDDEN. Keep the legacy s/A spellings so this only ever fails closed.
-      room.hidden=/[xhsA]/u.test(modeWord.slice(1));
+      // h = HIDDEN. Standard IRC +s only hides the room from /LIST, not NAMES.
+      room.hidden=/[xhA]/u.test(modeWord.slice(1));
       room.modesComplete=true;room.sourceRevision=`mode:${owner.connectionGeneration}:${room.membershipGeneration}`;
       clearPending(p);finishRoomIfReady(owner,room);return;
     }
@@ -569,10 +584,14 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
       const target=msg.params[2]!,room=getRoom(owner,target);if(!room)return;
       const query=findRoomPending(owner,'names',target); if(!query)return;
       const names=msg.params.at(-1)??'';
-      for(const token of names.split(/\s+/u).filter(Boolean)) {
+      const tokens=names.split(/\s+/u).filter(Boolean);
+      const tagged=tokens.length===1?msg.tags.account:undefined;
+      for(const token of tokens) {
         if(room.members.size>=MAX_ROSTER){room.hidden=true;room.completeNames=false;break;}
         const parsed=parseNamesPrefix(token,prefixModes); if(!parsed.nick||!validRoom(parsed.nick))continue;
-        const canonical=normalizeCase(parsed.nick,scheme); const tagged=msg.tags.account;
+        const canonical=normalizeCase(parsed.nick,scheme);
+        // Only apply a line-level @account tag when the 353 row holds a single
+        // nick; multi-nick rows resolve per-member accounts via WHX/WHOIS.
         const resolvedAccount=tagged==='*'?null:accountId(tagged??'');
         room.members.set(canonical,{nick:parsed.nick,modes:parsed.modes,accountId:resolvedAccount,accountObserved:tagged==='*'||resolvedAccount!==null,whoisAttempted:false});
         if(own&&canonical===normalizeCase(own,scheme)) {room.ownNick=parsed.nick;room.ownModes=new Set(parsed.modes);}
@@ -649,8 +668,11 @@ export function createAuthenticatedFacts(options: AuthenticatedFactsOptions) {
       return;
     }
     if(msg.command==='762'){
+      if(msg.tags.label!==undefined||msg.tags.batch!==undefined)return;
       const p=[...pending.values()].find(item=>item.kind==='metadata'&&samePhysical(item.owner,owner));
-      if(p){const k=directKey(owner,p.target);const direct=k?directPeers.get(k):undefined;
+      // Fail closed: require at least one correlated 761/766 for ocean.dm-key(s)
+      // before certifying a DM peer as plain (an unrelated 762 must not close it).
+      if(p&&p.rows>0){const k=directKey(owner,p.target);const direct=k?directPeers.get(k):undefined;
         if(direct)directPeers.set(k!,{...direct,metadataComplete:true,revision:`${direct.revision}:metadata:${p.rows}`});clearPending(p,true);}
       return;
     }

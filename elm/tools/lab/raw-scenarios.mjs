@@ -4,7 +4,6 @@ import { RawIrcClient, parseIrcLine, safeIdentity } from './raw-irc.mjs';
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const random = (bytes = 8) => randomBytes(bytes).toString('hex');
-const has = (lines, needle) => lines.some((line) => line.includes(needle));
 const SAFE_FAILURES = new Set([
   'assertion_failed', 'required_capabilities_refused', 'tls_connect_deadline', 'tls_socket_io', 'tls_socket_closed', 'irc_response_deadline',
   'secured_topology_unavailable', 'daemon_exited_before_topology', 'metrics_http_refused',

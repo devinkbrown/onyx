@@ -50,8 +50,14 @@ rail model =
                 |> List.sortWith (\a b -> Modes.compareNicks a.name b.name)
                 |> List.partition (Nav.passesFilter Nav.FilterFavorites model.starredChannels)
 
+        ( starredDirect, plainDirect ) =
+            List.partition (Nav.passesFilter Nav.FilterFavorites model.starredChannels) direct
+
         directMessages =
-            List.sortBy (negate << Nav.activityAt) direct
+            List.sortBy (negate << Nav.activityAt) plainDirect
+
+        allFavorites =
+            favorites ++ List.sortBy (negate << Nav.activityAt) starredDirect
 
         shownTotal =
             List.length selected
@@ -82,6 +88,10 @@ rail model =
                 , button [ onClick App.CreateRoomOpen, class "onyx-rail-browse", type_ "button" ] [ text "Start a room" ]
                 ]
 
+          else if model.navSection == Nav.Messages then
+            div [ class "onyx-rail-actions" ]
+                [ button [ onClick App.QuickSwitchToggle, class "onyx-rail-browse", type_ "button" ] [ text "New message" ] ]
+
           else
             text ""
         , if filtering && List.isEmpty selected then
@@ -90,9 +100,9 @@ rail model =
 
           else
             text ""
-        , group True "rail-favorites-heading" "Favorites" favorites ""
-        , group (showDirect || not (List.isEmpty favorites)) "rail-rooms-heading" "Rooms" rooms
-            (if showRooms && List.isEmpty favorites then emptyRooms model else "")
+        , group True "rail-favorites-heading" "Favorites" allFavorites ""
+        , group (showDirect || not (List.isEmpty allFavorites)) "rail-rooms-heading" "Rooms" rooms
+            (if showRooms && List.isEmpty allFavorites then emptyRooms model else "")
         , group showRooms "rail-direct-heading" "Direct messages" directMessages
             (if showDirect then "Your direct conversations will appear here." else "")
         ]
@@ -315,8 +325,9 @@ railItem model channel =
 lastLine : Channel -> Maybe String
 lastLine channel =
     channel.messages
+        |> List.filter (\m -> m.msgType /= "system" && m.msgType /= "mode" && m.msgType /= "event")
         |> List.head
-        |> Maybe.map (\m -> String.left 80 (String.replace "\n" " " m.body))
+        |> Maybe.map (\m -> String.left 80 (String.replace "\n" " " (App.displayBody m)))
         |> Maybe.andThen (\body -> if String.isEmpty (String.trim body) then Nothing else Just body)
 
 

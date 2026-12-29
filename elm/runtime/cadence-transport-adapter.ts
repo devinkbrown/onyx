@@ -78,7 +78,8 @@ export function createCadenceTransportAdapter(deps: CadenceTransportAdapterDepen
     const room = message.params[3];
     const detailParams = message.params.slice(4);
     const privateReply = verb === 'MACKEY' || verb === 'NATIVE-MACKEY' || verb === 'TRANSPORT' || verb === 'NATIVE';
-    if (message.command === 'EVENT' && (!recipient || recipient !== deps.currentNick())) return privateReply;
+    const myNick = deps.currentNick();
+    if (message.command === 'EVENT' && (!recipient || !myNick || recipient.toLowerCase() !== myNick.toLowerCase())) return privateReply;
     if (!verb || !room || room.length > 128) return privateReply;
     // Preserve individual wire tokens so handlers can distinguish nick,
     // attachments, target, epoch, and wrapped payloads without whitespace loss.

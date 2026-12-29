@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeLocalPhysicalEpoch, makeNetworkId, makeRequestId, type ConversationId, type OwnerSnapshot, type RequestContext } from './contracts';
 import type { LocalNamespaceTicket } from './local-workspace-owner';
 import { createOwnedStorage, type OwnedMessageInput } from './owned-storage';
+import { toB64url } from '../../src/lib/e2ee/dmCipher';
 
 describe('owned storage retention policy', () => {
   it('filters and purges expired target rows, and refuses reads while current policy is unknown', async () => {
@@ -336,6 +337,61 @@ describe('owned storage retention policy', () => {
     expect(unknownExport.status).toBe('unavailable');
     expect(unknownExport.complete).toBe(false);
     expect(unknownExport.retentionScopes).toEqual([{ conversationId, scope: { kind: 'unknown' } }]);
+    storage.dispose();
+  });
+
+  it('classifies targets fail-closed and indexes Unicode search tokens', async () => {
+    const owner: OwnerSnapshot = {
+      networkId: makeNetworkId('network-classify')!, accountId: 'alice' as NonNullable<OwnerSnapshot['accountId']>,
+      accountGeneration: 1 as OwnerSnapshot['accountGeneration'], connectionGeneration: 1 as OwnerSnapshot['connectionGeneration'],
+      physicalRef: makeLocalPhysicalEpoch('11223344556677889900aabbccddeeff')!, ownerRef: 'owner-classify' as OwnerSnapshot['ownerRef'],
+    };
+    const request: RequestContext = { schemaVersion: 1, requestId: makeRequestId('11223344556677889900aabbccddeeff')!, owner };
+    const ticket: LocalNamespaceTicket = {
+      scope: { kind: 'account', networkId: owner.networkId, accountId: owner.accountId!, physicalRef: null, workspaceRef: 'workspace-classify', installationDeviceId: 'device-classify', localWorkspaceEpoch: 1 },
+      ownerKey: 'classify-owner', workspaceEpoch: 1,
+      conversationScheme: { name: 'ascii', revision: 'irc-casemapping-v1:ascii' }, access: 'read-write', ref: Symbol('classify-ticket'),
+    };
+    const storage = createOwnedStorage({
+      indexedDB: new IDBFactory(), ownerSnapshot: () => owner, isCurrent: () => true,
+      namespaceForRequest: () => ticket, isNamespaceCurrent: () => true,
+      canonicalConversationKey: (_owner, conversation) => conversation.toLowerCase(),
+      projectForPersistence: async ({ candidate }) => {
+        const { wireBodyRef: _ref, ...row } = candidate;
+        return { kind: 'persistable', row, policyRevision: 'policy-c1' };
+      },
+      currentPolicyRevision: () => 'policy-c1',
+      retentionPolicy: () => ({ keep: 400, ephemeralSeconds: null, complete: true }),
+      now: () => 200_000,
+    });
+    const plainDm = 'bob' as ConversationId;
+    const encDm = 'carol' as ConversationId;
+    const emptyDm = 'dave' as ConversationId;
+    const rejectedTsumugi = await storage.put({
+      ...request,
+      rows: [
+        { messageId: 'bad-tsumugi' as OwnedMessageInput['messageId'], conversationId: encDm, from: 'carol', body: 'TSUMUGI1 opaque-payload', atMs: 1500, serverTime: null, rowType: 'msg', deleted: false, redacted: false, replyTo: null, privacy: 'plain', wireBodyRef: null },
+      ],
+    });
+    expect(rejectedTsumugi.status).toBe('invalid');
+    const validDmEnvelope = `ONYXDM1 ${toB64url(new Uint8Array(32))}`;
+    const putResult = await storage.put({
+      ...request,
+      rows: [
+        { messageId: 'm1' as OwnedMessageInput['messageId'], conversationId: plainDm, from: 'bob', body: 'café résumé 日本語 hello', atMs: 1000, serverTime: null, rowType: 'msg', deleted: false, redacted: false, replyTo: null, privacy: 'plain', wireBodyRef: null },
+        { messageId: 'm2' as OwnedMessageInput['messageId'], conversationId: encDm, from: 'carol', body: validDmEnvelope, atMs: 2000, serverTime: null, rowType: 'msg', deleted: false, redacted: false, replyTo: null, privacy: 'dm-ciphertext', wireBodyRef: null },
+      ],
+    });
+    expect(putResult.status).toBe('ready');
+    expect(await storage.classifyTarget({ ...request, conversationId: plainDm })).toEqual({ status: 'ready', privacy: 'plain' });
+    expect(await storage.classifyTarget({ ...request, conversationId: encDm })).toEqual({ status: 'ready', privacy: 'encrypted' });
+    expect(await storage.classifyTarget({ ...request, conversationId: emptyDm })).toEqual({ status: 'ready', privacy: 'unknown' });
+    const foundCafe = await storage.search({ ...request, query: 'café', limit: 10 });
+    expect(foundCafe.status).toBe('ready');
+    expect(foundCafe.rows.some((r) => r.messageId === 'm1')).toBe(true);
+    const foundJp = await storage.search({ ...request, query: '日本語', limit: 10 });
+    expect(foundJp.status).toBe('ready');
+    expect(foundJp.rows.some((r) => r.messageId === 'm1')).toBe(true);
     storage.dispose();
   });
 });

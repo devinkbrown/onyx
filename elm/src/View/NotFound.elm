@@ -16,9 +16,9 @@ import Html.Attributes exposing (attribute, class, href)
 notFound : Bool -> Html Msg
 notFound isAppMiss =
     article [ class "site-article" ]
-        [ p [ class "site-note" ] [ text "404 · route terminus" ]
-        , h1 [ class "site-display-sm" ] [ text "Route terminus" ]
-        , p [] [ text "This route is not part of the public Onyx surface." ]
+        [ p [ class "site-note" ] [ text "404 · Not found" ]
+        , h1 [ class "site-display-sm" ] [ text "Page not found" ]
+        , p [] [ text "This page does not exist or may have moved." ]
         , div [ class "site-cta" ]
             [ a [ class "not-found-page__action site-cta-primary", href (if isAppMiss then "/app/" else "/") ]
                 [ text

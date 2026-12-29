@@ -175,7 +175,7 @@ suite =
                 \_ ->
                     query { blank | route = Route.NotFound, navPath = "/nope" }
                         |> Query.find [ Selector.tag "main" ]
-                        |> Query.has [ Selector.text "Route terminus", Selector.attribute (Attr.attribute "aria-label" "Onyx page not found") ]
+                        |> Query.has [ Selector.text "Page not found", Selector.attribute (Attr.attribute "aria-label" "Onyx page not found") ]
             ]
         , describe "appearance page"
             [ test "one h1, no duplicate title in the bar, and real controls back and home" <|

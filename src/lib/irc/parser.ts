@@ -375,7 +375,7 @@ export function normalizeCase(value: string, casemapping: string): string {
   const folded = value.replace(/[A-Z]/g, letter => String.fromCharCode(letter.charCodeAt(0) + 0x20));
   const mapping = casemapping.toLowerCase();
   if (mapping === 'ascii') return folded;
-  return folded.replace(/[\[\]\\^]/g, character => {
+  return folded.replace(/[[\]\\^]/g, character => {
     if (character === '[') return '{';
     if (character === ']') return '}';
     if (character === '\\') return '|';
@@ -403,7 +403,7 @@ export const MAX_STANDARD_REPLY_PARAMS = 32;
 export const MAX_STANDARD_REPLY_TOKEN_LENGTH = 4 * 1024;
 
 export function parseStandardReply(msg: IRCMessage): StandardReply | null {
-  if (msg.command !== 'FAIL' && msg.command !== 'WARN') return null;
+  if (msg.command !== 'FAIL' && msg.command !== 'WARN' && msg.command !== 'NOTE') return null;
   if (msg.params.length === 0 || msg.params.length > MAX_STANDARD_REPLY_PARAMS) return null;
   const command = msg.params[0]!;
   const code = msg.params[1] ?? '';

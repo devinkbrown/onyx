@@ -51,7 +51,7 @@ function portablePlaintext(payload: PortableGroupBackup): Uint8Array | null {
     && payload.version === 2 && payload.kind === 'room-epoch-history' && makeNetworkId(payload.networkId) === payload.networkId
     && makeAccountId(payload.accountId) === payload.accountId && makeAccountId(payload.receipt.fromAccount) === payload.receipt.fromAccount
     && !!rawEpochKey && !!rawSignerKey && /^[A-Za-z0-9_.-]{1,32}$/u.test(payload.exportingDeviceId) && /^[A-Za-z0-9_.-]{1,32}$/u.test(payload.receipt.fromDevice)
-    && /^#[^\s\u0000-\u001f\u007f]{1,128}$/u.test(payload.room) && Number.isSafeInteger(payload.epoch) && payload.epoch >= 1 && payload.epoch <= 0xffffffff
+    && /^[#&][^\s\u0000-\u001f\u007f]{1,128}$/u.test(payload.room) && Number.isSafeInteger(payload.epoch) && payload.epoch >= 1 && payload.epoch <= 0xffffffff
     && /^[0-9a-f]{64}$/u.test(payload.commitHashHex) && /^[0-9a-f]{64}$/u.test(payload.membershipDigestHex)
     && /^[0-9a-f]{64}$/u.test(payload.receipt.signerFingerprintHex) && typeof payload.receipt.signedCommitPayload === 'string'
     && encoder.encode(payload.receipt.signedCommitPayload).byteLength <= 4096 && !!payload.receipt.signedCommitPayload
@@ -76,7 +76,7 @@ function canonicalMetadata(m: BackupMetadata): Uint8Array | null {
   if (!m || typeof m !== 'object' || Object.keys(m).some((key) => !['kind','networkId','accountId','deviceId','room','epoch','commitHash','membershipDigest'].includes(key))
     || m.kind !== 'room-epoch-key' || makeNetworkId(m.networkId) !== m.networkId
     || makeAccountId(m.accountId) !== m.accountId || !/^[A-Za-z0-9_.-]{1,32}$/u.test(m.deviceId)
-    || !/^#[^\s\u0000-\u001f]{1,128}$/u.test(m.room) || !Number.isSafeInteger(m.epoch)
+    || !/^[#&][^\s\u0000-\u001f]{1,128}$/u.test(m.room) || !Number.isSafeInteger(m.epoch)
     || m.epoch < 1 || m.epoch > 0xffffffff || !/^[0-9a-f]{64}$/u.test(m.commitHash)
     || !/^[0-9a-f]{64}$/u.test(m.membershipDigest)) return null;
   return encoder.encode(JSON.stringify({ domain: DOMAIN, kind: m.kind, networkId: m.networkId, accountId: m.accountId,

@@ -171,4 +171,42 @@ describe('runtime worker activation barrier', () => {
     await expect(pickerResult!).resolves.toBeNull();
     expect(frozen).toBe(false);
   });
+
+  it('activates a waiting worker using its distinct buildId instead of the active buildId', async () => {
+    const serviceWorker = new FakeServiceWorkerContainer();
+    serviceWorker.waiting.helloBuildId = 'b'.repeat(32);
+    const seenTargets: unknown[] = [];
+    const origPost = serviceWorker.waiting.postMessage.bind(serviceWorker.waiting);
+    serviceWorker.waiting.postMessage = (raw: unknown, transfer: Transferable[] = []) => {
+      const msg = raw as Record<string, unknown>;
+      if (msg.type === 'REQUEST_ACTIVATION') seenTargets.push(msg.targetBuildId);
+      origPost(raw, transfer);
+    };
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker } });
+    Object.defineProperty(globalThis, 'MessageChannel', { configurable: true, value: PairMessageChannel });
+    const buildCompatibility = { buildId: 'a'.repeat(32), protocolVersion: 1 as const,
+      storageSchemas: { vault: 6 as const, privateCrypto: 2 as const, platform: 1 as const, tabIntents: 1 as const, localWorkspaces: 1 as const },
+      shellAssets: [{ path: '/app/', sha256: 'a'.repeat(64) }], publicNavigationPaths: ['/app/'] };
+    const browserPlatform = {
+      serviceWorker: serviceWorker as unknown as ServiceWorkerContainer,
+      freezeAuthoring: () => () => {},
+      claimNotificationRoute: async () => null,
+      settleNotificationRoute: async () => true,
+      dispose() {},
+    } as unknown as import('./browser-platform').BrowserPlatform;
+    const runtime = createBrowserRuntime({ networkId: 'activation-network', endpointId: 'activation-endpoint',
+      trustedEndpoints: [], initialUrl: 'wss://activation.test/ws', buildCompatibility, browserPlatform, onLines: () => {} });
+    dispose = () => runtime.dispose();
+    const owner = runtime.ownerSnapshot();
+    expect(runtime.reportClientSafetyState({ schemaVersion: 1, ownerRef: owner.ownerRef,
+      accountGeneration: Number(owner.accountGeneration), connectionGeneration: Number(owner.connectionGeneration),
+      hasUnsavedDraft: false, composing: false, pendingAuthoring: false })).toBe(true);
+    const command = (requestId: string, action: string, payload: object) => ({ schemaVersion: 1, requestId,
+      ownerRef: owner.ownerRef, accountGeneration: Number(owner.accountGeneration), connectionGeneration: Number(owner.connectionGeneration),
+      domain: 'platform', action, payload });
+    const registered = await runtime.dispatchDomain(command('register-distinct-0001', 'worker-register', {}));
+    const targetRef = (registered.view as { worker: { targetRef: string } }).worker.targetRef;
+    await runtime.dispatchDomain(command('activate-distinct-0001', 'worker-activate', { targetRef, confirm: true }));
+    expect(seenTargets).toEqual(['b'.repeat(32)]);
+  });
 });

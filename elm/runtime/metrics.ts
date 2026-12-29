@@ -33,7 +33,7 @@ export function createMetrics(deps: MetricsDependencies = {}): {
   let inputStarted = new WeakMap<EventTarget, number>();
   let longTaskObserver: PerformanceObserver | null = null;
   let inputListener: ((event: Event) => void) | null = null;
-  let nextFrameIds = new Set<number>();
+  const nextFrameIds = new Set<number>();
   let initialHeap: number | null = null;
   let generation = 0;
 

@@ -85,7 +85,6 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
   let learnedPrefix: string | null = null;
   let provedOwnerRef: string | null = null;
   let provedAccountId: string | null = null;
-  let continuationAvailable = false;
   let stageTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
@@ -171,7 +170,6 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
       if (old.networkId === entry.networkId && old.accountId === entry.accountId && old.issuerEndpointId === entry.issuerEndpointId) removeContinuation(old);
     }
     continuations.set(ref, entry);
-    continuationAvailable = true;
     if (remembered && !persistRemembered()) entry.remembered = false;
     deps.onNotice?.({ kind: 'account-session-token', available: true, owner });
     return true;
@@ -200,7 +198,6 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
     for (const entry of [...continuations.values()]) {
       if (entry.networkId === owner.networkId && entry.accountId === owner.accountId) removeContinuation(entry);
     }
-    continuationAvailable = false;
   };
 
   function admit(record: StagedRecord, owner: OwnerSnapshot): void {
@@ -257,8 +254,6 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
       if (!current(owner) || !owner.accountId) return false;
       for (const [ref, attempt] of authAttempts) if (!sameOwner(attempt.owner, owner)) authAttempts.delete(ref);
       if (provedOwnerRef !== owner.ownerRef || provedAccountId !== owner.accountId) {
-        continuationAvailable = [...continuations.values()].some(entry => entry.networkId === owner.networkId
-          && entry.accountId === owner.accountId && entry.expiresAtMs > now());
         provedOwnerRef = owner.ownerRef;
         provedAccountId = owner.accountId;
       }
@@ -322,7 +317,6 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
       if (!current(owner) || owner.networkId !== entry.networkId || (owner.accountId !== null && owner.accountId !== entry.accountId)) return false;
       consentScopes.delete(scopeKey(entry.networkId, entry.accountId));
       removeContinuation(entry);
-      continuationAvailable = false;
       return true;
     },
     async prepareSessionTokenSasl(input: { readonly context: RequestContext; readonly continuationRef: string; readonly authContextRef: string }): Promise<SessionTokenSaslResult> {
@@ -358,10 +352,10 @@ export function createIdentityOwner(deps: IdentityOwnerDependencies) {
       for (let i = staged.length - 1; i >= 0; i -= 1) if (staged[i]?.connectionGeneration === owner.connectionGeneration && staged[i]?.physicalRef === owner.physicalRef) staged.splice(i, 1);
       for (const [ref, attempt] of authAttempts) if (sameOwner(attempt.owner, owner)
         || (owner.physicalRef !== null && attempt.owner.physicalRef === owner.physicalRef && attempt.owner.connectionGeneration === owner.connectionGeneration)) authAttempts.delete(ref);
-      if (provedOwnerRef === owner.ownerRef) { continuationAvailable = false; provedOwnerRef = null; provedAccountId = null; }
+      if (provedOwnerRef === owner.ownerRef) { provedOwnerRef = null; provedAccountId = null; }
       if (learnedPrefix) learnedPrefix = null;
     },
-    dispose(): void { disposed = true; clearStage(); learnedPrefix = null; provedOwnerRef = null; provedAccountId = null; continuationAvailable = false; authAttempts.clear(); },
+    dispose(): void { disposed = true; clearStage(); learnedPrefix = null; provedOwnerRef = null; provedAccountId = null; authAttempts.clear(); },
   });
 }
 

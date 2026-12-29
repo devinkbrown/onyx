@@ -220,7 +220,7 @@ export function createSessionRecoveryController(deps: SessionRecoveryDependencie
       stopRedirect(item, currentAttempt.owner, nodeName, 'redirect-limit');
       return true;
     }
-    let target: TrustedRecoveryEndpoint | null = null;
+    let target: TrustedRecoveryEndpoint | null;
     try { target = deps.resolveRedirectNode(item.originalNetworkId, nodeName); } catch { target = null; }
     if (!target || target.networkId !== item.originalNetworkId || target.nodeName !== nodeName || !deps.isTrustedEndpoint(target.endpointId)
       || !/^wss:\/\//u.test(target.url) || target.url.length > 2048 || /[\u0000-\u0020\u007f]/u.test(target.url)) {

@@ -220,7 +220,14 @@ shell model =
         , attribute "data-collection-open" (boolString model.clientRoomsOpen)
         , attribute "data-calls" (boolString model.callsOpen)
         ]
-        [ skipLink "onyx-main"
+        [ div
+            [ attribute "aria-hidden" "true"
+            , attribute "data-background-canvas" "true"
+            , attribute "data-background-id" (App.renderedBackground model)
+            , class "ap-background-host onyx-shell-bg"
+            ]
+            []
+        , skipLink "onyx-main"
         , View.Nav.primaryNav model
         , div [ class "onyx-shell-column" ] (shellColumn model)
         , View.Nav.mobileNav model
@@ -380,8 +387,10 @@ quickSwitchModal model =
     in
     View.QuickSwitch.view
         { query = model.quickSwitchQuery
+        , activeIndex = model.quickSwitchIndex
         , items = convoItems ++ navItems
         , onQuery = App.QuickSwitchQuery
+        , onMove = App.QuickSwitchMove
         , onClose = App.QuickSwitchClose
         }
 

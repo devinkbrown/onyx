@@ -64,14 +64,23 @@
     }
   }
 
-  /* DM search-scope proof (mirroring `classifyVaultDmSearchPrivacy`).
-     The row scan only ever covered the retired standalone v3 store; the
-     private runtime owns the v5 vault and exposes no scan, so this answers
-     exactly what the shipped client always answered there (the no-store
-     `plain` commit). Kept as its own seam so a runtime-backed proof can
-     replace it without touching Elm. */
-  function classifyVaultDm(target, onDone) {
-    onDone(target ? "plain" : "unknown");
+  /* DM search-scope proof (fail-closed): scans the private runtime's owned
+     vault for encrypted rows on `target`. Without a runtime scanner, answers
+     `"unknown"` so sensitive search queries never leak to the server. */
+  function classifyVaultDm(runtime, target, onDone) {
+    if (!target || !runtime || typeof runtime.vaultClassifyTarget !== "function") {
+      onDone("unknown");
+      return;
+    }
+    try {
+      Promise.resolve(runtime.vaultClassifyTarget(target)).then(function (verdict) {
+        onDone(verdict === "encrypted" || verdict === "plain" ? verdict : "unknown");
+      }, function () {
+        onDone("unknown");
+      });
+    } catch (err) {
+      onDone("unknown");
+    }
   }
 
   /* Resume credential bytes are owned by the private runtime module. */
@@ -160,12 +169,19 @@
         return b64encodeUtf8("\0" + String(nick) + "\0" + saslCreds.password);
       },
       scramFirst: function (nick, nonceOverride, mech) {
+        if (!saslCreds.password) {
+          scramExchange = null;
+          return { bare: "", payload: null };
+        }
         var nonce = nonceOverride || scramNonce();
         /* RFC 5802 saslname: '=' -> '=3D' first, then ',' -> '=2C'. */
         var saslName = String(nick).replace(/=/g, "=3D").replace(/,/g, "=2C");
         var bare = "n=" + saslName + ",r=" + nonce;
         scramExchange = { nick: String(nick), clientFirstBare: bare, nonce: nonce, mech: mech === "SCRAM-SHA-512" ? "SCRAM-SHA-512" : "SCRAM-SHA-256", expectedServerSig: undefined };
-        return { bare: bare, payload: btoa("n,," + bare) };
+        return { bare: bare, payload: b64encodeUtf8("n,," + bare) };
+      },
+      hasPendingVerify: function () {
+        return scramExchange !== null && scramExchange.expectedServerSig !== undefined;
       },
       scramNext: async function (challengeB64) {
         var state = scramExchange;
@@ -176,10 +192,13 @@
       scramFinal: async function (challengeB64) {
         var state = scramExchange;
         if (!state) return { kind: "fail", reason: "SASL authentication failed: no SCRAM exchange in flight" };
+        if (!saslCreds.password) {
+          scramExchange = null;
+          return { kind: "fail", reason: "SASL authentication failed: no password held" };
+        }
         var serverFirst;
         try {
-          var raw = atob(String(challengeB64));
-          serverFirst = raw;
+          serverFirst = new TextDecoder("utf-8", { fatal: true }).decode(b64decodeBytes(String(challengeB64)));
         } catch (err) {
           scramExchange = null;
           return { kind: "fail", reason: "SASL authentication failed: SCRAM: invalid challenge encoding" };
@@ -245,7 +264,7 @@
           var serverSig = await scramHmac(serverKey, enc.encode(authMessage), params.hash);
           state.expectedServerSig = b64encodeBytes(serverSig);
           var clientFinal = withoutProof + ",p=" + b64encodeBytes(proof);
-          return { kind: "send", payload: btoa(clientFinal) };
+          return { kind: "send", payload: b64encodeUtf8(clientFinal) };
         } catch (err) {
           scramExchange = null;
           return { kind: "fail", reason: "SASL authentication failed: SCRAM error: " + (err && err.message ? err.message : err) };
@@ -260,19 +279,19 @@
         }
         var serverFinal;
         try {
-          serverFinal = atob(String(challengeB64));
+          serverFinal = new TextDecoder("utf-8", { fatal: true }).decode(b64decodeBytes(String(challengeB64)));
         } catch (err) {
           scramExchange = null;
           return { kind: "fail", reason: "SASL authentication failed: invalid server-final encoding" };
         }
-        if (serverFinal.indexOf("e=") === 0) {
+        if (serverFinal.indexOf("e=") === 0 || serverFinal.indexOf(",e=") !== -1) {
           scramExchange = null;
-          return { kind: "fail", reason: "SASL authentication failed: server rejected proof (" + serverFinal.slice(2) + ")" };
+          return { kind: "fail", reason: "SASL authentication failed: server rejected proof" };
         }
-        var match = /(?:^|,)v=([^,]*)/.exec(serverFinal);
+        var match = /^v=([A-Za-z0-9+/]+={0,2})$/.exec(serverFinal);
         var received = match ? match[1] : undefined;
+        scramExchange = null;
         if (received === undefined || !scramEqual(received, expected)) {
-          scramExchange = null;
           return { kind: "fail", reason: "SASL authentication failed: server signature mismatch" };
         }
         return { kind: "verified" };
@@ -457,7 +476,16 @@
             db.createObjectStore(SEARCH_STORE, { keyPath: "id" });
           }
         };
-        req.onsuccess = function () { finish(req.result); };
+        req.onsuccess = function () {
+          var db = req.result;
+          var drop = function () {
+            if (searchDbPromise) searchDbPromise = null;
+            try { db.close(); } catch (err) { /* already closed */ }
+          };
+          db.onversionchange = drop;
+          db.onclose = function () { if (searchDbPromise) searchDbPromise = null; };
+          finish(db);
+        };
         req.onerror = function () { finish(null); };
         req.onblocked = function () { finish(null); };
       } catch (err) {
@@ -1284,14 +1312,6 @@
     });
   }
 
-  function probeWinnerHost(wss) {
-    try {
-      return new URL(wss).host.toLowerCase();
-    } catch (err) {
-      return "";
-    }
-  }
-
   /* Upload + link-preview bridge — mirrors `src/lib/upload/upload.ts`
      (multipart POST of the `file` field, bounded response) and the
      fetch half of `src/lib/preview/linkPreview.ts` (same-origin
@@ -1315,6 +1335,33 @@
       if (isFinite(length) && length > cap) {
         return Promise.resolve(null);
       }
+    }
+    if (response.body && typeof response.body.getReader === "function") {
+      var reader = response.body.getReader();
+      var chunks = [];
+      var total = 0;
+      var readChunk = function () {
+        return reader.read().then(function (step) {
+          if (step.done) {
+            var merged = new Uint8Array(total);
+            var offset = 0;
+            for (var i = 0; i < chunks.length; i++) {
+              merged.set(chunks[i], offset);
+              offset += chunks[i].byteLength;
+            }
+            return new TextDecoder("utf-8").decode(merged);
+          }
+          var value = step.value;
+          total += value ? value.byteLength : 0;
+          if (total > cap) {
+            try { reader.cancel(); } catch (err) { /* ignore */ }
+            return null;
+          }
+          if (value && value.byteLength) chunks.push(value);
+          return readChunk();
+        });
+      };
+      return readChunk().catch(function () { return null; });
     }
     return Promise.resolve()
       .then(function () { return response.text(); })
@@ -1462,6 +1509,9 @@ var PUBLIC_FEED_MAX_BYTES = 256 * 1024;
 var PUBLIC_FEED_TIMEOUT_MS = 8000;
 function fetchPublicFeed(url) {
   if (typeof fetch !== "function") return Promise.resolve({ ok: false, status: 0, body: "" });
+  if (typeof location !== "undefined" && location.origin && !previewEndpointAllowed(url, location.origin)) {
+    return Promise.resolve({ ok: false, status: 0, body: "" });
+  }
   var controller = (typeof AbortController === "function") ? new AbortController() : null;
   var timeout = setTimeout(function () {
     try { if (controller) controller.abort(); } catch (err) { /* already settled */ }
@@ -2085,21 +2135,6 @@ function fetchPublicFeed(url) {
       });
     }
 
-    if (runtime && app.ports.runtimeResumeCredential && typeof runtime.resumeCredential === "function") {
-      app.ports.runtimeResumeCredential.subscribe(function (req) {
-        if (req && typeof req.credentialRef === "string") {
-          try {
-            Promise.resolve(runtime.resumeCredential(req.credentialRef)).then(function (admission) {
-              /* The credential owner publishes state separately. Keep the
-                 admission result observed so async lease failures cannot
-                 become unhandled rejections or be mistaken for success. */
-              if (!admission || (admission.kind !== "transport-admitted" && admission.kind !== "blocked" && admission.kind !== "unknown")) return;
-            }).catch(function () { /* private owner publishes bounded failure state */ });
-          } catch (_err) { /* private owner rejects stale references */ }
-        }
-      });
-    }
-
     if (runtime && app.ports.runtimeForgetCredential && typeof runtime.forgetCredential === "function") {
       app.ports.runtimeForgetCredential.subscribe(function (req) {
         if (req && typeof req.credentialRef === "string") {
@@ -2156,11 +2191,12 @@ function fetchPublicFeed(url) {
           catch (err) { admission = { kind: "unknown", reason: "transport-error" }; }
           var status = admission && admission.kind === "transport-admitted" ? "transport-admitted"
             : admission && admission.kind === "blocked" ? "blocked:" + admission.reason : "unknown";
-          try { app.ports.runtimeCapabilityAdmission.send({ roundRef: req.roundRef, names: [], status: status }); } catch (err) { /* Elm retired */ }
           if (status === "blocked:backpressure" && attempt < 2) {
             attempt += 1;
             globalThis.setTimeout(sendEnd, 100 * attempt);
+            return;
           }
+          try { app.ports.runtimeCapabilityAdmission.send({ roundRef: req.roundRef, names: [], status: status }); } catch (err) { /* Elm retired */ }
         };
         sendEnd();
       });
@@ -2188,13 +2224,12 @@ function fetchPublicFeed(url) {
         var current;
         try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
         if (!current || current.ownerRef !== req.ownerRef || current.accountGeneration !== req.accountGeneration
-          || current.connectionGeneration !== req.connectionGeneration) { password = ""; refuse("owner"); return; }
-        if (!password || new TextEncoder().encode(password).byteLength < 8) { password = ""; refuse("password"); return; }
+          || current.connectionGeneration !== req.connectionGeneration) { refuse("owner"); return; }
+        if (!password || new TextEncoder().encode(password).byteLength < 8) { refuse("password"); return; }
         var admission = null;
         try { admission = runtime.privateIdentify({ account: req.account, password: password, requestId: req.requestId,
           ownerRef: req.ownerRef, accountGeneration: req.accountGeneration, connectionGeneration: req.connectionGeneration }); }
         catch (_error) { /* never log credentials */ }
-        password = "";
         if (!admission || admission.kind === "blocked") refuse(admission && admission.reason ? String(admission.reason) : "blocked");
       });
     }
@@ -2666,9 +2701,9 @@ function fetchPublicFeed(url) {
     if (app.ports.navigationLoad) {
       app.ports.navigationLoad.subscribe(function (req) {
         var value = null;
+        var key = req && typeof req.key === "string" ? req.key : "";
         try {
-          var key = req && typeof req.key === "string" ? req.key : "";
-          if (key && typeof window !== "undefined" && window.localStorage) {
+          if (key && key.indexOf("onyx:") === 0 && typeof window !== "undefined" && window.localStorage) {
             var raw = window.localStorage.getItem(key);
             if (raw && raw.length <= 2 * 1024 * 1024) value = JSON.parse(raw);
           }
@@ -2680,7 +2715,7 @@ function fetchPublicFeed(url) {
     }
     if (app.ports.navigationSave) {
       app.ports.navigationSave.subscribe(function (req) {
-        if (!req || typeof req.key !== "string" || !req.key || typeof req.json !== "string") return;
+        if (!req || typeof req.key !== "string" || req.key.indexOf("onyx:") !== 0 || typeof req.json !== "string" || req.json.length > 2 * 1024 * 1024) return;
         try { writeSlot(req.key, req.json); } catch (err) { /* non-fatal */ }
       });
     }
@@ -3407,7 +3442,7 @@ function fetchPublicFeed(url) {
       app.ports.vaultClassifyDm.subscribe(function (req) {
         var target = (req && req.target) || "";
         if (!target) return;
-        classifyVaultDm(target, function (privacy) {
+        classifyVaultDm(runtime, target, function (privacy) {
           try {
             if (app.ports.vaultDmPrivacyClassified) {
               app.ports.vaultDmPrivacyClassified.send({ target: target, privacy: privacy });
@@ -3563,7 +3598,7 @@ function fetchPublicFeed(url) {
           if (document.querySelector && document.querySelector('[role="dialog"][aria-modal="true"]')) return;
           var rows = document.querySelectorAll ? Array.prototype.slice.call(document.querySelectorAll(".onyx-rail-conversation")) : [];
           if (rows.length === 0) return;
-          var idx = rows.findIndex(function (el) { return el.getAttribute("aria-current") === "page" || el.classList.contains("active"); });
+          var idx = rows.findIndex(function (el) { return el.getAttribute("aria-current") === "true" || el.getAttribute("aria-current") === "page" || el.classList.contains("onyx-rail-active") || el.classList.contains("active"); });
           var next = idx < 0 ? 0 : (idx + (key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
           if (rows[next]) { e.preventDefault(); rows[next].click(); }
           return;
@@ -3859,6 +3894,7 @@ function fetchPublicFeed(url) {
           try {
             var seen = {};
             var pairs = (req && Array.isArray(req.tokens)) ? req.tokens : [];
+            root.dataset.themeCustom = pairs.length > 0 ? "true" : "false";
             for (var i = 0; i < pairs.length; i++) {
               var pair = pairs[i];
               if (!Array.isArray(pair) || typeof pair[0] !== "string") continue;
@@ -4501,7 +4537,6 @@ function fetchPublicFeed(url) {
         var password = passwordInput && typeof passwordInput.value === "string" ? passwordInput.value : "";
         if (passwordInput) passwordInput.value = "";
         sasl.setCredentials(req && req.account, password, req && req.hasClientCert);
-        password = "";
       });
     }
     if (app.ports.saslRespond) {
@@ -4524,7 +4559,6 @@ function fetchPublicFeed(url) {
             app.ports.saslFailed.send({ reason: "SASL authentication failed: no password held" });
           } else {
             var admission = sendPrivateSasl(blob);
-            blob = "";
             if (admission && admission.kind !== "transport-admitted" && runtime.isSaslContextCurrent(saslContext)) app.ports.saslFailed.send({ reason: "SASL response could not be sent" });
             if (saslContext) runtime.clearSaslContext(saslContext);
           }
@@ -4541,15 +4575,30 @@ function fetchPublicFeed(url) {
               runtime.clearSaslContext(saslContext);
             }
             else if (out.kind === "fail") {
+              sasl.clearCredentials();
               app.ports.saslFailed.send({ reason: "SASL authentication failed" });
               runtime.clearSaslContext(saslContext);
             } else if (out.kind === "verified") {
+              sasl.clearCredentials();
+              if (app.ports.saslScramVerified && typeof app.ports.saslScramVerified.send === "function") {
+                app.ports.saslScramVerified.send({ mech: mech });
+              }
               runtime.clearSaslContext(saslContext);
             }
-            /* "verified" needs no reply: the trailing 903 completes login. */
           };
           if (param === "+") {
-            done({ kind: "send", payload: sasl.scramFirst(nick, undefined, mech).payload });
+            try {
+              var first = sasl.scramFirst(nick, undefined, mech);
+              if (!first || !first.payload) {
+                done({ kind: "fail", reason: "SASL authentication failed: no password held" });
+              } else {
+                done({ kind: "send", payload: first.payload });
+              }
+            } catch (_err) {
+              done({ kind: "fail", reason: "SASL authentication failed" });
+            }
+          } else if (sasl.hasPendingVerify()) {
+            done(sasl.scramVerify(param));
           } else {
             sasl.scramNext(param).then(done, function (_err) {
               if (saslContext && runtime && runtime.isSaslContextCurrent(saslContext)) app.ports.saslFailed.send({ reason: "SASL authentication failed" });
@@ -4569,6 +4618,7 @@ function fetchPublicFeed(url) {
     if (app.ports.saslTimerClear) {
       app.ports.saslTimerClear.subscribe(function () {
         saslGuard.clear();
+        sasl.clearCredentials();
       });
     }
 
@@ -5009,6 +5059,124 @@ function fetchPublicFeed(url) {
           picker.click();
         } catch (err) {
           if (picker) closeUploadPicker(picker);
+        }
+      });
+    }
+
+    var composerDropSeq = 0;
+    function stageComposerFiles(fileList) {
+      if (!app.ports.uploadPicked || !fileList || !fileList.length) return false;
+      var files = [];
+      var held = [];
+      for (var i = 0; i < fileList.length; i += 1) {
+        var f = fileList[i];
+        if (!f) continue;
+        files.push({ name: f.name || "pasted-image.png", size: f.size || 0, mime: f.type || "" });
+        held.push(f);
+      }
+      if (!held.length) return false;
+      composerDropSeq += 1;
+      var dropKey = "drop-" + String(composerDropSeq) + "-" + String(Date.now());
+      pendingUploadFiles[dropKey] = held;
+      try {
+        app.ports.uploadPicked.send({ key: dropKey, files: files });
+      } catch (err) { /* port gone */ }
+      return true;
+    }
+
+    function composerFormFor(target) {
+      return target && typeof target.closest === "function" ? target.closest(".onyx-composer") : null;
+    }
+
+    function handleComposerDragOver(event) {
+      var form = composerFormFor(event.target);
+      if (!form) return;
+      var dt = event.dataTransfer;
+      if (!dt || !dt.types || Array.prototype.indexOf.call(dt.types, "Files") === -1) return;
+      event.preventDefault();
+      form.classList.add("is-drag-over");
+    }
+
+    function handleComposerDragLeave(event) {
+      var form = composerFormFor(event.target);
+      if (!form) return;
+      if (event.relatedTarget && form.contains(event.relatedTarget)) return;
+      form.classList.remove("is-drag-over");
+    }
+
+    function handleComposerDrop(event) {
+      var form = composerFormFor(event.target);
+      if (!form) return;
+      form.classList.remove("is-drag-over");
+      var dt = event.dataTransfer;
+      if (!dt || !dt.files || !dt.files.length) return;
+      event.preventDefault();
+      stageComposerFiles(dt.files);
+    }
+
+    function handleComposerPaste(event) {
+      var target = event.target;
+      if (!target || target.id !== "onyx-composer-input") return;
+      var cd = event.clipboardData;
+      if (!cd) return;
+      var images = [];
+      if (cd.items && cd.items.length) {
+        for (var i = 0; i < cd.items.length; i += 1) {
+          var item = cd.items[i];
+          if (item && item.kind === "file" && typeof item.type === "string" && item.type.indexOf("image/") === 0) {
+            var file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
+            if (file) images.push(file);
+          }
+        }
+      } else if (cd.files && cd.files.length) {
+        for (var j = 0; j < cd.files.length; j += 1) {
+          var cf = cd.files[j];
+          if (cf && typeof cf.type === "string" && cf.type.indexOf("image/") === 0) images.push(cf);
+        }
+      }
+      if (!images.length) return;
+      event.preventDefault();
+      stageComposerFiles(images);
+    }
+
+    var hasDomListeners = typeof document !== "undefined" && typeof document.addEventListener === "function";
+    if (hasDomListeners) {
+      document.addEventListener("dragover", handleComposerDragOver);
+      document.addEventListener("dragleave", handleComposerDragLeave);
+      document.addEventListener("drop", handleComposerDrop);
+      document.addEventListener("paste", handleComposerPaste);
+    }
+    function handleNetworkOnline() {
+      if (typeof document === "undefined") return;
+      var el = document.getElementById("onyx-platform-status");
+      if (el && el.dataset && el.dataset.offline === "true") { el.textContent = ""; delete el.dataset.offline; }
+    }
+    function handleNetworkOffline() {
+      if (typeof document === "undefined") return;
+      var el = document.getElementById("onyx-platform-status");
+      if (el && typeof location !== "undefined" && location.protocol !== "zero:") {
+        el.textContent = "You are offline. Drafts and local history stay on this device.";
+        if (el.dataset) el.dataset.offline = "true";
+      }
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", handleNetworkOnline);
+      window.addEventListener("offline", handleNetworkOffline);
+    }
+    if (runtime && typeof runtime.onDispose === "function") {
+      runtime.onDispose(function () {
+        if (hasDomListeners) {
+          document.removeEventListener("dragover", handleComposerDragOver);
+          document.removeEventListener("dragleave", handleComposerDragLeave);
+          document.removeEventListener("drop", handleComposerDrop);
+          document.removeEventListener("paste", handleComposerPaste);
+        }
+        if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+          window.removeEventListener("online", handleNetworkOnline);
+          window.removeEventListener("offline", handleNetworkOffline);
+        }
+        for (var key in pendingUploadFiles) {
+          if (Object.prototype.hasOwnProperty.call(pendingUploadFiles, key)) delete pendingUploadFiles[key];
         }
       });
     }
@@ -5654,12 +5822,12 @@ function fetchPublicFeed(url) {
 
     app.ports.roomOpenRequest.subscribe(function (req) {
       var fail = function () { app.ports.roomOpenFailed.send({ room: req && req.room || "", messageId: req && req.messageId || "", envelope: req && req.envelope || "" }); };
-      var owner = null; try { owner = runtime ? runtime.ownerSnapshot() : null; } catch (_e) { owner = null; }
+      var owner; try { owner = runtime ? runtime.ownerSnapshot() : null; } catch (_e) { owner = null; }
       if (!owner || !req || typeof req.room !== "string" || typeof req.envelope !== "string" || typeof runtime.openRoomFromCurrentEpoch !== "function") { fail(); return; }
       var bytes = new Uint8Array(18); crypto.getRandomValues(bytes);
       var requestId = Array.from(bytes, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("").slice(0, 32);
       Promise.resolve(runtime.openRoomFromCurrentEpoch({ owner: owner, conversationId: req.room, envelope: req.envelope, requestId: requestId })).then(function (plaintext) {
-        var current = null; try { current = runtime.ownerSnapshot(); } catch (_e) { current = null; }
+        var current; try { current = runtime.ownerSnapshot(); } catch (_e) { current = null; }
         if (!current || current.ownerRef !== owner.ownerRef || current.connectionGeneration !== owner.connectionGeneration || current.accountGeneration !== owner.accountGeneration) return;
         if (typeof plaintext === "string") app.ports.roomOpened.send({ room: req.room, messageId: req.messageId, envelope: req.envelope, plaintext: plaintext });
         else fail();
@@ -5702,10 +5870,10 @@ function fetchPublicFeed(url) {
         && req.accountGeneration === owner.accountGeneration
         && req.connectionGeneration === owner.connectionGeneration);
       if (!stampMatches || typeof runtime.openDmFromCurrentPeer !== "function") {
-        app.ports.dmOpenFailed.send({ peer: req && req.peer || "", messageId: req && req.messageId || "", keyChanged: true });
+        app.ports.dmOpenFailed.send({ peer: req && req.peer || "", messageId: req && req.messageId || "", keyChanged: false });
         return;
       }
-      var requestId = "";
+      var requestId;
       try {
         var requestBytes = new Uint8Array(16);
         global.crypto.getRandomValues(requestBytes);
@@ -5713,12 +5881,12 @@ function fetchPublicFeed(url) {
         requestBytes.fill(0);
       } catch (_error) { requestId = ""; }
       if (!requestId) {
-        app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
+        app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: false });
         return;
       }
       Promise.resolve(runtime.openDmFromCurrentPeer({ owner: owner, conversationId: req.peer, envelope: req.envelope, requestId: requestId }))
         .then(function (plaintext) {
-          var current = null;
+          var current;
           try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
           if (!current || current.ownerRef !== owner.ownerRef || current.accountGeneration !== owner.accountGeneration
             || current.connectionGeneration !== owner.connectionGeneration) return;
@@ -5728,11 +5896,11 @@ function fetchPublicFeed(url) {
             app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
           }
         }, function () {
-          var current = null;
+          var current;
           try { current = runtime.ownerSnapshot(); } catch (_error) { current = null; }
           if (current && current.ownerRef === owner.ownerRef && current.accountGeneration === owner.accountGeneration
             && current.connectionGeneration === owner.connectionGeneration) {
-            app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: true });
+            app.ports.dmOpenFailed.send({ peer: req.peer, messageId: req.messageId, keyChanged: false });
           }
         });
     });

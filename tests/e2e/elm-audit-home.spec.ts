@@ -68,7 +68,7 @@ test('a malformed read marker keeps a background mention unread', async ({ page 
   );
   await expect(home.getByRole('button', { name: '#quiet, Room, 1 mention' })).toBeVisible();
   await page.getByTestId('inbox-bell').click();
-  const inbox = page.getByRole('dialog', { name: 'Notification inbox' });
+  const inbox = page.getByRole('dialog', { name: 'Inbox' });
   const mention = inbox.getByTestId('inbox-row').filter({ hasText: 'kai, please read this' });
   await expect(mention).toBeVisible();
   await expect(mention.getByText('Unread', { exact: true })).toHaveCount(1);

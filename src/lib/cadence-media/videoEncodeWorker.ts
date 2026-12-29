@@ -228,6 +228,7 @@ async function captureLoop(s: WorkerState): Promise<void> {
           type: 'error',
           msg: `Encoder init failed: ${err instanceof Error ? err.message : String(err)}`,
         });
+        frame.close();
         s.stopped = true;
         break;
       }

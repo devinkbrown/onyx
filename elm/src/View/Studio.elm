@@ -426,7 +426,7 @@ generateCol model =
             ]
         , div [ class "ts-factory__actions" ]
             [ btn "primary" "sm" [ attribute "data-testid" "ts-generate", onClick StudioGenerate ] [ text "[generate]" ]
-            , btn "ghost" "sm" [ attribute "data-testid" "ts-randomize", onClick StudioRandomize ] [ text "[🎲 randomize]" ]
+            , btn "ghost" "sm" [ attribute "data-testid" "ts-randomize", onClick StudioRandomize ] [ text "[randomize]" ]
             , tip "top" (btn "ghost" "sm" [ attribute "data-testid" "ts-seed-from-current", onClick StudioSeedFromCurrent, title "Recover a seed from the palette that is live right now." ] [ text "[seed from current]" ])
             , div [ class "ts-seed-transfer", attribute "role" "group", attribute "aria-label" "Portable seed transfer" ]
                 [ tip "top" (seedExportBtn model)
@@ -664,7 +664,7 @@ baseSection : Model -> Html Msg
 baseSection model =
     section [ class "ts-section", attribute "aria-labelledby" "ts-base-label" ]
         [ h2 [ class "ts-section__heading", id "ts-base-label" ] [ text "Base theme" ]
-        , div [ class "ts-theme-grid", attribute "role" "radiogroup", attribute "aria-label" "Select base theme" ]
+        , div [ class "ts-theme-grid", attribute "role" "group", attribute "aria-label" "Select base theme" ]
             (List.map (baseChip model) ThemeLook.themeMeta
                 ++ List.map (customChip model) model.studioCustoms
             )
@@ -737,7 +737,7 @@ backgroundSection : Model -> Html Msg
 backgroundSection model =
     section [ class "ts-section", attribute "aria-labelledby" "ts-bg-label" ]
         [ h2 [ class "ts-section__heading", id "ts-bg-label" ] [ text "Background" ]
-        , div [ class "ts-theme-grid", attribute "role" "radiogroup", attribute "aria-label" "Select background" ]
+        , div [ class "ts-theme-grid", attribute "role" "group", attribute "aria-label" "Select background" ]
             (bgChip model "auto" "Auto" "match theme" "ts-bg-chip-auto"
                 :: List.map
                     (\opt ->
@@ -1047,14 +1047,14 @@ preview =
                     , pvMsg "21:09" "var(--shu)" "rei" "a coral light drifting through dark water" False
                     ]
                 , div [ class "ts-pv-actions" ]
-                    [ button [ Html.Attributes.type_ "button", class "ts-pv-btn ts-pv-btn--primary", tabindex -1 ] [ text "join call" ]
-                    , button [ Html.Attributes.type_ "button", class "ts-pv-btn ts-pv-btn--danger", tabindex -1 ] [ text "leave" ]
+                    [ span [ class "ts-pv-btn ts-pv-btn--primary" ] [ text "join call" ]
+                    , span [ class "ts-pv-btn ts-pv-btn--danger" ] [ text "leave" ]
                     ]
                 , div [ class "ts-pv-composer" ]
                     [ span [ class "ts-pv-composer__prompt" ] [ text "›" ]
                     , span [ class "ts-pv-composer__ghost" ] [ text "message #general" ]
                     , span [ class "ts-pv-composer__cursor" ] [ text "█" ]
-                    , button [ Html.Attributes.type_ "button", class "ts-pv-btn ts-pv-btn--primary ts-pv-btn--send", tabindex -1 ] [ text "send" ]
+                    , span [ class "ts-pv-btn ts-pv-btn--primary ts-pv-btn--send" ] [ text "send" ]
                     ]
                 ]
             , div [ class "ts-pv-members" ]

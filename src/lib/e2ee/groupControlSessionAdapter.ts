@@ -1055,7 +1055,7 @@ export function createGroupControlSessionAdapter(
           zeroResolution(resolution);
           return outcome('ignored', 'destroyed', initial);
         }
-        let authorized: boolean | 'checkpoint-required' = false;
+        let authorized: boolean | 'checkpoint-required';
         try { authorized = commitHash !== null ? await options.onVerifiedCommit({ room: delivery.channel, fromAccount: delivery.fromAccount, fromDevice: delivery.fromDevice, commit: record, commitHash,
           ...(resolution.trust === 'first-use' ? { firstUseSignerPub: resolution.directoryKey } : {}) }) : false; }
         catch { authorized = false; }

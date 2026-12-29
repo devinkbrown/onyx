@@ -16,6 +16,7 @@ a nested form, so Enter in the composer still sends.
 
 import App exposing (Model, Msg(..))
 import Dict
+import Emoji
 import Html exposing (Html, button, div, form, input, label, li, p, progress, span, text, textarea, ul)
 import Html.Attributes exposing (attribute, autofocus, class, classList, disabled, placeholder, title, type_, value)
 import Html.Attributes as Attr
@@ -57,13 +58,11 @@ composer model =
             model.composerToolsOpen || model.scheduleOpen || not (List.isEmpty model.attachments)
 
         canSaveOrSend =
-            case editingNow of
-                Nothing ->
-                    True
+            not (String.isEmpty (String.trim model.composer))
+                || (editingNow == Nothing && not (List.isEmpty model.attachments))
 
-                Just _ ->
-                    not (String.isEmpty (String.trim model.composer))
-                        && List.isEmpty model.attachments
+        composerBytes =
+            App.utf8ByteLength model.composer
     in
     form [ class "onyx-composer", onSubmit ComposerSend ]
         [ if not model.threadFollowing && model.activeChannel /= Nothing then
@@ -165,7 +164,28 @@ composer model =
               else
                 text ""
             , attachments model
+            , emojiPicker model
             , sendLater model
+            , if composerBytes > 300 then
+                span
+                    [ classList [ ( "onyx-composer-bytes", True ), ( "onyx-composer-bytes--warn", composerBytes > 400 ) ]
+                    , attribute "role" "status"
+                    , attribute "aria-live" "polite"
+                    ]
+                    [ text
+                        (String.fromInt composerBytes
+                            ++ " B"
+                            ++ (if composerBytes > 400 then
+                                    " · multiline"
+
+                                else
+                                    ""
+                               )
+                        )
+                    ]
+
+              else
+                text ""
             ]
         , case model.composerError of
             Just err ->
@@ -540,6 +560,42 @@ clippedText text =
 
     else
         text
+
+
+emojiPicker : Model -> Html Msg
+emojiPicker model =
+    div [ class "onyx-composer-emoji-wrap" ]
+        [ button
+            [ type_ "button"
+            , class "onyx-composer-emoji-btn"
+            , attribute "aria-label" "Insert emoji"
+            , attribute "aria-expanded" (boolString model.composerEmojiOpen)
+            , attribute "aria-haspopup" "dialog"
+            , onClick ComposerEmojiToggle
+            ]
+            [ span [ class "onyx-icon", attribute "data-icon" "smile", attribute "aria-hidden" "true" ] [] ]
+        , if model.composerEmojiOpen then
+            div
+                [ class "onyx-composer-emoji-pop"
+                , attribute "role" "dialog"
+                , attribute "aria-label" "Emoji picker"
+                ]
+                (List.map
+                    (\entry ->
+                        button
+                            [ type_ "button"
+                            , class "onyx-composer-emoji-pick"
+                            , attribute "aria-label" (":" ++ entry.shortcode ++ ":")
+                            , onClick (ComposerEmojiPick entry.emoji)
+                            ]
+                            [ text entry.emoji ]
+                    )
+                    Emoji.emojiList
+                )
+
+          else
+            text ""
+        ]
 
 
 {-| Attachment staging (mirroring the composer attach surface:

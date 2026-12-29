@@ -122,6 +122,41 @@ filterTab active ( filter, label ) =
              else
                 "false"
             )
+        , on "keydown"
+            (Decode.field "key" Decode.string
+                |> Decode.andThen
+                    (\evKey ->
+                        let
+                            order =
+                                [ Pictures, Files, Links ]
+
+                            step delta =
+                                let
+                                    idx =
+                                        case active of
+                                            Pictures -> 0
+                                            Files -> 1
+                                            Links -> 2
+
+                                    nextIdx =
+                                        modBy 3 (idx + delta)
+                                in
+                                order
+                                    |> List.drop nextIdx
+                                    |> List.head
+                                    |> Maybe.map (\f -> Decode.succeed (MediaIndexFilter { filter = f }))
+                                    |> Maybe.withDefault (Decode.fail "none")
+                        in
+                        if evKey == "ArrowRight" then
+                            step 1
+
+                        else if evKey == "ArrowLeft" then
+                            step -1
+
+                        else
+                            Decode.fail "other"
+                    )
+            )
         , onClick (MediaIndexFilter { filter = filter })
         ]
         [ text label ]
@@ -238,15 +273,26 @@ pictureRow model entry =
         [ span [ class "room-media-index-picture-frame" ]
             [ case allowedHref of
                 Just href ->
-                    img
-                        [ src href
-                        , attribute "alt" ""
-                        , attribute "loading" "lazy"
-                        , attribute "decoding" "async"
-                        , attribute "referrerpolicy" "no-referrer"
-                        , on "error" (Decode.succeed (PreviewMediaFailed href))
-                        ]
-                        []
+                    if Set.member href model.previewMediaFailed then
+                        span [ class "room-media-index-picture-fallback" ] [ text "Preview unavailable" ]
+
+                    else
+                        button
+                            [ type_ "button"
+                            , class "room-media-index-picture-open"
+                            , attribute "aria-label" ("Open picture " ++ label)
+                            , onClick (MediaLightboxOpen href)
+                            ]
+                            [ img
+                                [ src href
+                                , attribute "alt" ""
+                                , attribute "loading" "lazy"
+                                , attribute "decoding" "async"
+                                , attribute "referrerpolicy" "no-referrer"
+                                , on "error" (Decode.succeed (PreviewMediaFailed href))
+                                ]
+                                []
+                            ]
 
                 Nothing ->
                     if loadable then

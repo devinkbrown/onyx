@@ -11,8 +11,8 @@
     "client_mode": ["navigate-existing", "auto"]
   },
   "orientation": "any",
-  "background_color": "#05070a",
-  "theme_color": "#05070a",
+  "background_color": "#0e1518",
+  "theme_color": "#0e1518",
   "categories": ["social", "productivity", "utilities"],
   "shortcuts": [
     {

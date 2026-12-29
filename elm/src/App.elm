@@ -1,4 +1,4 @@
-module App exposing (accessDeskAvailable, accessDeskLevels, canEditRoomPolicy, roomPolicyReady, canCreateSessionAttachment, connectGateVisible, conversations, navSelect, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, attachmentPrivacyError, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, canOpenModerationPanel, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, answerCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForNewestRows, threadNewestVisibleRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor, retainMessages, maxPreviewSetEntries)
+module App exposing (accessDeskAvailable, accessDeskLevels, canEditRoomPolicy, roomPolicyReady, canCreateSessionAttachment, connectGateVisible, conversations, navSelect, requestStatsIndex, requestStatus, ServiceIntegrationForm, emptyServiceIntegrationForm, mediaConsentScope, runtimeDomainActionIsAuthoring, serviceIntegrationFormIsDirty, AttachmentStatus(..), Channel, ChatMessage, ConnectionState(..), DownloadCopy(..), GuidesShare(..), InviteCopy(..), Member, MessageReaction, Model, Msg(..), Outbound(..), OutboxEntry, ReclaimPhase(..), RuntimeOwnerStamp, StagedAttachment, dmAttachmentBlocked, attachmentPrivacyError, SaslExchange(..), SessionReclaimNotice, StatsShare(..), ServerSearchStatus(..), VaultHit, VaultRow, VaultSearchMode(..), VaultSearchStatus(..), appearancePreviewMotion, backgroundDirty, blank, displayBody, downloadAvailabilityFor, downloadCatalogState, downloadCopiesReverted, downloadCopyForKey, downloadCopyState, downloadShaFor, downloadShaLoading, foldLine, foldChannelModeIs, foldCreationTime, parseBoundedUnix, maxCreationUnix, ServerStats, PingProbe, emptyServerStats, maxLatencyHistory, latencyProbeIntervalMs, secondOrFirst, latencyCookie, fireLatencyPing, foldLatencyPong, parseLusersCount, parseLenientInt, foldLusers, formatClockUtc, formatRowClock, guidesPlanExport, init, installedGroupEpoch, inviteCard, inviteJoinHref, inviteSignInHref, isInstallPath, messageLocked, millisToIso, onyxosStageIds, parseNameBlocklist, maxHighlightWords, maxHighlightWordLength, normalizeHighlightWord, parseHighlightWords, addHighlightWord, removeHighlightWord, highlightWordsSaveOut, maxChannelNotifyEntries, maxChannelNotifyChannelLength, ChannelNotifyEntry, isValidNotifyChannel, parseChannelNotifyEntries, setChannelNotify, slashChannelTarget, runSlashNotifyMode, maxStarredChannels, parseStarredChannels, starredSaveOut, starChannel, unstarChannel, runSlashStar, maxForumChannels, parseForumChannels, forumChannelsSaveOut, forumPinnedFor, followActiveFor, topicFollowedFor, openPinnedForum, expandSlashTextCommand, takeNonSpaceChars, sendRawSlashCommand, maxAutoJoinChannels, parseAutoJoinChannels, autoJoinSaveOut, addAutoJoin, removeAutoJoin, maxChannelColorEntries, ChannelColorEntry, isValidChannelColor, normalizeChannelColor, parseChannelColorEntries, channelColorsSaveOut, setChannelColor, clearChannelColor, scheduleOwner, ownedScheduledMessages, ownedScheduledMessageCount, scheduledSaveOut, requestScheduleMessage, requestCancelScheduledMessage, purgeScheduledForOwner, ScheduledInflight, ScheduledClaimAsk, ScheduledLabelLink, foldScheduledFenceResult, foldScheduledAddResult, foldScheduledCancelResult, dropScheduledLabelsFor, dispatchableScheduledRow, fireScheduledDispatch, mintScheduledClaimTokens, releaseScheduledDispatch, clearDispatchClaims, foldScheduledDispatchResult, settleAllUnadmitted, sendGrantedClaims, sendValidClaims, takeScheduledLabel, admitSchedulePending, admitScheduledSend, rejectScheduledSend, scheduledSentToast, scheduledUncertainToast, schedulePresetEpoch, openSchedulePopover, submitScheduleAt, scheduleSendLabel, scheduledRowProtected, scheduledRowEncryptionRequired, SlashCommandKind(..), SlashCommand, slashCommands, slashSuggestionCommands, nickSuggestionMatches, findSlashCommand, localSlashCommandNames, localSlashCommandList, maxEventTitleChars, eventFutureWindowMs, eventClockSkewMs, sanitizeEventTitle, parseEventTimeMs, parseIso8601Ms, scheduleChannelEvent, clearChannelEvent, writeChannelProp, OperDeskIntent(..), OperDeskCommand, maxBroadcastLength, maxObserveMaskLength, maxKillReasonLength, maxOperNickLength, operEventCategories, operObserveActions, isOperEventCategory, isOperObserveAction, normalizeOperCategory, normalizeObserveActions, normalizeObserveMask, normalizeOperNick, normalizeOperFreeText, parseOperSlashCommand, planOperAction, runSlashOper, priorityFromFragment, renderedBackground, requestDownloadCatalog, resolveThemeApply, rowTime, statsFeedState, statsInspectedChannel, statsInspectorAwaiting, statsMatchingDetail, statsPageUrl, statsShareHref, statusFeedState, stepOnyxosStage, studioActiveScheme, studioResolvedTokens, followKey, parseFollowedKeys, topicTagName, maxTopicLabelBytes, utf8ByteLength, isTopicVisibleConversation, isValidTopicLabel, parseMessageTopic, topicOrNothing, safeNotifyText, followNotifyTopic, recordFollowNotification, recordFollowNotificationRow, recordMentionNotification, recordDmNotification, notifyDmPlaintext, recordDmPlaintextNotification, parseNotifyPermission, notificationBodyFor, cycleVaultSearchMode, parseVaultSearchMode, initialInviteParams, initialInviteName, searchActiveId, searchRecallTerms, searchResults, searchTargetLabel, serverTimeMsOf, ircCaseKey, selfInRoom, update, vaultHits, BoostGroup, BoostSummary, aggregateBoostGroups, summarizeBoosts, rankBoostGroups, ReplyParent, ReplyRef, Capabilities, CapabilityInput, boostTitle, messageAccessibleLabel, messageAccessibleLabelFor, isDeliveryUnknown, capabilities, loadedActionText, suggestSearchQuery, suggestTopicLabel, typingLine, maxBoostChips, maxCompactBoostGroups, getUserProfile, whoisInfoFor, foldWhoisProfile, foldSetname, maxUserMetadataTargets, maxUserMetadataKeys, maxUserMetadataValueLength, maxProfileLinks, maxSelfDisplayNameLength, maxSelfBioLength, maxSelfPronounsLength, maxSelfBannerUrlLength, boundMetadataValue, normalizeProfileText, normalizeProfileColor, normalizeProfileLinks, normalizeProfileBannerUrl, metadataProfilePatch, normalizeMetadataValue, applyUserMetadata, foldMetadataCommand, setOwnMetadata, clearOwnUserMetadata, quarantineOwnerChange, accountOwnerKey, foldAccount, AccountActionError, requestIdentify, foldIdentifyReply, lastErrorText, nickInUsePhrase, nickInUse, reclaimTarget, submitReclaim, isChannelOp, canOpenModerationPanel, UnbanReview, requestUnbanReview, confirmUnbanReview, NotificationType(..), InboxNotification, InboxFilter(..), NotificationExtras, noExtras, addNotification, addNotificationWith, InboxDestination(..), notificationDestination, isNavigableNotification, notificationKindToken, inboxFilterMatches, inboxDismissId, markNotificationsReadFor, settleInbox, connectionLostKey, sanitizeRoomTopic, maxRoomTopicChars, inboxTargetFocused, dismissNotification, markNotificationRead, markAllNotificationsRead, activateNotification, isAttentionNotification, admitLiveDelivery, dmFileBucket, dmMutateBucket, stripStatusmsgTarget, composerSendTarget, composerAudienceOffered, nextComposerAudience, audienceLabel, menuTriggerId, audienceTitle, sanitizePersonToken, blockedDmComposeCopy, isBlockedDmTarget, refuseBlockedDm, fetchBansOnOpGrant, parseTopicHistoryValue, encodeTopicHistory, persistTopicHistory, maxTopicHistoryParseChannels, notificationContext, notificationKindLabel, notificationKindGlyph, unreadAttentionCount, maxNotificationEntries, normalizeNickAlias, normalizeNickAliases, nextNickAlias, maxNickAliases, maxNickAliasLength, deletedPlaceholder, redactedBody, activeReplyParent, activeEditFor, threadParentIds, editRowBody, storedDraftFor, messageContextMatchesTarget, TranslationStatus(..), TranslationCopyState(..), persistedReplyPreviewText, previewConsentKey, draftReplyTagOf, parseCtcpReplyBody, resolveInboundReply, resolveReplyDisplay, replyTagFor, sanitizePersistedReplyPreviewText, sanitizeReplyRef, recordEdit, revisionsFor, maxEditRevisionsPerMessage, maxEditHistoryMessages, maxEditBodyLength, EditRevision, foldRedact, foldEdit, parseCtcpMutation, foldCtcpMutation, defaultCtcpVersionReply, maxCtcpVersionReplyLength, normalizeCtcpVersionReply, decodeCtcpConfig, parseCtcpQuery, foldCtcpQuery, answerCtcpQuery, foldScreenshareCtcp, isCtcpQueryBody, namesTarget, boundNamesTokens, maxNamesScanChars, maxNamesTokenLength, isSwallowedCtcpWire, canEditRow, canDeleteRow, requestEdit, editOutcomeUnknown, requestDelete, toggleMessageReactions, addMessageReactor, removeMessageReactor, hasReaction, addLocalReaction, removeReactionAt, applyReactionAdd, sendReaction, parseActivityReact, foldActivityReact, foldTagmsgReact, foldReactCommand, offlineMemoFor, clearOfflineMemo, parseMemoBody, trackOfflineMemo, isChannelName, AuditEntry, AuditKind(..), ModerationEntry, ChannelEvent, ChannelEventKind(..), addAuditEntry, addModerationEntry, addChannelEvent, clearChannelEvents, BanEntry, BanListStatus(..), BanListMeta, BanChannelList, BanListView(..), emptyBanListMeta, normalizeBanChannel, normalizeBanEntry, normalizeBanList, setBanList, requestBanList, foldBanListRow, foldEndOfBanList, foldModexEnd, foldModexList, clearBanTransport, banListViewFor, StewardView, stewardViewFor, stewardOfferFor, stewardMembersOf, TempBan, tempBanKey, requestTempBan, fireTempBan, maxTempBanTimers, maxTempBanMinutes, maxTempBanRetries, tempBanRetryMs, UserStatus(..), setUserStatus, whoisRequestTimeoutMs, whoisTimeoutError, activeWhoisNick, fold401, settleWhoisTimeout, NamesBurst, NamesBurstPhase(..), recentNamesBurst, beginNamesBurst, settleNamesBurst, pruneNamesBursts, refreshChannelRoster, pollChannelRosters, rejoinLiveChannels, namesAfterSelfJoin, namesBurstTtlMs, maxLiveChannelUsers, rosterRefreshMs, rosterPollMs, isGuestNick, forcedGuestRename, startNickReclaim, stopNickReclaim, fireNickReclaim, nickReclaimIntervalMs, maxReconnectAttempts, reconnectDelayCapSecs, reconnectDelaySecs, scheduleReconnect, fireReconnect, ReconnectBanner, backOnlineNoticeMs, reconnectBanner, reconnectNow, ToastVariant(..), ToastUndo(..), Toast, ToastInput, maxToastEntries, maxToastTextLength, defaultToastDurationMs, boundToastText, toastIntent, clampToastDuration, addToast, dismissToast, toastLivedMs, expireToasts, fireToastUndo, ChannelListEntry, maxChannelListEntries, channelListTimeoutMs, mergeChannelListRow, parseChannelListRow, refreshChannelList, foldListStart, foldListRow, foldListEnd, fireChannelListTimeout, resetChannelListTransport, softLaunchMemberMax, isSoftLaunchRoom, BrowseSort(..), sortBrowseRooms, visibleBrowseRooms, browseMemberLabel, BrowseStatusInput, browseStatusMessage, BrowserJoinPhase(..), browserJoinTimeoutMs, enterBrowserRoom, settleBrowserJoin, refuseBrowserJoin, fireBrowserJoinTimeout, browserAdmissionMessage, browserAttemptMessage, openBrowser, statsRoomHref, RoomSkin(..), RoomSkinOption, roomSkins, roomSkinOption, defaultFirstLine, suggestedFirstLine, normalizeCreateRoomName, createTopicMaxChars, isTopicControlChar, sanitizeCreateRoomTopic, isInviteeLeadChar, isInviteeChar, sanitizeCreateInvitee, parseDeepLinkJoin, parseDeepLinkTopic, parseDeepLinkAt, parseDeepLinkQuery, deepLinkQueryValue, DeepLinkQuery, maxDeepLinkTopicBytes, atParamMinMs, atParamFutureSlackMs, selectChannel, firePendingDeepLinkJoin, clearPendingDeepLink, PendingTravel, requestModex, requestTravelTo, runSlashExport, CreateRoomTopicInput, buildCreateRoomTopic, joinCreateTopicParts, formationInviteTarget, formationWindowHours, formationCopy, canFinishCreateRoom, addFormationInvitee, removeFormationInvitee, formationShareReset, applySkinFirstLine, PendingCreateRoom, CreateRoomRequest, pendingCreateRoomTimeoutMs, createRoomOfflineError, startPendingCreateRoom, settlePendingCreateRoom, clearPendingCreateRoomFor, firePendingCreateRoomTimeout, BrowserMode(..), openCreateRoom, createShareUrl, toggleCreateSkin, addCreateInvitee, trackCreateNameInput, requestCreateCopy, foldCreateCopyResult, submitCreateRoom, accountStoreRecordKind, deviceHistoryCopyKind, accountDataVerbVersion, downloadWhatWeStoreHint, deviceHistoryHint, saveDeviceHistoryHint, isExportControl, scrubExportText, safeExportFilenamePart, roomsOwnedByNick, dedupeRooms, AccountStoreRecord, AccountStoreRecordInput, optionalScrubbed, buildAccountStoreRecord, DeviceHistoryCopyMessage, DeviceHistoryCopyRoom, DeviceHistoryCopy, HistoryCopySource, vaultRowHistorySource, copyHistoryMessage, buildDeviceHistoryCopy, accountStoreRecordFilename, deviceHistoryCopyFilename, AccountVerbsBusy(..), encodeOptional, encodeAccountStoreRecord, encodeDeviceHistoryMessage, encodeDeviceHistoryCopy, historyCopySourceDecoder, decodeHistoryCopyTargets, requestAccountRecordDownload, requestDeviceHistoryCopy, receiveDeviceHistoryRows, GuestClaimPhase(..), guestClaimMinPassword, isGuestClaimBusy, guestClaimVisible, resetGuestClaim, requestRegister, requestVerify, chainClaimIdentify, foldRegisterCommand, foldVerifyCommand, foldInvite, maxServerRuleLines, admitServerRule, foldRegisterFail, FriendEntry, WatchEntry, maxContacts, maxContactNickLength, maxFriendNoteLength, maxMonitorNumericTargets, maxMonitorNumericTargetLength, maxMonitorNumericLimit, maxMonitorNumericDescriptionLength, isUnsafeMonitorChar, normalizeContactNick, decodeFriends, decodeWatchList, encodeFriendsForSave, encodeWatchListForSave, ownedMonitorContacts, monitorAddContact, removeMonitorContactIfUnused, saveFriendsFor, saveWatchListFor, requestFriendAdd, requestFriendRemove, requestWatchAdd, requestWatchRemove, setFriendOnline, setWatchOnline, syncMonitorContacts, parseMonitorTargets, parseMonitorLimit, foldContactOnline, foldContactOffline, foldMonitorOnline, foldMonitorOffline, firstOfBang, foldMonitorFull, foldTotpNotice, foldTotpFail, TotpState, TotpStatus(..), blankTotp, maxTotpSecretLength, maxTotpUriLength, totpCodeLength, isTotpCode, requestTotpEnroll, requestTotpConfirm, requestTotpDisable, requestTotpStatus, requestKeytransStatus, requestKeytransProof, foldKeytransNotice, requestCertAdd, requestCertList, requestCertDel, foldCertNotice, Persona, PersonaOffer, maxPersonaEntries, maxPersonaNameLength, maxPersonaHostLength, maxPersonaSourceLength, maxPersonaLabelLength, normalizePersonaToken, boundPersonaLabel, parseVhostPersona, parseVhostOffer, admitPersona, admitPersonaOffer, requestVhostList, requestVhostUse, requestVhostClaim, requestVhostOff, foldVhostNotice, AccountInfo, AccountInfoFields, blankAccountInfoFields, parseAccountInfo, parseAccountBool, parseAccountFlags, applyAccountInfo, requestAccountInfo, foldAccountInfoNotice, requestLogout, requestSessionList, openAccountPanel, TotpCopy(..), boundTotpCode, accountCertNotices, accountKeytransNotices, boundedPasskeyLabel, isValidAccountEmail, minAccountPasswordLength, requestPasskeyList, requestPasskeyRegister, requestPasskeyRemove, requestPasskeyRename, requestAccountSetEmail, requestAccountSetPassword, requestDropAccount, dropReady, requestE2eeKeyStatus, requestE2eeKeyList, requestE2eeKeyPublish, requestE2eeKeyDeleteLegacy, maxAccountInfoTextLength, maxAccountInfoPairs, RecoveryCodesState, blankRecoveryCodes, minRecoveryCodeLength, requestRecoveryCodesStatus, requestRecoveryCodesGenerate, requestRecoveryCodesClear, requestRecoveryCodesLogin, dismissRecoveryCodesFresh, flushPendingRecoveryLogin, foldRecoveryCodesNotice, foldRecoveryCodesFail, maxMotdTextLength, appendMotdLine, startMotd, appendMotd, finishMotd, closeMotd, maxSystemEventTextLength, submitGuestClaim, submitGuestVerify, persistGuestClaimDismiss, ghostNick, reclaimNickWithPassword, certAddLine, foldErrorNumeric, failLabeledSend, thirdParam, setChannelJoinPrompt, clearChannelJoinPrompt, clearJoinPromptFor, Typist, maxTypingTargets, maxTypersPerTarget, maxTypingTargetLength, maxTypingNickLength, typingExpiryMs, typingRateLimitMs, normalizeTypingToken, pruneTypingUsers, setTyping, typistsFor, validActivityChannel, activitySubscribeLine, activityNickToken, parseActivityTyping, foldActivityTyping, foldTagmsgTyping, sendTyping, UserActivity, DeviceMemoryOwner, maxCustomStatusLength, normalizeCustomStatus, normalizeCustomStatusExpiry, deviceMemoryOwner, parseActivity, activityShort, setCustomStatus, setCustomStatusExpiry, foldPropRow, vaultSearchModeToString, vaultStatusLabel, notifyLevel, canRunServerSearch, serverResultsForPanel, serverSearchBlockedByE2ee, serverSearchOwnsTarget, serverStatusForPanel, serverStatusLabel, VaultDmPrivacy(..), parseVaultDmPrivacy, vaultDmPrivacyToString, vaultPrivacyFor, foldVaultDmPrivacy, trackVaultDmPrivacy, dmDesignated, maxLiveDmConversations, dmConversationCount, dmLastTime, evictOldestReadInactiveDm, ensureDmShellCapacity, applyHistoryTarget, historyPageSize, isHistoryExhausted, markHistoryExhausted, requestJoinHistory, threadWindowStep, resetThreadWindow, threadRowIndex, threadAnchorIndex, threadWindowFor, threadWindowForNewestRows, threadNewestVisibleRows, threadVisibleRows, captureUnreadDivider, historyReferenceRow, requestRewindHistory, requestCatchUpHistory, requestHistoryBetween, activeChannelTopic, topicTagFor, topicMessageTag, resolveKnownChannelTopic, topicVisibleRows, maxLiveChannels, liveChannelCount, liveUnfurlPrivacy, channelJoinRefused, PinnedMessageState(..), channelPins, pinnedMessageState, pinnedMessageStateLabel, reactionRow, BanAddForm, blankBanAdd, persistableVaultRows, vaultBufferSignature, flushVaultBuffer, ReplayEvent, replayEventKey, compositeReplayKey, openPlainBatchRefFor, firstOpenPlainBatchRef, historyReplayRef, pushReplayEvent, mergeReplayEvents, divertReplayEvent, reasonParam, requestWebPushCheck, requestWebhookCreate, requestWebhookList, requestWebhookDelete, webhookNotices, rememberCompletedGroupPair, roomTrackedOrAdmissible, sessionAdmissibleFor, mediaIndexFor, MediaVaultState(..), keepMessages, activeConversationKeep, messageRetentionFor, retainMessages, maxPreviewSetEntries)
 
 {-| Onyx Elm application core — pure Model/Msg/update for the revamped
 UI, wired to the parity core (`Wire`, `Isupport`, `Modes`, `Session`,
@@ -910,6 +910,7 @@ type alias Model =
   , serverNotices : List String
   , eventSubscriptions : List String
   , composerToolsOpen : Bool
+  , composerEmojiOpen : Bool
     , userStatus : UserStatus
     , customStatus : String
     , customStatusExpiry : Maybe Float
@@ -1058,6 +1059,8 @@ type alias Model =
     , saslMechs : List String
     , sasl : SaslExchange
     , saslAuthenticated : Bool
+    , saslScramVerified : Bool
+    , saslAwaitingServerVerify : Bool
     , savedSearches : List SavedSearches.SavedSearch
     , searchOpen : Bool
     , searchQuery : String
@@ -1083,6 +1086,7 @@ type alias Model =
     , sessionDropArmed : Maybe String
     , quickSwitchOpen : Bool
     , quickSwitchQuery : String
+    , quickSwitchIndex : Int
     }
 
 
@@ -2973,6 +2977,7 @@ type Msg
     | ReclaimTimerFired { stage : String }
     | SaslCredentialsProvided { account : String, hasClientCert : Bool }
     | SaslFailed { reason : String }
+    | SaslScramVerified { mech : String }
     | SaslTimeout
     | SearchRowsReceived { rows : List Decode.Value, status : String }
     | SearchSavedReceived { search : Decode.Value }
@@ -3089,7 +3094,10 @@ type Msg
     | AdvancedOpen
     | AdvancedClose
     | ComposerToolsToggle
+    | ComposerEmojiToggle
+    | ComposerEmojiPick String
     | NotificationsMarkedRead
+    | NotificationsCleared
     | TopicHistoryLoaded Decode.Value
     | TopicReadLoaded Decode.Value
     | NickAliasesLoaded Decode.Value
@@ -3252,6 +3260,8 @@ type Msg
     | ReactionPickerChoose String
     | MessageMenuDeleteAsk
     | MessageMenuCopy { target : String, msgid : String }
+    | MessageCodeCopy String
+    | ReplyJump { target : String, msgid : String }
     | MessageSearchText { text : String }
     | MessagePinToggle { target : String, msgid : String }
     | MessageCollapseToggle { nick : String }
@@ -3376,7 +3386,9 @@ type Msg
     | CallHubSnapshot Decode.Value
     | QuickSwitchToggle
     | QuickSwitchQuery String
+    | QuickSwitchMove Int
     | QuickSwitchClose
+    | ExecuteSlashCommand { target : Maybe String, command : String }
     | RoomStarToggle String
 
 
@@ -3780,9 +3792,11 @@ init nick url =
     , advancedOpen = False
     , quickSwitchOpen = False
     , quickSwitchQuery = ""
+    , quickSwitchIndex = 0
     , serverNotices = []
     , eventSubscriptions = []
     , composerToolsOpen = False
+    , composerEmojiOpen = False
     , calls = Media.blankCallHub
     , callSelfMuted = False
     , callSelfDeafened = False
@@ -4076,6 +4090,8 @@ init nick url =
     , saslMechs = []
     , sasl = SaslIdle
     , saslAuthenticated = False
+    , saslScramVerified = False
+    , saslAwaitingServerVerify = False
     , savedSearches = []
     , savedSearchRevision = 0
     , searchOpen = False
@@ -4405,9 +4421,11 @@ blank =
     , advancedOpen = False
     , quickSwitchOpen = False
     , quickSwitchQuery = ""
+    , quickSwitchIndex = 0
     , serverNotices = []
     , eventSubscriptions = []
     , composerToolsOpen = False
+    , composerEmojiOpen = False
     , calls = Media.blankCallHub
     , callSelfMuted = False
     , callSelfDeafened = False
@@ -4687,6 +4705,8 @@ blank =
     , saslMechs = []
     , sasl = SaslIdle
     , saslAuthenticated = False
+    , saslScramVerified = False
+    , saslAwaitingServerVerify = False
     , savedSearches = []
     , savedSearchRevision = 0
     , searchOpen = False
@@ -4815,7 +4835,7 @@ closeMotd model =
 -}
 isPrivateMediaControl : Wire.IrcMessage -> Bool
 isPrivateMediaControl message =
-    List.member message.command [ "FAIL", "WARN" ]
+    List.member message.command [ "FAIL", "WARN", "NOTE" ]
         && (message.params
                 |> List.take 3
                 |> List.any (String.toUpper >> (==) "MEDIA")
@@ -5887,11 +5907,25 @@ foldLine model message =
 
             else if model.sasl /= SaslIdle then
                 let
-                    ( ended, fx ) =
-                        finishCapIfReady
-                            { model | sasl = SaslIdle, saslAuthenticated = True }
+                    isScram =
+                        model.sasl == SaslPending Wire.ScramSha256 || model.sasl == SaslPending Wire.ScramSha512
                 in
-                ( ended, SaslTimerCleared :: fx )
+                if isScram && not model.saslScramVerified then
+                    -- RFC 5802 §5.1: defer completion until local server-final verification confirms v=.
+                    ( { model | saslAwaitingServerVerify = True }, [] )
+
+                else
+                    let
+                        ( ended, fx ) =
+                            finishCapIfReady
+                                { model
+                                    | sasl = SaslIdle
+                                    , saslAuthenticated = True
+                                    , saslScramVerified = False
+                                    , saslAwaitingServerVerify = False
+                                }
+                    in
+                    ( ended, SaslTimerCleared :: fx )
 
             else
                 ( logNumeric model message, [] )
@@ -6427,6 +6461,9 @@ foldLine model message =
             if isPrivateMediaControl message then ( model, [] ) else foldStandardReply model message
 
         "WARN" ->
+            if isPrivateMediaControl message then ( model, [] ) else foldStandardReply model message
+
+        "NOTE" ->
             if isPrivateMediaControl message then ( model, [] ) else foldStandardReply model message
 
         "ACK" ->
@@ -7946,28 +7983,28 @@ the live buffer with fail-closed empty fields when the parent is
 gone). Returns the display body plus the row context. -}
 resolveInboundReply : Model -> String -> Wire.IrcMessage -> String -> ( String, Maybe ReplyRef )
 resolveInboundReply model bucket message body =
-    case parseCtcpReplyBody body of
-        Just wrapped ->
-            ( wrapped.body
-            , Just
-                { id = wrapped.id
-                , from = wrapped.from
-                , text = sanitizePersistedReplyPreviewText wrapped.preview
-                }
-            )
-
-        Nothing ->
-            case draftReplyTagOf message of
+    let
+        resolveById tag outBody =
+            case List.filter (\m -> m.msgid == Just tag) (Maybe.map .messages (Dict.get bucket model.channels) |> Maybe.withDefault []) |> List.head of
                 Nothing ->
-                    ( body, Nothing )
+                    ( outBody, Just { id = tag, from = "", text = "" } )
 
-                Just tag ->
-                    case List.filter (\m -> m.msgid == Just tag) (Maybe.map .messages (Dict.get bucket model.channels) |> Maybe.withDefault []) |> List.head of
-                        Nothing ->
-                            ( body, Just { id = tag, from = "", text = "" } )
+                Just parent ->
+                    ( outBody, Just { id = tag, from = parent.from, text = persistedReplyPreviewText parent } )
+    in
+    case ( draftReplyTagOf message, parseCtcpReplyBody body ) of
+        ( Just tag, Just wrapped ) ->
+            resolveById tag wrapped.body
 
-                        Just parent ->
-                            ( body, Just { id = tag, from = parent.from, text = persistedReplyPreviewText parent } )
+        ( Just tag, Nothing ) ->
+            resolveById tag body
+
+        ( Nothing, Just wrapped ) ->
+            -- Never trust attacker-supplied CTCP author/preview; verify against local history.
+            resolveById wrapped.id wrapped.body
+
+        ( Nothing, Nothing ) ->
+            ( body, Nothing )
 
 
 {-| Match a CTCP mutation wrapper (`\x01EDIT <msgid> <text>\x01`
@@ -8039,6 +8076,10 @@ foldCtcpMutation model target sender parsed =
 
         Just ch ->
             let
+                matchedOriginal =
+                    List.filter (\m -> m.msgid == Just parsed.msgid && ircCaseKey model m.from == ircCaseKey model sender && not m.deleted && not m.redacted && not (messageLocked m)) ch.messages
+                        |> List.head
+
                 messages =
                     List.map
                         (\m ->
@@ -8048,15 +8089,27 @@ foldCtcpMutation model target sender parsed =
                             else if parsed.verb == "DELETE" then
                                 { m | body = "", deleted = True }
 
-                            else if messageLocked m then
+                            else if m.deleted || m.redacted || messageLocked m then
                                 m
 
                             else
                                 { m | body = parsed.text, edited = True }
                         )
                         ch.messages
+
+                nextHistory =
+                    if parsed.verb == "EDIT" then
+                        case matchedOriginal of
+                            Just orig ->
+                                recordEdit model.editHistory parsed.msgid orig.body (round model.nowMs)
+
+                            Nothing ->
+                                model.editHistory
+
+                    else
+                        model.editHistory
             in
-            { model | channels = Dict.insert key { ch | messages = messages } model.channels }
+            { model | channels = Dict.insert key { ch | messages = messages } model.channels, editHistory = nextHistory }
 
 
 {-| Default CTCP VERSION reply (mirroring
@@ -11493,7 +11546,7 @@ failSasl model reason =
         ( logService model reason, [] )
 
     else
-        ( logService { model | sasl = SaslIdle } reason
+        ( logService { model | sasl = SaslIdle, saslScramVerified = False, saslAwaitingServerVerify = False } reason
         , [ SaslTimerCleared, WsDisconnect ]
         )
 
@@ -11508,7 +11561,7 @@ abortSasl model reason =
         failSasl model reason
 
     else
-        ( logService { model | sasl = SaslIdle, sessionTokenSaslRequestId = Nothing } reason
+        ( logService { model | sasl = SaslIdle, saslScramVerified = False, saslAwaitingServerVerify = False, sessionTokenSaslRequestId = Nothing } reason
         , [ SaslTimerCleared, SendLine (Wire.formatIrcLine "AUTHENTICATE" [ "*" ]), WsDisconnect ]
         )
 
@@ -11586,7 +11639,7 @@ beginPasswordSasl : Model -> ( Model, List Outbound )
 beginPasswordSasl model =
     case Wire.selectSaslMechanism model.saslMechs model.saslPasswordHeld model.saslClientCert of
         Just mech ->
-            ( { model | sasl = SaslPending mech }
+            ( { model | sasl = SaslPending mech, saslScramVerified = False, saslAwaitingServerVerify = False }
             , [ SendLine (Wire.formatIrcLine "AUTHENTICATE" [ Wire.saslMechanismName mech ])
               , SaslTimerStarted
               ]
@@ -20240,8 +20293,11 @@ maybeSendSessionCommands model =
 
             Session.Skip skipped ->
                 let
+                    noManualLegacy =
+                        not (List.any (\credential -> credential.kind == Session.LocalLogical) model.sessionTokens.credentials)
+
                     issueCredential =
-                        List.isEmpty model.sessionTokens.credentials
+                        (List.isEmpty model.sessionTokens.credentials || (skipped.reason == Session.Expired && noManualLegacy))
                             && canCreateSessionAttachment model
                             && model.serverPrefix /= Nothing
                             && (model.runtimeOwnerStamp |> Maybe.andThen .accountId) == model.accountName
@@ -20522,6 +20578,26 @@ recoveryViewSettlesRequest view =
 recoveryViewClearsTimer : RuntimeDomain.SessionRecoveryView -> Bool
 recoveryViewClearsTimer view =
     recoveryViewSettlesRequest view
+
+
+recoveryViewNeedsFallbackToken : Model -> RuntimeDomain.SessionRecoveryView -> Bool
+recoveryViewNeedsFallbackToken model view =
+    let
+        isManualLegacy =
+            List.any
+                (\credential -> credential.kind == Session.LocalLogical && Ids.credentialRefToRuntime credential.credentialRef == view.credentialRef)
+                model.sessionTokens.credentials
+    in
+    model.connection == Live
+        && model.accountName /= Nothing
+        && model.sessionCommandsSent
+        && model.currentNickIsAlias
+        && not model.sessionTokenIssuanceRequested
+        && not isManualLegacy
+        && model.serverPrefix /= Nothing
+        && (model.runtimeOwnerStamp |> Maybe.andThen .accountId) == model.accountName
+        && view.status == "rejected"
+        && List.member view.outcome [ Just "missing", Just "invalid", Just "revoked" ]
 
 
 foldAccountSessionBody : Model -> String -> Maybe ( Model, List Outbound )
@@ -22100,8 +22176,8 @@ sanitizeRoomTopic raw =
 belong to one conversation; switching away closes them. -}
 settleRoomHeader : Model -> Model -> Model
 settleRoomHeader before after =
-    if after.activeChannel /= before.activeChannel && (after.roomDetailsOpen || after.roomTopicDraft /= Nothing || after.roomToolsOpen || after.composerToolsOpen) then
-        { after | roomDetailsOpen = False, roomTopicDraft = Nothing, roomToolsOpen = False, composerToolsOpen = False }
+    if after.activeChannel /= before.activeChannel && (after.roomDetailsOpen || after.roomTopicDraft /= Nothing || after.roomToolsOpen || after.composerToolsOpen || after.composerEmojiOpen) then
+        { after | roomDetailsOpen = False, roomTopicDraft = Nothing, roomToolsOpen = False, composerToolsOpen = False, composerEmojiOpen = False }
 
     else
         after
@@ -24338,6 +24414,23 @@ isTrustedPrivateServerNotice model message =
             False
 
 
+isTrustedServiceNotice : Model -> Wire.IrcMessage -> String -> Bool
+isTrustedServiceNotice model message target =
+    let
+        prefixOk =
+            case model.serverPrefix of
+                Just trusted ->
+                    message.prefix == Just trusted
+
+                Nothing ->
+                    message.prefix /= Nothing
+    in
+    prefixOk
+        && message.nick == Nothing
+        && not (isChannelName model target)
+        && ircCaseKey model target == ircCaseKey model model.ourNick
+
+
 deliverOfflineMemo : Model -> Wire.IrcMessage -> String -> String -> ( Model, List Outbound )
 deliverOfflineMemo model message memoFrom memoText =
     let
@@ -24719,11 +24812,22 @@ foldStandardReply model message =
                         , []
                         )
 
-                    else if reply.command /= "WEBAUTHN" then
-                        ( model, [] )
+                    else if reply.command == "WEBAUTHN" then
+                        foldPasskeyReply model reply
+
+                    else if reply.kind == Wire.Note && message.nick == Nothing then
+                        let
+                            text =
+                                if String.isEmpty (String.trim reply.description) then
+                                    reply.command ++ " " ++ reply.code
+
+                                else
+                                    reply.description
+                        in
+                        ( logService model (boundSystemEventText text), [] )
 
                     else
-                        foldPasskeyReply model reply
+                        ( model, [] )
 
 
 {-| Terminal `FAIL`/`WARN IDENTIFY` answer to a live in-session login.
@@ -25935,13 +26039,12 @@ marker (mirroring the oracle `observe` boundary). A pre-pass:
 unrelated lines leave no outbounds so they keep flowing to chat. -}
 observeAttributionNotice : Model -> Wire.IrcMessage -> ( Model, List Outbound )
 observeAttributionNotice model message =
-    if message.nick /= Nothing then
-        ( model, [] )
+    case message.params of
+        target :: text :: _ ->
+            if not (isTrustedServiceNotice model message target) then
+                ( model, [] )
 
-    else
-        case List.head (List.drop 1 message.params) of
-            Just text ->
-                if String.startsWith "IDENTITY ADDED label=" text then
+            else if String.startsWith "IDENTITY ADDED label=" text then
                     fireAttribution
                         (\session ->
                             Attribution.foldAddedNotice session
@@ -25955,8 +26058,8 @@ observeAttributionNotice model message =
                 else
                     ( model, [] )
 
-            Nothing ->
-                ( model, [] )
+        _ ->
+            ( model, [] )
 
 
 {-| Assemble a ports-side public projection into a publishable identity.
@@ -27218,11 +27321,20 @@ rejoinLiveChannels model =
         let
             step channel ( acc, outs ) =
                 if isChannelName acc channel.name then
-                    ( beginNamesBurst acc (ircCaseKey model channel.name)
+                    let
+                        namesOuts =
+                            namesAfterSelfJoin acc channel.name
+
+                        nextAcc =
+                            if List.isEmpty namesOuts then
+                                acc
+
+                            else
+                                beginNamesBurst acc (ircCaseKey model channel.name)
+                    in
+                    ( nextAcc
                     , outs
-                        ++ [ SendLine (Wire.formatIrcLine "JOIN" [ channel.name ])
-                           , SendLine (Wire.formatIrcLine "NAMES" [ channel.name ])
-                           ]
+                        ++ (SendLine (Wire.formatIrcLine "JOIN" [ channel.name ]) :: namesOuts)
                     )
 
                 else
@@ -29856,7 +29968,7 @@ foldKeytransNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
 foldKeytransNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if not (isKeytransBody text) then
@@ -30305,7 +30417,7 @@ foldAccountInfoNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound
 foldAccountInfoNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else
@@ -30334,7 +30446,7 @@ foldWebhookNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
 foldWebhookNotice model message =
     case message.params of
         target :: text :: _ ->
-            if String.startsWith "\u{0001}" text || isChannelName model target then
+            if String.startsWith "\u{0001}" text || not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if Webhook.containsWebhookWord text then
@@ -31066,7 +31178,7 @@ foldCertNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
 foldCertNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if not (isCertBody text) then
@@ -31391,7 +31503,7 @@ foldVhostNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
 foldVhostNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if not (String.startsWith "VHOST" text) then
@@ -31691,7 +31803,7 @@ foldRecoveryCodesNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbou
 foldRecoveryCodesNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if not (String.startsWith "RECOVERYCODES:" text) then
@@ -31994,7 +32106,7 @@ foldTotpNotice : Model -> Wire.IrcMessage -> Maybe ( Model, List Outbound )
 foldTotpNotice model message =
     case message.params of
         target :: text :: _ ->
-            if message.nick /= Nothing || isChannelName model target then
+            if not (isTrustedServiceNotice model message target) then
                 Nothing
 
             else if not (String.startsWith "TOTP:" text) then
@@ -39746,7 +39858,7 @@ divertHistoryBatch model message =
                     if message.command /= "PRIVMSG" && message.command /= "NOTICE" then
                         let
                             standardReply =
-                                List.member message.command [ "FAIL", "WARN" ] && Wire.parseStandardReply message /= Nothing
+                                List.member message.command [ "FAIL", "WARN", "NOTE" ] && Wire.parseStandardReply message /= Nothing
 
                             propDeletionReply =
                                 List.member message.command [ "819", "913" ]
@@ -42834,7 +42946,54 @@ updateRaw msg initialModel =
                             model.inviteName
 
                 navigatedRaw =
-                    { model | route = Route.fromUrl url, navMenuOpen = False, navPath = url.path, navFocusPending = False, roadmapPriority = priorityFromFragment url.fragment, inviteParams = params, inviteName = reseeded, inviteNameError = Nothing, inviteCopy = CopyIdle }
+                    let
+                        nextRoute =
+                            Route.fromUrl url
+
+                        deepLink =
+                            if nextRoute == Route.App then
+                                parseDeepLinkQuery url.query
+
+                            else
+                                { join = Nothing, at = Nothing, topic = Nothing }
+
+                        nextGate =
+                            if nextRoute == Route.App && Dict.get "signin" params == Just "1" && model.accountName == Nothing then
+                                Just (ConnectGate.arm |> (\g -> { g | mode = ConnectGate.SignIn, room = Maybe.withDefault "" deepLink.join }))
+
+                            else
+                                model.connectGate
+                    in
+                    { model
+                        | route = nextRoute
+                        , navMenuOpen = False
+                        , navPath = url.path
+                        , navFocusPending = False
+                        , roadmapPriority = priorityFromFragment url.fragment
+                        , inviteParams = params
+                        , inviteName = reseeded
+                        , inviteNameError = Nothing
+                        , inviteCopy = CopyIdle
+                        , pendingDeepLinkJoin =
+                            if nextRoute == Route.App && deepLink.join /= Nothing then
+                                deepLink.join
+
+                            else
+                                model.pendingDeepLinkJoin
+                        , pendingDeepLinkAt =
+                            if nextRoute == Route.App && deepLink.at /= Nothing then
+                                deepLink.at
+
+                            else
+                                model.pendingDeepLinkAt
+                        , pendingDeepLinkTopic =
+                            if nextRoute == Route.App && deepLink.topic /= Nothing then
+                                deepLink.topic
+
+                            else
+                                model.pendingDeepLinkTopic
+                        , connectGate = nextGate
+                    }
 
                 -- Leaving the appearance route unmounts the studio
                 -- (mirroring the component cleanup): session vars
@@ -44209,11 +44368,16 @@ updateRaw msg initialModel =
                             ( model, [] )
 
                         else
+                            let
+                                fallbackToken =
+                                    recoveryViewNeedsFallbackToken model view
+                            in
                             ( { model
                                 | sessionRecoveryView = Just view
                                 , sessionRecoveryViewOwner = model.runtimeOwnerStamp
                                 , sessionReclaim = sessionReclaimAfterRecoveryView model view
                                 , sessionCommandsSent = True
+                                , sessionTokenIssuanceRequested = if fallbackToken then True else model.sessionTokenIssuanceRequested
                                 , sessionRecoveryExpectedAccount = if view.status == "accepted" then Nothing else model.sessionRecoveryExpectedAccount
                                 , runtimeDomainPending = if requestMatches && not (recoveryViewSettlesRequest view) then Just result.requestId else if requestMatches then Nothing else model.runtimeDomainPending
                                 , runtimeDomainPendingAction = if requestMatches && not (recoveryViewSettlesRequest view) then model.runtimeDomainPendingAction else if requestMatches then Nothing else model.runtimeDomainPendingAction
@@ -44222,7 +44386,8 @@ updateRaw msg initialModel =
                                 , reconnectIn = if view.status == "redirecting" then 0 else model.reconnectIn
                                 , reconnectDueMs = if view.status == "redirecting" then 0 else model.reconnectDueMs
                               }
-                            , if recoveryViewClearsTimer view then [ ReclaimTimersCleared ] else []
+                            , (if recoveryViewClearsTimer view then [ ReclaimTimersCleared ] else [])
+                                ++ (if fallbackToken then [ SessionTokenIssueRequested ] else [])
                             )
 
                     Nothing ->
@@ -45196,6 +45361,17 @@ updateRaw msg initialModel =
 
                         else
                             model.sessionCommandsSent
+                    , sessionTokenIssuanceRequested =
+                        case observation.sessionRecovery of
+                            Just view ->
+                                if recoveryViewNeedsFallbackToken model view then
+                                    True
+
+                                else
+                                    model.sessionTokenIssuanceRequested
+
+                            Nothing ->
+                                model.sessionTokenIssuanceRequested
                     , sessionRecoveryExpectedAccount =
                         case observation.sessionRecovery of
                             Just view ->
@@ -45382,11 +45558,18 @@ updateRaw msg initialModel =
                   }
                 , case observation.sessionRecovery of
                     Just view ->
-                        if recoveryViewClearsTimer view then
+                        (if recoveryViewClearsTimer view then
                             [ ReclaimTimersCleared ]
 
-                        else
+                         else
                             []
+                        )
+                            ++ (if recoveryViewNeedsFallbackToken model view then
+                                    [ SessionTokenIssueRequested ]
+
+                                else
+                                    []
+                               )
 
                     Nothing ->
                         []
@@ -46312,13 +46495,17 @@ updateRaw msg initialModel =
             ( { model | showScheduledMessages = visible }, [] )
 
         SetAccountOpen True ->
-            if model.accountOpen then
-                ( model, [] )
+            let
+                baseModel =
+                    { model | quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }
+            in
+            if baseModel.accountOpen then
+                ( baseModel, [] )
 
             else
                 let
                     ( opened, openOut ) =
-                        openAccountPanel model
+                        openAccountPanel baseModel
 
                     ( refreshed, sessionOut ) =
                         update SessionListRequested opened
@@ -46620,6 +46807,38 @@ updateRaw msg initialModel =
             , [ SaslCredentialsStored { account = account, hasClientCert = hasClientCert } ]
             )
 
+        SaslScramVerified { mech } ->
+            let
+                mechMatches =
+                    case model.sasl of
+                        SaslPending Wire.ScramSha256 ->
+                            mech == "SCRAM-SHA-256"
+
+                        SaslPending Wire.ScramSha512 ->
+                            mech == "SCRAM-SHA-512"
+
+                        _ ->
+                            False
+            in
+            if not mechMatches then
+                ( model, [] )
+
+            else if model.saslAwaitingServerVerify then
+                let
+                    ( ended, fx ) =
+                        finishCapIfReady
+                            { model
+                                | sasl = SaslIdle
+                                , saslAuthenticated = True
+                                , saslScramVerified = False
+                                , saslAwaitingServerVerify = False
+                            }
+                in
+                ( ended, SaslTimerCleared :: fx )
+
+            else
+                ( { model | saslScramVerified = True }, [] )
+
         SaslFailed { reason } ->
             abortSasl model
                 (if String.isEmpty (String.trim reason) then
@@ -46756,10 +46975,10 @@ updateRaw msg initialModel =
         NotificationCenterOpened ->
             -- The bell toggles: a second press closes the sheet.
             if model.showNotificationCenter then
-                ( { model | showNotificationCenter = False }, [] )
+                ( { model | showNotificationCenter = False, quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [] )
 
             else
-                ( { model | showNotificationCenter = True, inboxFilter = InboxAll }, [] )
+                ( { model | showNotificationCenter = True, inboxFilter = InboxAll, quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [] )
 
         RuntimeNotificationNavigationReceived request ->
             let
@@ -46986,19 +47205,66 @@ updateRaw msg initialModel =
         -- The local services and recovery controls: an Advanced panel
         -- opened from You, never docked on Home or a conversation.
         AdvancedOpen ->
-            ( { model | advancedOpen = True }, [ FocusElement "advanced-panel" ] )
+            ( { model | advancedOpen = True, quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [ FocusElement "advanced-panel" ] )
 
         AdvancedClose ->
             ( { model | advancedOpen = False }, [] )
 
         QuickSwitchToggle ->
-            ( { model | quickSwitchOpen = not model.quickSwitchOpen, quickSwitchQuery = "" }, [] )
+            if model.quickSwitchOpen then
+                ( { model | quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [] )
+
+            else
+                ( { model | quickSwitchOpen = True, quickSwitchQuery = "", quickSwitchIndex = 0 }, [ FocusElement "onyx-quickswitch-input" ] )
 
         QuickSwitchQuery nextQuery ->
-            ( { model | quickSwitchQuery = String.left 128 nextQuery }, [] )
+            ( { model | quickSwitchQuery = String.left 128 nextQuery, quickSwitchIndex = 0 }, [] )
+
+        QuickSwitchMove delta ->
+            ( { model | quickSwitchIndex = max 0 (model.quickSwitchIndex + delta) }, [] )
 
         QuickSwitchClose ->
-            ( { model | quickSwitchOpen = False, quickSwitchQuery = "" }, [] )
+            ( { model | quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }, [] )
+
+        ExecuteSlashCommand { target, command } ->
+            let
+                trimmed =
+                    String.trim command
+
+                savedComposer =
+                    model.composer
+
+                effectiveTarget =
+                    Maybe.withDefault (Maybe.withDefault "" model.activeChannel) target
+            in
+            if not (String.startsWith "/" trimmed) then
+                ( model, [] )
+
+            else
+                case String.words (String.dropLeft 1 trimmed) of
+                    verb :: rest ->
+                        let
+                            lowerVerb =
+                                String.toLower verb
+
+                            arg =
+                                if List.isEmpty rest then
+                                    Nothing
+
+                                else
+                                    Just (String.join " " rest)
+
+                            ( nextModel, outs ) =
+                                if lowerVerb == "mode" then
+                                    sendRawSlashCommand model effectiveTarget trimmed
+
+                                else
+                                    runSlashLocal { model | composer = trimmed } effectiveTarget lowerVerb arg
+                        in
+                        ( { nextModel | composer = savedComposer }, outs )
+
+                    [] ->
+                        ( model, [] )
 
         RoomStarToggle room ->
             let
@@ -47020,6 +47286,14 @@ updateRaw msg initialModel =
 
         ComposerToolsToggle ->
             ( { model | composerToolsOpen = not model.composerToolsOpen }, [] )
+
+        ComposerEmojiToggle ->
+            ( { model | composerEmojiOpen = not model.composerEmojiOpen }, [] )
+
+        ComposerEmojiPick glyph ->
+            ( { model | composer = model.composer ++ glyph, composerEmojiOpen = False }
+            , [ FocusElement "onyx-composer-input" ]
+            )
 
         RoomTopicEditCancel ->
             ( { model | roomTopicDraft = Nothing }, [ FocusElement "room-topic-edit" ] )
@@ -47044,6 +47318,9 @@ updateRaw msg initialModel =
 
         NotificationsMarkedRead ->
             ( markAllNotificationsRead model, [] )
+
+        NotificationsCleared ->
+            ( { model | notifications = [], readNotificationIds = Set.empty }, [] )
 
         TopicHistoryLoaded value ->
             -- An owned-namespace load replaces the live map wholesale,
@@ -48213,6 +48490,21 @@ updateRaw msg initialModel =
                             , [ ClipboardCopy { text = text, tag = "message-copy" } ]
                             )
 
+        MessageCodeCopy code ->
+            if String.isEmpty code then
+                ( model, [] )
+
+            else
+                ( model, [ ClipboardCopy { text = code, tag = "message-copy" } ] )
+
+        ReplyJump { target, msgid } ->
+            case reactionRow model target msgid of
+                Just _ ->
+                    ( focusMessage model msgid, [] )
+
+                Nothing ->
+                    ( model, [] )
+
         MessageSearchText { text } ->
             -- Menu search opens the panel carrying the message text
             -- (mirroring the oracle search-this-text action).
@@ -48452,7 +48744,7 @@ updateRaw msg initialModel =
 
                 switched =
                     openPinnedForum
-                        { selected | messageMenu = Nothing, reactionPicker = Nothing, translations = Dict.empty, clientRoomsOpen = False, clientMembersOpen = False }
+                        { selected | messageMenu = Nothing, reactionPicker = Nothing, translations = Dict.empty, clientRoomsOpen = False, clientMembersOpen = False, quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }
                         name
             in
             if switched.mediaIndexOpen then
@@ -48943,7 +49235,7 @@ updateRaw msg initialModel =
 
         -- v3/shell-nav
         NavSelect id ->
-            loadHomeResume (navSelect id model)
+            loadHomeResume (navSelect id { model | quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 })
 
         HomeResumeOpen ->
             openHomeResume model
@@ -49195,7 +49487,7 @@ updateRaw msg initialModel =
                         model
 
                     else
-                        scheduleVaultSearch { model | searchOpen = True }
+                        scheduleVaultSearch { model | searchOpen = True, quickSwitchOpen = False, quickSwitchQuery = "", quickSwitchIndex = 0 }
 
                 focusId =
                     if model.activeChannel /= Nothing || model.prefs.localHistory then

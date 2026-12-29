@@ -10,8 +10,7 @@ function setup(admission: () => SendAdmission = () => ({ kind: 'transport-admitt
   const sent: Array<{ context: RequestContext; line: string }> = [];
   const results: unknown[] = [];
   let serial = 0;
-  let service!: ReturnType<typeof createAccountCommunityService>;
-  service = createAccountCommunityService({
+  const service: ReturnType<typeof createAccountCommunityService> = createAccountCommunityService({
     currentOwner: () => owner,
     isCurrent: (candidate) => candidate.ownerRef === owner.ownerRef && candidate.connectionGeneration === owner.connectionGeneration,
     currentNick: () => 'Alice',

@@ -583,7 +583,7 @@ suite =
             \_ ->
                 let
                     q =
-                        query { blank | connection = Offline, activeChannel = Just "#c" }
+                        query { blank | connection = Offline, activeChannel = Just "#c", composer = "queued hello" }
                 in
                 Expect.all
                     [ \_ ->
@@ -4577,7 +4577,7 @@ suite =
                     in
                     Expect.all
                         [ \_ ->
-                            Query.find [ Selector.attribute (Attr.attribute "data-testid" "create-room-formation") ] q
+                            Query.find [ Selector.class "chb" ] q
                                 |> Query.has [ Selector.text "Start a room" ]
                         , \_ ->
                             Query.findAll [ Selector.class "chb-skin" ] q
@@ -4631,7 +4631,7 @@ suite =
                         , \_ ->
                             Query.findAll [ Selector.text "In call" ] q
                                 |> Query.count (Expect.equal 0)
-                        , \_ -> Query.find [ Selector.class "onyx-calls" ] q |> Query.findAll [ Selector.tag "button" ] |> Query.count (Expect.equal 1)
+                        , \_ -> Query.find [ Selector.class "onyx-calls" ] q |> Query.findAll [ Selector.tag "button" ] |> Query.count (Expect.equal 3)
                         ]
                         ()
             , test "established call offers return without starting anything" <|
@@ -4772,7 +4772,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> Query.has [ Selector.text "Route terminus" ] q
-                        , \_ -> Query.has [ Selector.text "This route is not part of the public Onyx surface." ] q
+                        , \_ -> Query.has [ Selector.text "This page does not exist or may have moved." ] q
                         , \_ -> Query.has [ Selector.text "Back to home" ] q
                         , \_ -> Query.has [ Selector.text "Skip to content" ] q
                         , \_ -> Query.has [ Selector.text "Open Onyx" ] q

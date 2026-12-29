@@ -30,7 +30,6 @@
     "test:e2e": "playwright test --config tests/e2e/elm.config.ts",
     "test:e2e:elm": "playwright test --config tests/e2e/elm.config.ts",
     "test:e2e:elm:audit": "playwright test --config tests/e2e/elm-audit.config.ts",
-    "test:e2e:group-control-connected": "node tools/group-control-connected.mjs",
     "site:check": "pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "site:workbench": "node tools/site-workbench.mjs",
     "check:server-contract": "node tools/check-server-contract.mjs ../onyx-server/docs/reference/protocol/onyx-client-contract.v1.json",

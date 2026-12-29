@@ -89,6 +89,7 @@ export class PeerRegistry {
   private detachedPeers = new WeakSet<PeerMedia>();
   private spatialPositions = new Map<string, SpatialAudioPosition>();
   private listenerConfigured = new WeakSet<AudioContext>();
+  private sharedAudCtx: AudioContext | null = null;
 
   /** Accumulated inter-arrival jitter (EMA) */
   lastJitterMs = 0;
@@ -203,9 +204,10 @@ export class PeerRegistry {
     this.safeDestroy(pm.audDec);
     this.safeDestroy(pm.vidDec);
     this.safeDestroy(pm.screenVidDec);
-    this.safeClose(pm.audCtx);
+    if (pm.audCtx && pm.audCtx !== this.sharedAudCtx) this.safeClose(pm.audCtx);
     this.safeDisconnect(pm.panner);
     this.safeDisconnect(pm.outputGain);
+    pm.audCtx = null;
     this.safeStopStream(pm.screenStream);
     this.peers.delete(key);
     this.peerLevels.delete(key);
@@ -224,9 +226,10 @@ export class PeerRegistry {
     this.safeDestroy(pm.audDec);       pm.audDec       = null;
     this.safeDestroy(pm.vidDec);       pm.vidDec       = null;
     this.safeDestroy(pm.screenVidDec); pm.screenVidDec = null;
-    this.safeClose(pm.audCtx);         pm.audCtx       = null;
+    if (pm.audCtx && pm.audCtx !== this.sharedAudCtx) this.safeClose(pm.audCtx);
     this.safeDisconnect(pm.panner);    pm.panner       = null;
     this.safeDisconnect(pm.outputGain); pm.outputGain  = null;
+    pm.audCtx = null;
     this.safeStopStream(pm.screenStream);
     pm.screenStream  = null;
     pm.screenCanvas  = null;
@@ -247,6 +250,8 @@ export class PeerRegistry {
 
   clear() {
     for (const nick of Array.from(this.peers.keys())) this.remove(nick);
+    this.safeClose(this.sharedAudCtx);
+    this.sharedAudCtx = null;
   }
 
   getScreenStream(nick: string): MediaStream | null {
@@ -348,7 +353,10 @@ export class PeerRegistry {
     if (!this.wasm || this.isDetached(pm)) return;
     if (!pm.audDec) pm.audDec = this.wasm.audioDecoder(this.sampleRate, this.audioQuality());
     if (!pm.audCtx) {
-      pm.audCtx = new AudioContext({ sampleRate: this.sampleRate });
+      if (!this.sharedAudCtx || (this.sharedAudCtx.state as string) === 'closed') {
+        this.sharedAudCtx = new AudioContext({ sampleRate: this.sampleRate });
+      }
+      pm.audCtx = this.sharedAudCtx;
       void this.applySink(pm);
     }
     // Autoplay policy (notably iOS) creates contexts suspended and can
@@ -404,7 +412,12 @@ export class PeerRegistry {
 
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    if (!pm.panner) pm.panner = this.createPeerPanner(ctx);
+    if (!pm.panner) {
+      pm.panner = this.createPeerPanner(ctx);
+      const saved = this.spatialPositions.get(pm.state.nick.toLowerCase());
+      if (saved) this.applyPositionToPeer(pm, saved, positionToStereoPan(saved));
+      else this.updateSpatialAudio();
+    }
     if (!pm.outputGain) {
       pm.outputGain = ctx.createGain();
       pm.outputGain.gain.value = this.deafened ? 0 : this.outputVolume;
@@ -639,7 +652,10 @@ export class PeerRegistry {
         ? 0
         : ((idx / Math.max(1, list.length - 1)) * 2 - 1) * SPATIAL_FALLBACK_SPREAD;
       const explicitPosition = this.spatialPositions.get(pm.state.nick.toLowerCase());
-      const pos = explicitPosition ?? DEFAULT_SPATIAL_POSITION;
+      const defaultPos = list.length <= 1
+        ? DEFAULT_SPATIAL_POSITION
+        : padToPosition({ x: panValue, y: 0 });
+      const pos = explicitPosition ?? defaultPos;
       this.applyPositionToPeer(pm, pos, explicitPosition ? positionToStereoPan(explicitPosition) : panValue);
     });
   }

@@ -22,6 +22,7 @@ import App exposing (InboxFilter(..), InboxNotification, Model, Msg(..), Notific
 import Html exposing (Html, button, div, h2, li, p, section, span, text, ul)
 import Html.Attributes exposing (attribute, class, disabled, id, type_)
 import Html.Events exposing (onClick)
+import RuntimeDomain
 import Set
 
 
@@ -132,7 +133,7 @@ inboxPanel model =
             [ class "notif-center"
             , attribute "role" "dialog"
             , attribute "aria-modal" "true"
-            , attribute "aria-label" "Notification inbox"
+            , attribute "aria-labelledby" "inbox-title"
             , attribute "data-testid" "inbox-panel"
             , attribute "tabindex" "-1"
             ]
@@ -146,6 +147,23 @@ inboxPanel model =
                     , disabled (unreadCount == 0)
                     ]
                     [ text "Mark all read" ]
+                , button
+                    [ type_ "button"
+                    , class "notif-center__action"
+                    , onClick NotificationsCleared
+                    , disabled (List.isEmpty model.notifications)
+                    ]
+                    [ text "Clear all" ]
+                , if model.runtimeOwnerStamp /= Nothing then
+                    button
+                        [ type_ "button"
+                        , class "notif-center__action"
+                        , onClick (App.RuntimeDomainActionRequested RuntimeDomain.ServiceMemoList)
+                        ]
+                        [ text "Check memos" ]
+
+                  else
+                    text ""
                 , button
                     [ type_ "button"
                     , class "notif-center__close"
@@ -335,6 +353,16 @@ inboxRow model note =
                         , onClick (NotificationJoin note.id)
                         ]
                         [ text "Rejoin" ]
+                    ]
+
+                ( NotifInvite, Just channel ) ->
+                    [ button
+                        [ type_ "button"
+                        , class "notif-center__join"
+                        , attribute "aria-label" ("Join " ++ channel)
+                        , onClick (NotificationJoin note.id)
+                        ]
+                        [ text "Join" ]
                     ]
 
                 _ ->

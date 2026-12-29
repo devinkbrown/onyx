@@ -22,7 +22,6 @@ view model =
             OperatorImport.StaleOwner -> span [ attribute "role" "alert" ] [ text "The selected report belongs to an earlier client session." ]
             OperatorImport.Ready plan -> renderPlan plan model
         ]
-        ]
 
 
 renderPlan : Plan -> Model -> Html Msg

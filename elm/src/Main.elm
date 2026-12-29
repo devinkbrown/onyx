@@ -607,6 +607,8 @@ port saslRespond : { mech : String, nick : String, param : String } -> Cmd msg
 
 port saslFailed : ({ reason : String } -> msg) -> Sub msg
 
+port saslScramVerified : ({ mech : String } -> msg) -> Sub msg
+
 port saslTimerStart : () -> Cmd msg
 
 port saslTimerClear : () -> Cmd msg
@@ -834,6 +836,9 @@ type alias Model =
     { app : App.Model
     , navKey : Nav.Key
     , clientSafetyState : Maybe ClientSafetyProjection
+    , socketStarted : Bool
+    , wsPin : Maybe String
+    , initialNick : String
     }
 
 
@@ -1565,8 +1570,8 @@ init rawFlags url key =
 
                     _ ->
                         Just gate
-    in
-    ( { app =
+
+        initialAppRaw =
             { base
                 | e2eeDms = e2eeDms
                 , connectionEndpoint = Nodes.endpointIdentity wsPin
@@ -1615,33 +1620,52 @@ init rawFlags url key =
 
                 , connectGate = connectGate
             }
+
+        ( initialApp, initialRouteOut ) =
+            case initialAppRaw.route of
+                Route.Download ->
+                    App.requestDownloadCatalog initialAppRaw
+
+                Route.Status ->
+                    App.requestStatus initialAppRaw
+
+                Route.Community ->
+                    App.requestStatsIndex False initialAppRaw
+
+                Route.Stats ->
+                    App.requestStatsIndex True initialAppRaw
+
+                _ ->
+                    ( initialAppRaw, [] )
+
+        shouldConnectNow =
+            initialApp.route == Route.App
+
+        connectCmd =
+            if shouldConnectNow then
+                startConnection key initialApp wsPin nick
+
+            else
+                Cmd.none
+    in
+    ( { app = initialApp
       , navKey = key
       , clientSafetyState = Nothing
+      , socketStarted = shouldConnectNow
+      , wsPin = wsPin
+      , initialNick = nick
       }
     , Cmd.batch
-        [ case wsPin of
-            Just pin ->
-                -- Pinned endpoint connects directly (mirrors the
-                -- `VITE_IRC_WS` leg of `selectBestNode`).
-                perform key base (App.WsConnect { url = pin })
-
-            Nothing ->
-                -- No pin: probe the registry ports-side, then
-                -- `NodesProbed` connects to the winner.
-                probeNodes
-                    { nodes = Nodes.nodes
-                    , pin = Nothing
-                    , nick = nick
-                    , timeoutMs = Nodes.defaultProbeTimeoutMs
-                    , maxConcurrency = Nodes.defaultMaxConcurrency
-                    }
-        , savedSearchesList ()
-        , guidesProgressRequest ()
-        , appearanceRequest ()
-        , retentionPolicyRequest ()
-        , Task.perform App.ZoneReceived Time.here
-        , Task.perform (always App.IdentityOverridesReload) (Task.succeed ())
-        ]
+        ([ connectCmd
+         , savedSearchesList ()
+         , guidesProgressRequest ()
+         , appearanceRequest ()
+         , retentionPolicyRequest ()
+         , Task.perform App.ZoneReceived Time.here
+         , Task.perform (always App.IdentityOverridesReload) (Task.succeed ())
+         ]
+            ++ List.map (perform key initialApp) initialRouteOut
+        )
     )
         |> (\( model, cmds ) ->
                 -- A `?theme=` share code imports after the customs
@@ -1654,6 +1678,22 @@ init rawFlags url key =
                     Nothing ->
                         ( model, cmds )
            )
+
+
+startConnection : Nav.Key -> App.Model -> Maybe String -> String -> Cmd App.Msg
+startConnection key appModel wsPin nick =
+    case wsPin of
+        Just pin ->
+            perform key appModel (App.WsConnect { url = pin })
+
+        Nothing ->
+            probeNodes
+                { nodes = Nodes.nodes
+                , pin = Nothing
+                , nick = nick
+                , timeoutMs = Nodes.defaultProbeTimeoutMs
+                , maxConcurrency = Nodes.defaultMaxConcurrency
+                }
 
 
 {-| `?theme=` share code parked for the customs snapshot
@@ -2320,14 +2360,24 @@ update msg model =
                         if not (String.isEmpty model.app.composer) && String.isEmpty app.composer then reveal "latest" "" else Cmd.none
                     _ ->
                         if app.activeChannel /= model.app.activeChannel then reveal "latest" "" else Cmd.none
+        shouldStartSocket =
+            not model.socketStarted && app.route == Route.App
+
+        startSocketCmd =
+            if shouldStartSocket then
+                startConnection model.navKey app model.wsPin model.initialNick
+
+            else
+                Cmd.none
     in
-    ( { model | app = app, clientSafetyState = currentSafety }
+    ( { model | app = app, clientSafetyState = currentSafety, socketStarted = model.socketStarted || shouldStartSocket }
     -- Elm's pinned generated runtime prepends commands as it inserts effects,
     -- so mapping a same-port outbound list directly reverses its wire order.
     -- Reverse the effects here to preserve protocol ordering (CAP LS before
     -- NICK/USER, and ordered command groups) on the shared wsSend port.
     , Cmd.batch
         [ safetyCommand
+        , startSocketCmd
         , Cmd.batch (scroll :: List.map (perform model.navKey app) (List.reverse outbound))
         ]
     )
@@ -2479,6 +2529,7 @@ subscriptions model =
         , httpResult App.HttpResult
         , reclaimTimerFired App.ReclaimTimerFired
         , saslFailed App.SaslFailed
+        , saslScramVerified App.SaslScramVerified
         , saslTimeout (\_ -> App.SaslTimeout)
         , savedSearchesRows App.SearchRowsReceived
         , savedSearchesSaved App.SearchSavedReceived

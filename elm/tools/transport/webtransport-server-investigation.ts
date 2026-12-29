@@ -309,14 +309,14 @@ async function runProbe(config: E91ProbeConfig): Promise<ProbeResult> {
   if (!endpoint || !networkId) { result.status = 'blocked'; result.failureCode = 'invalid-config'; return result; }
   let owner = newOwner(networkId, null, 1);
   let learnedServerPrefix: string | null = null;
-  let connectionMode: ConnectionMode | null = 'wt';
+  let connectionMode: ConnectionMode | null;
   let connectionProof: ConnectionProof | null = null;
   let expectedWssOwner: OwnerSnapshot | null = null;
   let wssLive = false;
   const lines: string[] = [];
   let lineFloor = 0;
   const wtDriverRef: { current: AlternativeDriver | null } = { current: null };
-  let wtIntentOwner: OwnerSnapshot | null = null;
+  let wtIntentOwner: OwnerSnapshot | null;
   let wtOpened = false;
   const currentLines = () => lines.slice(lineFloor);
   const pushLine = (line: string, lineOwner: OwnerSnapshot) => {

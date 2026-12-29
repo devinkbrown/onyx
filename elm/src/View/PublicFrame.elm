@@ -45,6 +45,7 @@ menu only (the footer carries them on wider screens). -}
 moreNav : List NavItem
 moreNav =
     [ { label = "Guides", href = "/guides/" }
+    , { label = "Stats", href = "/stats/" }
     , { label = "Public room", href = Community.inviteHref Community.mainRoom }
     , { label = "Status", href = "/status/" }
     , { label = "Roadmap", href = "/roadmap/" }
@@ -59,6 +60,7 @@ any other in two taps. -}
 footerLinks : List NavItem
 footerLinks =
     [ { label = "Community", href = "/community/" }
+    , { label = "Stats", href = "/stats/" }
     , { label = "About", href = "/about/" }
     , { label = "Download", href = "/download/" }
     , { label = "Guides", href = "/guides/" }
@@ -76,6 +78,9 @@ trustLinks =
     , { label = "Privacy", href = "/privacy/" }
     , { label = "Accessibility", href = "/accessibility/" }
     , { label = "Glossary", href = "/glossary/" }
+    , { label = "Integrations", href = "/integrations/" }
+    , { label = "Agents", href = "/agents/" }
+    , { label = "OnyxOS", href = "/onyxos/" }
     , { label = "Contact", href = "/contact/" }
     ]
 

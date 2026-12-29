@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Shared helpers for the Fable audit specs.
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo, type WebSocketRoute } from '@playwright/test';
 import { createWire, WS } from './elm-audit-wire.mjs';
 import { auditPage, describeFocus } from './elm-audit-lib.mjs';
 
 export { WS, createWire, auditPage, describeFocus };
 
-export type Wire = { sent: string[]; push: (...lines: string[]) => void; close: () => void; handler: (socket: any) => void };
+export type Wire = { sent: string[]; push: (...lines: string[]) => void; close: () => void; handler: (socket: WebSocketRoute) => void };
 export type Collected = { errors: string[]; failedRequests: string[] };
 
 export function isPhone(info: TestInfo) { return /iphone/.test(info.project.name); }
@@ -47,7 +47,7 @@ export async function boot(page: Page, query = '&nick=kai', wireOptions: Record<
     } catch { /* storage unavailable */ }
   }, { seen: prefs.seen, theme: prefs.theme ?? null });
   await page.goto(`/app/?ws=${encodeURIComponent(WS)}${query}`);
-  await page.waitForFunction(() => (window as any).__onyxBooted === true);
+  await page.waitForFunction(() => (window as Window & { __onyxBooted?: boolean }).__onyxBooted === true);
   if (query.includes('nick=')) await expect(page.locator('.onyx-shell')).toBeVisible();
   return wire;
 }
@@ -119,7 +119,7 @@ export async function sendMessage(page: Page, text: string) {
 
 /** Run the in-page audit and return it. */
 export async function audit(page: Page, phone: boolean) {
-  return page.evaluate(auditPage, phone) as Promise<{ overflow: string | null; overflowers: string[]; smallTargets: string[]; a11y: string[]; contrast: string[]; landmarks: Record<string, any>; headings: string[] }>;
+  return page.evaluate(auditPage, phone) as Promise<{ overflow: string | null; overflowers: string[]; smallTargets: string[]; a11y: string[]; contrast: string[]; landmarks: Record<string, unknown>; headings: string[] }>;
 }
 
 export async function focused(page: Page) {

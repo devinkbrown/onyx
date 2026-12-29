@@ -66,11 +66,7 @@ const MAX_MEDIA_CHANNEL_LENGTH = 256;
 const MAX_MEDIA_SUBTYPE_LENGTH = 512;
 const MAX_PENDING_WASM_FRAMES = 8;
 const MAX_MEDIA_CONTROL_PAYLOAD_CHARS = 64 * 1024;
-const LARGE_INLINE_MEDIA_SUBTYPES = new Set([
-  'SCREEN_DATA',
-  'VOICE_DATA',
-  'VIDEO_DATA',
-]);
+const LARGE_INLINE_MEDIA_SUBTYPES = new Set<string>();
 
 interface AudioCapturePipeline {
   readonly context: AudioContext;
@@ -724,10 +720,9 @@ export class CadenceMediaEngine {
     let cleanup: (() => void) | null = null;
     let settle!: (value: false) => void;
     const cancelledPromise = new Promise<false>(resolve => { settle = resolve; });
-    let operation!: StagedAudioOperation;
     const stopOwnedTracks = () => { for (const track of ownedTracks) { try { track.stop(); } catch { /* best-effort */ } } };
     const closeContext = () => { if (context && context.state !== 'closed') void context.close().catch(() => {}); };
-    operation = {
+    const operation: StagedAudioOperation = {
       cancelled: cancelledPromise,
       isCancelled: () => cancelled,
       setPipeline(value) { if (cancelled) value.dispose(); else pipeline = value; },
@@ -1000,8 +995,8 @@ export class CadenceMediaEngine {
     let source: MediaStreamAudioSourceNode | null = null;
     let processor: AudioWorkletNode | ScriptProcessorNode | null = null;
     let workletSink: GainNode | null = null;
-    let quality: CadenceVoxQuality = this.audioQuality;
-    let noiseSuppress = true;
+    let quality: CadenceVoxQuality;
+    let noiseSuppress: boolean;
     let activated = false;
     let disposed = false;
     const dispose = () => {
@@ -1500,7 +1495,9 @@ export class CadenceMediaEngine {
     /* Fallback path teardown. */
     if (this.vidFrameTimer) clearInterval(this.vidFrameTimer);
     this.vidFrameTimer = null;
-    this.vidCapture?.pause(); this.vidCapture = null; this.vidCanvas = null;
+    this.vidCapture?.pause();
+    if (this.vidCapture) this.vidCapture.srcObject = null;
+    this.vidCapture = null; this.vidCanvas = null;
     this.vidEnc?.destroy(); this.vidEnc = null;
     this.localVideoProfile = null;
   }
@@ -1604,7 +1601,14 @@ export class CadenceMediaEngine {
             this.sendFrame(channel, protectedType, signedCiphertext);
           }
         })
-        .catch(() => this.reportMediaE2ee(false, true));
+        .catch(() => {
+          if (this.mooringGroupKey === group
+            && this.mediaE2eeGeneration === groupGeneration
+            && this.mediaE2eeEpoch === groupEpoch
+            && this.activeRoom === channel) {
+            this.reportMediaE2ee(false, true);
+          }
+        });
       return;
     }
 
@@ -1782,7 +1786,14 @@ export class CadenceMediaEngine {
             void this.registry.decodeVideo(pm, plaintext, frame.keyframe ? 'KEYFRAME' : 'FRAME');
           }
         })
-        .catch(() => this.reportMediaE2ee(false, true));
+        .catch(() => {
+          if (this.mooringGroupKey === groupKey
+            && this.mediaE2eeGeneration === groupGeneration
+            && this.mediaE2eeEpoch === groupEpoch
+            && this.activeRoom === room) {
+            this.reportMediaE2ee(false, true);
+          }
+        });
       return;
     }
     // Plaintext Cadence bands (64/65) are intentionally fail-closed on the
@@ -2366,13 +2377,7 @@ export class CadenceMediaEngine {
         break;
       }
       case 'SCREEN_DATA': {
-        const frame = decodeInlineBase64(payload);
-        if (!frame) break;
-        const pm = this.registry.getOrCreate(fromNick, channel, 'screen');
-        this.ensureWasm().then(() => {
-          this.registry.decodeScreenVideo(pm, frame, 'FRAME').catch(err =>
-            this.cb.onDecodeError?.(fromNick, 'screen', err));
-        });
+        // Fail closed: plaintext inline screen frames are rejected.
         break;
       }
       case 'SCREEN_MUTE': {
@@ -2447,7 +2452,7 @@ export class CadenceMediaEngine {
         break;
       }
       case 'MEDIA_PING2':
-        if (this.client && this.activeRoom)
+        if (this.client && this.activeRoom && payload.length <= 128)
           this.client.send?.(`MEDIA ${this.activeRoom} MEDIA_PONG2 :${payload}`);
         break;
       case 'E2EE-HANDSHAKE': {
@@ -2468,7 +2473,7 @@ export class CadenceMediaEngine {
         }
         // A self-detached engine observes signed attachment membership and
         // epochs but owns no active call transcript until a fresh local JOIN.
-        if (channel !== this.activeRoom) break;
+        if (!this.activeRoom || channel.toLowerCase() !== this.activeRoom.toLowerCase()) break;
         const existing = this.mooringSessions.get(peerKey);
         const nonceHex = bytesHex(peerNonce);
         if (existing?.established && this.mooringPeerNonces.get(peerKey) === nonceHex) {
@@ -2501,7 +2506,7 @@ export class CadenceMediaEngine {
           const localEphemeral = await this.ensureMediaEphemeralKeyPair();
           const localPublic = new Uint8Array(await crypto.subtle.exportKey('raw', localEphemeral.publicKey));
           const localNonce = this.mediaCallNonce;
-          if (!localPublic || !localNonce || channel !== this.activeRoom) {
+          if (!localPublic || !localNonce || !this.activeRoom || channel.toLowerCase() !== this.activeRoom.toLowerCase()) {
             throw new Error('Media E2EE call transcript unavailable');
           }
           const signingKey = await crypto.subtle.importKey(
@@ -2537,7 +2542,7 @@ export class CadenceMediaEngine {
             });
             if (!verified) throw new Error('Media peer is not in the verified device directory');
             if (!this.callGuard.isCurrent(hsGen) || !this.sameIdentityContext(this.identityContext(), incomingIdentityContext)
-              || this.mooringPeerLifecycles.get(peerKey) !== peerLifecycle || channel !== this.activeRoom) {
+              || this.mooringPeerLifecycles.get(peerKey) !== peerLifecycle || !this.activeRoom || channel.toLowerCase() !== this.activeRoom.toLowerCase()) {
               throw new Error('Media peer verification context changed');
             }
           } else {
@@ -2557,7 +2562,7 @@ export class CadenceMediaEngine {
           // Hangup (or a rejoin) happened while we were establishing — drop this
           // session instead of resurrecting it into an idle/new call.
           if (!this.callGuard.isCurrent(hsGen)
-            || this.mooringPeerLifecycles.get(peerKey) !== peerLifecycle || channel !== this.activeRoom
+            || this.mooringPeerLifecycles.get(peerKey) !== peerLifecycle || !this.activeRoom || channel.toLowerCase() !== this.activeRoom.toLowerCase()
             || this.identityAdapter && !this.sameIdentityContext(this.identityContext(), incomingIdentityContext)) {
             vs.destroy();
             return;
@@ -3119,8 +3124,8 @@ export class CadenceMediaEngine {
       this.unloadHandler = null;
     }
     this.registry.clear();
-    this.releaseMedia();
     this.callState = 'idle'; this.callWith = ''; this.activeRoom = null;
+    this.releaseMedia();
     this.cb.onCallState('idle', '', null);
   }
 

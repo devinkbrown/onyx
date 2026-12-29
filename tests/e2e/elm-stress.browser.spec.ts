@@ -55,7 +55,7 @@ test('stress mock wire, persistence failures, hidden replay, and context isolati
   const admittedCount = uncertainWire.sent.filter(line => line === 'PRIVMSG #perf-0 :one uncertain admitted message').length;
   const uncertainUi = await uncertainPage.locator('.onyx-uncertain').count();
   results.push({ name: 'disconnect-unknown-admitted-no-resend', status: admittedCount === 1 ? 'pass' : 'failed-open', admittedFrameCount: admittedCount, uncertaintyUiRows: uncertainUi, reconnectAttempts: uncertainWire.socketCount() - 1, outcome: 'No server echo was delivered; delivery remains uncertain.' });
-  let staleSocketSend = 'unavailable';
+  let staleSocketSend: string;
   try {
     uncertainWire.emitFromSocket(0, '@msgid=stale-socket-canary :fixture!u@h PRIVMSG #perf-0 :stale connection frame');
     await uncertainPage.waitForTimeout(50);
@@ -92,13 +92,14 @@ test('stress mock wire, persistence failures, hidden replay, and context isolati
   // first, and application output records whether the editable draft survives.
   const quotaContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await quotaContext.addInitScript(() => {
-    (window as any).__quotaPutCalls = 0;
+    (window as Window & { __quotaPutCalls?: number }).__quotaPutCalls = 0;
     const original = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
       const row = value !== null && typeof value === 'object' ? value as { ownerKey?: unknown; targetKey?: unknown; scheme?: unknown; row?: unknown } : null;
       if (this.name === 'messages_owned' && row !== null && typeof row.ownerKey === 'string'
         && typeof row.targetKey === 'string' && row.scheme !== undefined && row.row !== undefined) {
-        (window as any).__quotaPutCalls++;
+        const win = window as Window & { __quotaPutCalls?: number };
+        win.__quotaPutCalls = (win.__quotaPutCalls ?? 0) + 1;
         throw new DOMException('Deterministic quota fixture', 'QuotaExceededError');
       }
       return original.call(this, value, key);
@@ -118,7 +119,7 @@ test('stress mock wire, persistence failures, hidden replay, and context isolati
   let quotaCalls = 0;
   const quotaDeadline = Date.now() + 5_000;
   while (quotaCalls === 0 && Date.now() < quotaDeadline) {
-    quotaCalls = await quotaPage.evaluate(() => (window as any).__quotaPutCalls as number);
+    quotaCalls = await quotaPage.evaluate(() => (window as Window & { __quotaPutCalls?: number }).__quotaPutCalls ?? 0);
     if (quotaCalls === 0) await quotaPage.waitForTimeout(50);
   }
   const quotaDraft = await quotaComposer.inputValue();
@@ -157,7 +158,7 @@ test('stress mock wire, persistence failures, hidden replay, and context isolati
   while (accountAPendingOutbox === 0 && Date.now() < outboxWriteDeadline) {
     accountAPendingOutbox = await accountA.page.evaluate(async ({ ownerKey, targetKey }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => { const req = indexedDB.open('onyx-vault'); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
-      const rows = await new Promise<any[]>((resolve, reject) => {
+      const rows = await new Promise<Array<{ operation?: unknown; state?: unknown }>>((resolve, reject) => {
         const req = db.transaction('outbox_owned').objectStore('outbox_owned').index('by-owner-target').getAll(IDBKeyRange.only([ownerKey, targetKey]));
         req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
       });

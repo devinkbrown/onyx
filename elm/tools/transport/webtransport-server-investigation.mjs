@@ -534,9 +534,9 @@ async function runIsolated(args, networkProof, startedAt) {
     return;
   }
 
-  let envRoot = null;
-  let env = null;
-  let browserResultPath = null;
+  let envRoot;
+  let env;
+  let browserResultPath;
   const children = [];
   let privateRun = null;
   let httpsServer = null;
@@ -550,11 +550,11 @@ async function runIsolated(args, networkProof, startedAt) {
   };
   const onInt = () => onSignal('SIGINT');
   const onTerm = () => onSignal('SIGTERM');
-  let receipt = null;
+  let receipt;
   let sourceBinding = null;
-  let probe = null;
+  let probe;
   let phase = 'preflight';
-  let teardown = { ownedChildrenStopped: false, privateScratchRemoved: false };
+  const teardown = { ownedChildrenStopped: false, privateScratchRemoved: false };
   let playwrightGroupStopped = true;
   try {
     process.once('SIGINT', onInt);

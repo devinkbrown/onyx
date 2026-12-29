@@ -188,15 +188,15 @@ async function main() {
   const plan = args['--plan-only'] === true;
   const scratchParent = args['--scratch-parent'] || '/tmp';
   const receiptPath = args['--receipt'] || `/tmp/onyx-elm-lab-plan-${process.pid}.json`;
-  let privateRun; let server; let https; const children = [];
+  let privateRun; let https; const children = [];
   const results = [];
   const envRoot = await mkdtemp(join(tmpdir(), 'onyx-lab-env-')); await chmod(envRoot, 0o700); await mkdir(join(envRoot, 'home'), { mode: 0o700 });
   const env = cleanEnv(envRoot);
   const firefox = process.env.ONYX_FIREFOX_EXECUTABLE;
   let source = { head: 'unknown', dirty: true, manifestHash: 'unavailable' };
   let stage = { path: '', hash: 'unavailable' };
-  let serverInfo = { binarySha256: 'unavailable', version: 'unknown', sourceGitHead: null, sourceDirty: true, sourceManifestSha256: 'unavailable', sourceBinding: 'unverified', buildReceipt: null };
-  let topology = { kind: args['--topology'] || 'two', nodes: [], edges: [] };
+  const serverInfo = { binarySha256: 'unavailable', version: 'unknown', sourceGitHead: null, sourceDirty: true, sourceManifestSha256: 'unavailable', sourceBinding: 'unverified', buildReceipt: null };
+  const topology = { kind: args['--topology'] || 'two', nodes: [], edges: [] };
   let rawResults = [];
   let historyFixture = null;
   try {

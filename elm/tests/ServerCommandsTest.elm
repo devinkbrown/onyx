@@ -48,14 +48,7 @@ suite =
                         ()
             ]
         , describe "account and oper ops"
-            [ test "accountSetOption allowlists keys" <|
-                \_ ->
-                    Expect.all
-                        [ \_ -> Expect.equal (Just "ACCOUNTSET alice secret secure on\r\n") (accountSetOption "alice" "secret" "secure" "on")
-                        , \_ -> Expect.equal Nothing (accountSetOption "alice" "secret" "admin" "on")
-                        ]
-                        ()
-            , test "recover/release/seen/vhost/gag/mesh builders" <|
+            [ test "recover/release/seen/vhost/gag/mesh builders" <|
                 \_ ->
                     Expect.all
                         [ \_ -> Expect.equal (Just "RECOVER alice\r\n") (recoverNickCmd "alice")

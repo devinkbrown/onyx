@@ -36,14 +36,15 @@ function createOwnedStore(database: IDBDatabase, name: string): void {
 export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseResult> {
   return new Promise((resolve) => {
     let settled = false;
-    let deadline: ReturnType<typeof setTimeout>;
+    let blockedTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = (result: OpenDatabaseResult): void => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      if (blockedTimer !== null) { clearTimeout(blockedTimer); blockedTimer = null; }
       resolve(result);
     };
-    deadline = setTimeout(() => finish({ kind: 'unavailable' }), 10_000);
+    const deadline: ReturnType<typeof setTimeout> = setTimeout(() => finish({ kind: 'unavailable' }), 10_000);
     let request: IDBOpenDBRequest;
     try {
       request = options.indexedDB.open(VAULT_DATABASE, VAULT_VERSION);
@@ -52,6 +53,7 @@ export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseR
       return;
     }
     request.onupgradeneeded = () => {
+      if (blockedTimer !== null) { clearTimeout(blockedTimer); blockedTimer = null; }
       const database = request.result;
       if (!database.objectStoreNames.contains(LEGACY_MESSAGES)) {
         const messages = database.createObjectStore(LEGACY_MESSAGES, { keyPath: 'id' });
@@ -82,9 +84,12 @@ export function openVaultV5(options: DatabaseOpenOptions): Promise<OpenDatabaseR
         decisions.createIndex('by-store', 'storeName', { unique: false });
       }
     };
-    request.onblocked = () => finish({ kind: 'blocked' });
+    request.onblocked = () => {
+      blockedTimer ??= setTimeout(() => finish({ kind: 'blocked' }), 1_500);
+    };
     request.onerror = () => finish({ kind: 'unavailable' });
     request.onsuccess = () => {
+      if (blockedTimer !== null) { clearTimeout(blockedTimer); blockedTimer = null; }
       const database = request.result;
       if (settled) { database.close(); return; }
       const required = [LEGACY_MESSAGES, LEGACY_OUTBOX, SCHEDULED, VAULT_META, OWNED_MESSAGES, OWNED_OUTBOX, OWNED_DRAFTS, OWNED_READ_ANCHORS, OWNED_SETTINGS, OWNED_BACKUPS, QUARANTINE_DECISIONS];
@@ -130,7 +135,7 @@ export function purgeLegacyPlaintextStores(database: IDBDatabase): Promise<boole
   });
 }
 
-export function ownerStorageKey(networkId: string, accountId: string | null, ownerRef: string, connectionGeneration: number): string {
+export function ownerStorageKey(networkId: string, accountId: string | null, ownerRef: string, _connectionGeneration: number): string {
   return accountId === null
     ? canonicalTupleKey([networkId, 'guest-physical-epoch', ownerRef])
     : canonicalTupleKey([networkId, 'account', accountId]);

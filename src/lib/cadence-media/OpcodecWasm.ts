@@ -497,7 +497,12 @@ export class OpcodecWasm {
   static get loadFailed(): boolean { return _wasmLoadFailed; }
 
   static async load(url = '/opcodec_wasm.js'): Promise<OpcodecWasm> {
-    if (!modulePromise) modulePromise = loadModule(url);
+    if (!modulePromise) {
+      modulePromise = loadModule(url).catch((err) => {
+        modulePromise = null;
+        throw err;
+      });
+    }
     return new OpcodecWasm(await modulePromise);
   }
 
@@ -510,7 +515,12 @@ export class OpcodecWasm {
    * thread's module state (they run in different JS realms).
    */
   static async loadInWorker(url = '/opcodec_wasm.js'): Promise<OpcodecWasm> {
-    if (!workerModulePromise) workerModulePromise = loadModuleInWorker(url);
+    if (!workerModulePromise) {
+      workerModulePromise = loadModuleInWorker(url).catch((err) => {
+        workerModulePromise = null;
+        throw err;
+      });
+    }
     return new OpcodecWasm(await workerModulePromise);
   }
 

@@ -968,6 +968,13 @@ memo sub args =
 
         "IGNORE" ->
             case args of
+                [ op ] ->
+                    if String.toUpper op == "LIST" then
+                        Just (Wire.formatIrcLine "MEMO" [ "IGNORE", "LIST" ])
+
+                    else
+                        Nothing
+
                 [ op, account ] ->
                     case String.toUpper op of
                         "ADD" ->
@@ -1002,7 +1009,11 @@ memo sub args =
         "FORWARD" ->
             case args of
                 [ account ] ->
-                    Maybe.map (\a -> Wire.formatIrcLine "MEMO" [ "FORWARD", a ]) (wireToken account)
+                    if String.toUpper account == "OFF" then
+                        Just (Wire.formatIrcLine "MEMO" [ "FORWARD", "OFF" ])
+
+                    else
+                        Maybe.map (\a -> Wire.formatIrcLine "MEMO" [ "FORWARD", a ]) (wireToken account)
 
                 _ ->
                     Nothing

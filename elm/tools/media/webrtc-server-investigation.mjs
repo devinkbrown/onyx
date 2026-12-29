@@ -451,7 +451,7 @@ async function main(networkProof) {
   const children = [];
   let privateRun = null;
   let httpsServer = null;
-  let finalResult = null;
+  let finalResult;
   let sourceBindingDetails = null;
   let cancelledBy = null;
   let phase = 'preflight';
@@ -469,9 +469,9 @@ async function main(networkProof) {
   const onTerminate = () => { cancelledBy = 'SIGTERM'; stopForCancellation(); };
   process.once('SIGINT', onInterrupt);
   process.once('SIGTERM', onTerminate);
-  let browserResultPath = null;
-  let envRoot = null;
-  let env = null;
+  let browserResultPath;
+  let envRoot;
+  let env;
   try {
     if (!networkProof || !networkProof.parentNamespaceIdentity || !networkProof.namespaceIdentity
       || networkProof.parentNamespaceIdentity === networkProof.namespaceIdentity
@@ -760,7 +760,7 @@ async function entrypoint() {
     summaryNeeded = true;
     process.exitCode = launch.status ?? 1;
   } finally {
-    let scratchRemoved = false;
+    let scratchRemoved;
     try { scratchRemoved = await removeIsolatedScratchRoot(scratchRoot); }
     catch { scratchRemoved = false; }
     if (!scratchRemoved) {

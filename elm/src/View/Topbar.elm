@@ -29,13 +29,15 @@ topbar model =
         , div [ class "onyx-topbar-spacer" ] []
         , button
             [ type_ "button"
-            , class "onyx-convo-tool"
+            , class "onyx-convo-tool onyx-quickswitch-trigger"
             , attribute "data-testid" "quickswitch-toggle"
             , attribute "aria-label" "Quick switcher (Ctrl+K or Cmd+K)"
             , attribute "title" "Quick switcher (Ctrl/Cmd+K)"
             , onClick QuickSwitchToggle
             ]
-            [ span [ class "onyx-icon", attribute "data-icon" "search", attribute "aria-hidden" "true" ] [] ]
+            [ span [ class "onyx-icon", attribute "data-icon" "jump", attribute "aria-hidden" "true" ] []
+            , Html.node "kbd" [ class "onyx-kbd-hint", attribute "aria-hidden" "true" ] [ text "⌘K" ]
+            ]
         , -- The bell is pinned in the bar (never inside a scrolling tool
           -- row); the conversation tools live in the room header.
           inbox model
@@ -206,6 +208,40 @@ callBar model =
                         else
                             model.calls.withPeer
 
+            participantCount =
+                if String.isEmpty where_ then
+                    0
+
+                else
+                    Dict.get (String.toLower where_) model.media.participants
+                        |> Maybe.map List.length
+                        |> Maybe.withDefault 0
+
+            durationText =
+                case model.calls.startedAt of
+                    Just started ->
+                        let
+                            totalSec =
+                                max 0 (floor ((model.nowMs - toFloat started) / 1000))
+
+                            mins =
+                                totalSec // 60
+
+                            secs =
+                                remainderBy 60 totalSec
+
+                            pad n =
+                                if n < 10 then
+                                    "0" ++ String.fromInt n
+
+                                else
+                                    String.fromInt n
+                        in
+                        " · " ++ String.fromInt mins ++ ":" ++ pad secs
+
+                    Nothing ->
+                        ""
+
             label =
                 case model.calls.lifecycle of
                     Media.RingingIn ->
@@ -235,7 +271,24 @@ callBar model =
 
                   else
                     text (" · " ++ where_)
+                , if participantCount > 0 then
+                    text (" · " ++ String.fromInt participantCount)
+
+                  else
+                    text ""
+                , text durationText
                 ]
+            , if model.calls.lifecycle == Media.InCall then
+                div [ class "onyx-call-bar-actions" ]
+                    [ button [ type_ "button", class "onyx-call-bar-btn", attribute "aria-pressed" (if model.callSelfMuted then "true" else "false"), onClick CallToggleMute ]
+                        [ text (if model.callSelfMuted then "Unmute" else "Mute") ]
+                    , button [ type_ "button", class "onyx-call-bar-btn", attribute "aria-pressed" (if model.callSelfDeafened then "true" else "false"), onClick CallToggleDeafen ]
+                        [ text (if model.callSelfDeafened then "Undeafen" else "Deafen") ]
+                    , button [ type_ "button", class "onyx-call-bar-btn onyx-call-bar-leave", onClick CallLeave ] [ text "Leave" ]
+                    ]
+
+              else
+                text ""
             , button [ type_ "button", class "onyx-call-bar-open", onClick ToggleCalls ] [ text "Open call" ]
             ]
 

@@ -19,7 +19,7 @@ for (const route of ROUTES) {
     expect.soft(report.landmarks.main, 'exactly one <main>').toBe(1);
     expect.soft(report.landmarks.h1, 'exactly one <h1>').toBe(1);
     expect.soft(report.landmarks.lang, 'html[lang]').toBe('en');
-    expect.soft(report.a11y.filter(a => !/^(heading-skip|aria-controls-dangling|aria-hidden-contains-focusable)/.test(a)), 'basic a11y rules').toEqual([]);
+    expect.soft(report.a11y, 'all a11y rules').toEqual([]);
     if (isPhone(info)) expect.soft(report.smallTargets, 'touch targets >= 44px').toEqual([]);
     expect.soft(logs.failedRequests, 'no failed same-origin requests').toEqual([]);
     expect.soft(logs.errors, 'no console errors').toEqual([]);

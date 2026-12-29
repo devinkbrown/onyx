@@ -16,7 +16,7 @@ function makeWorker(now: { value: number }) {
   ]);
   const database = {
     close() {},
-    transaction(names: string | string[]) {
+    transaction(_names: string | string[]) {
       const tx: { oncomplete?: () => void; onerror?: () => void; onabort?: () => void; objectStore: (name: string) => unknown; abort: () => void } = {
         objectStore(name) {
           const rows = rowsByStore.get(name)!;

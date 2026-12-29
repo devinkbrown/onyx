@@ -24,13 +24,19 @@ import Prefs
 import QuietHours
 import ThemeLook
 import Translate
+import View.PublicFrame as PublicFrame
 import View.Studio
 
 
-radioKey : List String -> String -> Decode.Decoder Msg
+radioKey : List String -> String -> Decode.Decoder ( Msg, Bool )
 radioKey ids current =
     Decode.field "key" Decode.string
-        |> Decode.map (\key -> AppearanceRadioKey { ids = ids, current = current, key = key })
+        |> Decode.map
+            (\key ->
+                ( AppearanceRadioKey { ids = ids, current = current, key = key }
+                , key == "ArrowLeft" || key == "ArrowRight" || key == "ArrowUp" || key == "ArrowDown"
+                )
+            )
 
 
 fontScaleLabels : List ( Prefs.FontScale, String )
@@ -102,7 +108,8 @@ view model =
                 |> Maybe.withDefault model.themeId
     in
     main_ [ class "ap" ]
-        [ div
+        [ PublicFrame.skipLink "ap-title"
+        , div
             [ attribute "aria-hidden" "true"
             , attribute "data-background-canvas" "true"
             , attribute "data-background-id" (renderedBackground model)
@@ -167,7 +174,7 @@ view model =
                                 , attribute "role" "radio"
                                 , attribute "aria-checked" (if isOn then "true" else "false")
                                 , tabindex (if isOn then 0 else -1)
-                                , on "keydown" (radioKey ids value)
+                                , Html.Events.preventDefaultOn "keydown" (radioKey ids value)
                                 , onClick (AppearanceSetPref { key = "fontScale", value = value })
                                 ]
                                 [ text label ]
@@ -200,7 +207,7 @@ view model =
                                 , attribute "role" "radio"
                                 , attribute "aria-checked" (if isOn then "true" else "false")
                                 , tabindex (if isOn then 0 else -1)
-                                , on "keydown" (radioKey ids value)
+                                , Html.Events.preventDefaultOn "keydown" (radioKey ids value)
                                 , onClick (AppearanceSetPref { key = "density", value = value })
                                 ]
                                 [ text label ]
@@ -233,7 +240,7 @@ view model =
                                 , attribute "role" "radio"
                                 , attribute "aria-checked" (if isOn then "true" else "false")
                                 , tabindex (if isOn then 0 else -1)
-                                , on "keydown" (radioKey ids value)
+                                , Html.Events.preventDefaultOn "keydown" (radioKey ids value)
                                 , onClick (AppearanceSetPref { key = "clock", value = value })
                                 ]
                                 [ text label ]
@@ -277,6 +284,39 @@ view model =
                         [ span [ id "ap-less-data-label" ] [ text "Use less data" ]
                         , b [ attribute "aria-hidden" "true" ] [ text (if model.sceneMotion == Prefs.SceneOff then "On" else "Off") ]
                         ]
+                    , privacySwitch "highContrast" model.prefs.highContrast "High contrast" "Strengthen borders, focus rings, and muted labels."
+                    , privacySwitch "reduceTransparency" model.prefs.reduceTransparency "Reduce transparency" "Use solid surfaces and hide decorative backgrounds."
+                    , privacySwitch "hideEvents" model.prefs.hideEvents "Hide join and leave events" "Keep room transcripts focused on messages."
+                    , privacySwitch "reader" model.prefs.readerMode "Reader mode" "Limit line measure and relax spacing for long messages."
+                    , privacySwitch "topicTools" model.prefs.topicTools "Conversation topic tools" "Show topic filters and topic controls inside rooms."
+                    ]
+                ]
+            , section [ class "ap-group" ]
+                [ h2 [ class "ap-glabel" ] [ text "Layout and reactions" ]
+                , div [ class "ap-choice-toggles" ]
+                    [ privacySwitch "width" (model.prefs.width == Prefs.WidthFull) "Full-width transcript" "Stretch messages across the whole conversation pane."
+                    , button
+                        [ Html.Attributes.type_ "button"
+                        , class "ap-choice-toggle"
+                        , attribute "role" "switch"
+                        , attribute "aria-checked" (if model.prefs.experienceMode /= Prefs.ExperienceStandard then "true" else "false")
+                        , attribute "aria-labelledby" "ap-exp-mode-label"
+                        , onClick (AppearanceSetPref { key = "experienceMode", value = if model.prefs.experienceMode == Prefs.ExperienceStandard then "advanced" else "standard" })
+                        ]
+                        [ span [ id "ap-exp-mode-label" ] [ text "Advanced controls mode" ]
+                        , b [ attribute "aria-hidden" "true" ] [ text (if model.prefs.experienceMode /= Prefs.ExperienceStandard then "On" else "Off") ]
+                        ]
+                    , button
+                        [ Html.Attributes.type_ "button"
+                        , class "ap-choice-toggle"
+                        , attribute "role" "switch"
+                        , attribute "aria-checked" (if model.prefs.reactionDensity == Prefs.ReactionCountsOnly then "true" else "false")
+                        , attribute "aria-labelledby" "ap-reaction-density-label"
+                        , onClick (AppearanceSetPref { key = "reactionDensity", value = if model.prefs.reactionDensity == Prefs.ReactionCountsOnly then "full" else "counts-only" })
+                        ]
+                        [ span [ id "ap-reaction-density-label" ] [ text "Compact reaction counts" ]
+                        , b [ attribute "aria-hidden" "true" ] [ text (if model.prefs.reactionDensity == Prefs.ReactionCountsOnly then "On" else "Off") ]
+                        ]
                     ]
                 ]
             , details [ class "ap-studio", attribute "data-testid" "appearance-advanced" ]
@@ -318,6 +358,7 @@ view model =
                     , View.Studio.studio model
                     ]
                 ]
+            , PublicFrame.footer "/appearance/" "Explore Onyx"
             ]
         ]
 
@@ -338,7 +379,7 @@ lookChip model tabbableId ids entry =
         , tabindex (if entry.id == tabbableId then 0 else -1)
         , style "min-height" "44px"
         , style "touch-action" "manipulation"
-        , on "keydown" (radioKey ids entry.id)
+        , Html.Events.preventDefaultOn "keydown" (radioKey ids entry.id)
         , onClick (AppearanceSetTheme { id = entry.id })
         ]
         [ span [ class "ap-theme-swatch", attribute "aria-hidden" "true" ]
@@ -466,7 +507,7 @@ privacySwitch key isOn title hint =
             )
         , attribute "aria-labelledby" titleId
         , attribute "aria-describedby" hintId
-        , onClick (AppearanceSetPref { key = key, value = if isOn then "false" else "true" })
+        , onClick (AppearanceSetPref { key = key, value = if key == "width" then (if isOn then "measured" else "full") else if isOn then "false" else "true" })
         ]
         [ span [] [ span [ id titleId ] [ text title ], small [ id hintId ] [ text hint ] ]
         , b [ attribute "aria-hidden" "true" ] [ text (if isOn then "On" else "Off") ]
@@ -490,7 +531,7 @@ themeChip model tabbableId ids item =
         , attribute "role" "radio"
         , attribute "aria-checked" (if isOn then "true" else "false")
         , tabindex (if item.id == tabbableId then 0 else -1)
-        , on "keydown" (radioKey ids item.id)
+        , Html.Events.preventDefaultOn "keydown" (radioKey ids item.id)
         , onClick (AppearanceSetTheme { id = item.id })
         ]
         [ span [ class "ap-swatch", attribute "aria-hidden" "true" ]
@@ -556,7 +597,7 @@ backgroundOption model option =
         , onBlur (AppearancePreviewBackground { id = "" })
         , onMouseEnter (AppearancePreviewBackground { id = option.id })
         , onMouseLeave (AppearancePreviewBackground { id = "" })
-        , on "keydown" (radioKey (ThemeLook.backgroundOptions |> List.map .id) option.id)
+        , Html.Events.preventDefaultOn "keydown" (radioKey (ThemeLook.backgroundOptions |> List.map .id) option.id)
         , onClick (AppearanceStageBackground { id = option.id })
         ]
         [ span [ class "background-picker__swatch", attribute "aria-hidden" "true" ] [ Html.i [] [], Html.i [] [], Html.i [] [] ]

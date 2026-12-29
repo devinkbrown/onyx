@@ -74,7 +74,7 @@ for (const [label, runtime] of [["without a runtime", null], ["with the runtime"
     assert.equal(h.sent.dmSealed, undefined, "never a sealed envelope from this side");
 
     h.handlers.dmOpenRequest({ peer: "bob", messageId: "m1", envelope: "ONYXDM1 x", runtimeOwnerRef: "o", accountGeneration: 0, connectionGeneration: 0 });
-    assert.deepEqual(h.sent.dmOpenFailed, [{ peer: "bob", messageId: "m1", keyChanged: true }]);
+    assert.deepEqual(h.sent.dmOpenFailed, [{ peer: "bob", messageId: "m1", keyChanged: false }]);
 
     h.handlers.roomSealRequest({ room: "#r", plaintext: "secret" });
     assert.deepEqual(h.sent.roomSealFailed, [{ room: "#r", recoveryRequired: true, notProvisioned: true }]);

@@ -79,6 +79,7 @@ export function createLocalWorkspaceOwner(deps: LocalWorkspaceOwnerDeps) {
   const guestRefs = new Map<string, LocalWorkspaceScope>();
   const guestByPhysical = new Map<string, GuestScope>();
   const memoryAccounts = new Map<string, AccountScope>();
+  const memoryAccountRefs = new Set<string>();
   const initializing = new Map<string, Promise<LocalWorkspaceScope | null>>();
   const preparedSelections = new Map<symbol, { readonly previous: LocalWorkspaceScope | null; readonly generation: number;
     readonly request: RequestContext; readonly scope: AccountScope; readonly scheme: ConversationKeyScheme | null;
@@ -86,13 +87,46 @@ export function createLocalWorkspaceOwner(deps: LocalWorkspaceOwnerDeps) {
 
   function open(): Promise<IDBDatabase | null> {
     if (!deps.indexedDB || disposed) return Promise.resolve(null);
-    if (!dbPromise) dbPromise = new Promise((resolve) => {
-      let request: IDBOpenDBRequest;
-      try { request = deps.indexedDB!.open(DB, 1); } catch { resolve(null); return; }
-      request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: 'workspaceRef' }); };
-      request.onsuccess = () => { if (disposed) { request.result.close(); resolve(null); } else resolve(request.result); };
-      request.onerror = request.onblocked = () => resolve(null);
-    });
+    if (!dbPromise) {
+      let failedSync = false;
+      const attempt: Promise<IDBDatabase | null> = new Promise((resolve) => {
+        let settled = false;
+        let blockedTimer: ReturnType<typeof setTimeout> | null = null;
+        const finish = (value: IDBDatabase | null): void => {
+          if (settled) return;
+          settled = true;
+          if (blockedTimer !== null) { clearTimeout(blockedTimer); blockedTimer = null; }
+          if (value === null) {
+            failedSync = true;
+            if (dbPromise === attempt) dbPromise = null;
+          }
+          resolve(value);
+        };
+        let request: IDBOpenDBRequest;
+        try { request = deps.indexedDB!.open(DB, 1); } catch { finish(null); return; }
+        request.onupgradeneeded = () => {
+          if (blockedTimer !== null) { clearTimeout(blockedTimer); blockedTimer = null; }
+          if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE, { keyPath: 'workspaceRef' });
+        };
+        request.onsuccess = () => {
+          const database = request.result;
+          if (settled || disposed) { database.close(); finish(null); return; }
+          const dropHandle = (): void => {
+            try { database.close(); } catch { /* already closed */ }
+            if (dbPromise === attempt) dbPromise = null;
+          };
+          database.onversionchange = dropHandle;
+          database.onclose = dropHandle;
+          finish(database);
+        };
+        request.onerror = () => finish(null);
+        request.onblocked = () => {
+          blockedTimer ??= setTimeout(() => finish(null), 1_500);
+        };
+      });
+      if (!failedSync) dbPromise = attempt;
+      return attempt;
+    }
     return dbPromise;
   }
   function validStored(value: unknown): value is StoredAccount {
@@ -196,18 +230,21 @@ export function createLocalWorkspaceOwner(deps: LocalWorkspaceOwnerDeps) {
         return setCurrent(scope).scope;
       }
       const account = owner.accountId;
-      if (!deps.indexedDB) {
+      const selectMemoryAccountScope = (): LocalWorkspaceScope | null => {
         let scope = memoryAccounts.get(key);
         if (!scope) {
           scope = { kind: 'account', networkId: owner.networkId, accountId: account, physicalRef: null,
             workspaceRef: randomRef(), installationDeviceId: randomRef().slice(0, 32), localWorkspaceEpoch: generation + 1, historyOnly: false };
           memoryAccounts.set(key, scope);
+          memoryAccountRefs.add(scope.workspaceRef);
         }
         if (!attemptCurrent() || !liveEligible(owner) || selected !== startSelection || generation !== startGeneration) return null;
         return setCurrent(scope).scope;
-      }
+      };
+      if (!deps.indexedDB) return selectMemoryAccountScope();
       const database = await open();
-      if (!database || !attemptCurrent() || !liveEligible(owner) || selected !== startSelection || generation !== startGeneration) return null;
+      if (!attemptCurrent() || !liveEligible(owner) || selected !== startSelection || generation !== startGeneration) return null;
+      if (!database) return selectMemoryAccountScope();
       let row: StoredAccount | null = null;
       try {
         const { tx, done } = transaction(database, 'readwrite'); const store = tx.objectStore(STORE); const all = store.getAll();
@@ -226,7 +263,11 @@ export function createLocalWorkspaceOwner(deps: LocalWorkspaceOwnerDeps) {
           all.onerror = () => reject(all.error ?? new Error('workspace-read'));
         });
         await done;
-      } catch { return null; }
+      } catch {
+        return !attemptCurrent() || !liveEligible(owner) || selected !== startSelection || generation !== startGeneration
+          ? null
+          : selectMemoryAccountScope();
+      }
       const savedRow = row as StoredAccount | null;
       if (!savedRow || !attemptCurrent() || !liveEligible(owner) || selected !== startSelection || generation !== startGeneration) return null;
       return setCurrent(accountScope(savedRow), savedRow.conversationScheme ?? null).scope;
@@ -383,7 +424,7 @@ export function createLocalWorkspaceOwner(deps: LocalWorkspaceOwnerDeps) {
       if (!oldGrant) return false;
       grantValue = { scope: selected, stableLocalOwnerKey: oldGrant.stableLocalOwnerKey, ref: Symbol('local-owner-grant') };
       refs.set(grantValue, true);
-      if (previous.kind === 'account') {
+      if (previous.kind === 'account' && !memoryAccountRefs.has(previous.workspaceRef)) {
         const database = await open();
         const selectedAfterFence = selected;
         if (!database || disposed || !selectedAfterFence || selectedAfterFence.workspaceRef !== previous.workspaceRef || !deps.isProvenLiveOwner(owner)) return false;

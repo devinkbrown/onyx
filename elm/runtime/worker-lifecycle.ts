@@ -328,6 +328,7 @@ export function createWorkerLifecycle(deps: WorkerLifecycleDependencies): {
       releaseAfterCleanup = true;
       return status(req, 'ready');
     } catch {
+      releaseAfterCleanup = true;
       post(waiting, { type: CANCEL_ACTIVATION, requestId: req.requestId, targetBuildId: req.targetBuildId });
       return isCurrent(req) ? status(req, 'blocked-by-clients', 'unknown-clients', 1) : status(req, 'failed', 'stale-owner');
     } finally { cleanup(); }

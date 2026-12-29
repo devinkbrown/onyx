@@ -32,6 +32,7 @@
 .onyx-icon[data-icon="smile"] { --onyx-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 14s1.5 2 4 2 4-2 4-2M9 9.5h.01M15 9.5h.01'/%3E%3C/svg%3E"); }
 .onyx-icon[data-icon="shield"] { --onyx-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z'/%3E%3C/svg%3E"); }
 .onyx-icon[data-icon="hand"] { --onyx-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9a6 6 0 0 0 12 0v-3Z'/%3E%3C/svg%3E"); }
+.onyx-icon[data-icon="jump"] { --onyx-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3.5' y='4.5' width='17' height='15' rx='3'/%3E%3Cpath d='m8 9 3 3-3 3M13 15h3.5'/%3E%3C/svg%3E"); }
 
 /* Labels that ride along for assistive tech and the phone menus. */
 .onyx-tool-label {
@@ -940,4 +941,210 @@ button.notif-center__open:hover { background: color-mix(in srgb, var(--onyx-text
   cursor: pointer;
   min-height: 44px;
   align-content: center;
+}
+
+/* ── Formatted message content & inline translation ────────────────── */
+.onyx-code-block {
+  display: block;
+  margin: 6px 0;
+  border: 1px solid var(--onyx-line);
+  border-radius: 8px;
+  background: var(--onyx-bg);
+  overflow: hidden;
+}
+.onyx-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--onyx-line);
+  background: var(--onyx-panel-2);
+  font-size: 11px;
+  color: var(--onyx-dim);
+}
+.onyx-code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  text-transform: lowercase;
+}
+.onyx-code-copy {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--onyx-line);
+  border-radius: 6px;
+  background: var(--onyx-panel);
+  color: var(--onyx-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.onyx-code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre;
+}
+.onyx-inline-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--onyx-panel-2);
+  border: 1px solid var(--onyx-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+.onyx-inline-quote {
+  display: inline-block;
+  margin: 2px 0;
+  padding: 2px 8px;
+  border-left: 3px solid var(--onyx-accent);
+  color: var(--onyx-dim);
+}
+.onyx-inline-link {
+  color: var(--onyx-info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.onyx-inline-mention,
+.onyx-inline-room {
+  display: inline;
+  min-height: 0;
+  padding: 0 3px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--onyx-accent) 16%, transparent);
+  color: var(--onyx-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.onyx-inline-mention:hover,
+.onyx-inline-room:hover {
+  text-decoration: underline;
+}
+.shell-msg-reply--jump {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.shell-msg-reply--jump:hover .shell-msg-reply-from {
+  text-decoration: underline;
+}
+.onyx-inline-translation {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--onyx-info);
+  border-radius: 0 6px 6px 0;
+  background: var(--onyx-panel);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.onyx-inline-translation-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--onyx-dim);
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+.onyx-inline-translation-text {
+  margin: 0;
+  color: var(--onyx-text);
+}
+.onyx-inline-translation-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.onyx-inline-translation-actions button {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--onyx-line);
+  border-radius: 6px;
+  background: var(--onyx-panel-2);
+  color: var(--onyx-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* ── Composer emoji picker, drag-over, byte meter & quick switcher key ── */
+.onyx-quickswitch-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.onyx-kbd-hint {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--onyx-line);
+  border-radius: 4px;
+  background: var(--onyx-panel-2);
+  color: var(--onyx-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.2;
+}
+@media (max-width: 47.99rem) {
+  .onyx-kbd-hint { display: none; }
+}
+.onyx-composer.is-drag-over {
+  outline: 2px dashed var(--onyx-accent);
+  outline-offset: -3px;
+  background: color-mix(in srgb, var(--onyx-accent) 10%, var(--onyx-panel));
+}
+.onyx-composer-emoji-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.onyx-composer-emoji-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: min(280px, 84vw);
+  max-height: 220px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--onyx-line);
+  border-radius: 10px;
+  background: var(--onyx-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+.onyx-composer-emoji-pick {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+}
+.onyx-composer-emoji-pick:hover,
+.onyx-composer-emoji-pick:focus-visible {
+  background: var(--onyx-panel-2);
+  border-color: var(--onyx-line);
+}
+.onyx-composer-bytes {
+  margin-left: auto;
+  color: var(--onyx-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.onyx-composer-bytes--warn {
+  color: var(--onyx-warn);
+  font-weight: 600;
 }

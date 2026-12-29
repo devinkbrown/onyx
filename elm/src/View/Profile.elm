@@ -538,7 +538,14 @@ cardFor model nick channel =
                    )
             )
             [ div [ class "onyx-member-identity" ]
-                [ Avatar.view { name = displayName, owner = False, size = Avatar.Md, extraClass = "", hidden = True }
+                [ button
+                    [ type_ "button"
+                    , class "onyx-member-close"
+                    , attribute "aria-label" "Close profile card"
+                    , onClick App.UserProfileClosed
+                    ]
+                    [ span [ class "onyx-icon", attribute "data-icon" "close", attribute "aria-hidden" "true" ] [] ]
+                , Avatar.view { name = displayName, owner = False, size = Avatar.Md, extraClass = "", hidden = True }
                 , div [ class "onyx-member-copy" ]
                     ([ p [ class "onyx-member-name", attribute "id" (cardId ++ "-name") ] [ text displayName ] ]
                         ++ (if String.toLower displayName /= String.toLower nick then

@@ -200,4 +200,42 @@ describe('local workspace authority', () => {
     expect(service.commitSelection({ prepared: prepared!, context: successorContext })).toBeNull();
     service.dispose();
   });
+
+  it('retries indexedDB.open after a transient failure and falls back to a volatile account namespace', async () => {
+    const backing = new IDBFactory();
+    let failCount = 1;
+    const flakyIdb = {
+      open(name: string, version?: number) {
+        if (failCount > 0) {
+          failCount -= 1;
+          const fake = {
+            result: undefined,
+            error: new DOMException('Transient failure', 'UnknownError'),
+            onupgradeneeded: null as (() => void) | null,
+            onsuccess: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            onblocked: null as (() => void) | null,
+          };
+          queueMicrotask(() => fake.onerror?.());
+          return fake as unknown as IDBOpenDBRequest;
+        }
+        return backing.open(name, version);
+      },
+    } as unknown as IDBFactory;
+    const accountOwner: OwnerSnapshot = { ...guest, accountId: 'alice' as never };
+    const service = createLocalWorkspaceOwner({
+      indexedDB: flakyIdb,
+      configuredNetworks: () => [guest.networkId],
+      isProvenLiveOwner: (owner) => owner.accountId === 'alice',
+      isRequestCurrent: () => true,
+      onAuthorityLost: () => undefined,
+    });
+    const scope = await service.ensureCurrentWorkspace(accountOwner);
+    expect(scope).toMatchObject({ kind: 'account', accountId: 'alice' });
+    expect(await service.recordAuthenticatedConversationScheme(accountOwner, { name: 'ascii', revision: 'irc-casemapping-v1:ascii' })).toBe(true);
+    // Transient failure must not have poisoned open(): list() retries and succeeds.
+    expect(await service.list()).toEqual([]);
+    expect(failCount).toBe(0);
+    service.dispose();
+  });
 });

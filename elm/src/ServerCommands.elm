@@ -2,7 +2,6 @@ module ServerCommands exposing
     ( ListModeEntry
     , LinkEntry
     , MapEntry
-    , accountSetOption
     , clearChannelUsers
     , channelServiceCmd
     , gagUserCmd
@@ -151,24 +150,6 @@ channelServiceCmd sub channel rest =
             && List.all (isSafeText 256) rest
     then
         Just (Wire.formatIrcLine "CHANNEL" ([ verb, channel ] ++ rest))
-
-    else
-        Nothing
-
-
-accountSetOption : String -> String -> String -> String -> Maybe String
-accountSetOption account password key value =
-    let
-        normalizedKey =
-            String.toLower (String.trim key)
-    in
-    if
-        List.member normalizedKey [ "email", "flags", "secure", "enforce" ]
-            && isSafeToken 64 account
-            && isSafeToken 128 password
-            && isSafeToken 256 value
-    then
-        Just (Wire.formatIrcLine "ACCOUNTSET" [ account, password, normalizedKey, value ])
 
     else
         Nothing

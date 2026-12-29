@@ -209,19 +209,23 @@ export function buildMultilineLines(
   makeRef: () => string = nextBatchRef,
   firstLineTags: Record<string, string> = {},
 ): MultilineSendPlan {
+  const safeTarget = target.replace(/[\r\n\0\s]+/g, '');
+  if (!safeTarget) return { lines: [] };
   const lines: string[] = [];
   batches.forEach((batch, batchIdx) => {
-    const ref = makeRef();
+    const ref = makeRef().replace(/[^A-Za-z0-9_.-]/g, '') || nextBatchRef();
     const tagStr =
       batchIdx === 0
         ? Object.entries(firstLineTags)
+            .filter(([k]) => /^[+@A-Za-z0-9_./-]+$/.test(k))
             .map(([k, v]) => (v ? `${k}=${escapeTagValue(v)}` : k))
             .join(';')
         : '';
-    lines.push(`${tagStr ? `@${tagStr} ` : ''}BATCH +${ref} draft/multiline ${target}\r\n`);
+    lines.push(`${tagStr ? `@${tagStr} ` : ''}BATCH +${ref} draft/multiline ${safeTarget}\r\n`);
     for (const part of batch) {
       const tags = part.concat ? `@batch=${ref};draft/multiline-concat` : `@batch=${ref}`;
-      lines.push(`${tags} PRIVMSG ${target} :${part.text}\r\n`);
+      const cleanText = part.text.replace(/[\r\n\0]/g, '');
+      lines.push(`${tags} PRIVMSG ${safeTarget} :${cleanText}\r\n`);
     }
     lines.push(`BATCH -${ref}\r\n`);
   });

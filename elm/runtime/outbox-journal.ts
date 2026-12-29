@@ -162,7 +162,7 @@ function validJournalRow(value: unknown): value is JournalRow {
       return Object.keys(attempt).length === 6 && Object.keys(attempt).every((key) => ['nonce', 'planHash', 'lineCount', 'policyRevision', 'mappingRevision', 'startedAt'].includes(key))
         && typeof attempt.nonce === 'string' && clean(attempt.nonce, 128) && typeof attempt.planHash === 'string' && /^[0-9a-f]{64}$/u.test(attempt.planHash)
         && Number.isSafeInteger(attempt.lineCount) && (attempt.lineCount as number) > 0 && (attempt.lineCount as number) <= MAX_GROUP_LINES
-        && typeof attempt.policyRevision === 'string' && clean(attempt.policyRevision, 128)
+        && typeof attempt.policyRevision === 'string' && clean(attempt.policyRevision, 2048)
         && (attempt.mappingRevision === null || (typeof attempt.mappingRevision === 'string' && clean(attempt.mappingRevision, 128)))
         && Number.isSafeInteger(attempt.startedAt);
     })());
@@ -306,7 +306,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
       }
     }
     if (projection.kind !== 'ready') return base(projection.reason === 'stale-owner' ? 'stale-owner' : 'blocked');
-    if (!validPayload(projection.payload) || !clean(projection.policyRevision, 128)
+    if (!validPayload(projection.payload) || !clean(projection.policyRevision, 2048)
       || scheduledPolicy !== null && !scheduledProjectionMatches(scheduledPolicy, projection.policyRevision)) {
       if (projection.payload.kind === 'sealed-local-plaintext') projection.payload.ciphertext.fill(0);
       return base('invalid');
@@ -325,7 +325,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
     const done = transactionPromise(transaction);
     const store = transaction.objectStore(OWNED_OUTBOX);
     const ownerKey = scope(ticket);
-      let recordId = '';
+      let recordId: string;
     try {
       if (!current(intent, ticket)) { transaction.abort(); await done.catch(() => undefined); return base('stale-owner'); }
       if (!scheduledPolicyMatches(target, targetKey)) { transaction.abort(); await done.catch(() => undefined); return base('blocked'); }
@@ -383,7 +383,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
     measure('write', started, current(intent, ticket), intent.requestId);
     return base(current(intent, ticket) ? 'queued' : 'stale-owner', recordId || null);
   }
-  async function claim(request: RequestContext, ticket: LocalNamespaceTicket, onlyRecordId: string | null = null): Promise<JournalRow | null | 'busy' | 'invalid'> {
+  async function claim(request: RequestContext, ticket: LocalNamespaceTicket, onlyRecordId: string | null = null, skippedIds: ReadonlySet<string> = new Set()): Promise<JournalRow | null | 'busy' | 'invalid'> {
     const owner = request.owner;
     const transaction = tx('readwrite');
     if (!transaction) return null;
@@ -433,7 +433,7 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
           return;
         }
         const recordId = (() => { try { const parts = JSON.parse(row.id) as unknown[]; return parts[0] === ticket.ownerKey && typeof parts[1] === 'string' ? parts[1] : null; } catch { return null; } })();
-        if (onlyRecordId === null || recordId === onlyRecordId) {
+        if ((onlyRecordId === null || recordId === onlyRecordId) && !skippedIds.has(String(row.id))) {
           if (row.operation === 'privmsg') privmsgCandidate ??= { id: cursor.primaryKey, row };
           else memoCandidate ??= { id: cursor.primaryKey, row };
         }
@@ -519,9 +519,11 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
     try {
       let processed = 0;
       let unconfirmed = false;
-      const settledStatus = (): FlushStatus => unconfirmed ? 'admitted-unconfirmed' : processed > 0 ? 'transport-admitted' : 'idle';
+      let hadHeld = false;
+      const skippedIds = new Set<string>();
+      const settledStatus = (): FlushStatus => unconfirmed ? 'admitted-unconfirmed' : processed > 0 ? 'transport-admitted' : hadHeld ? 'blocked' : 'idle';
       while (liveNamespaceMatches(context, ticket) && processed < (onlyRecordId ? 1 : MAX_OWNER_ROWS)) {
-        const row = await claim(context, ticket, onlyRecordId);
+        const row = await claim(context, ticket, onlyRecordId, skippedIds);
         if (row === 'busy') return answer('blocked', processed);
         if (row === 'invalid') return answer('unavailable', processed);
         if (!row) return answer(settledStatus(), processed);
@@ -530,7 +532,13 @@ export function createOutboxJournal(deps: OutboxJournalDependencies) {
         try { prepared = await deps.prepareDispatch(row, context, ticket); }
         catch { prepared = { kind: 'review-needed', reason: 'policy-changed' }; }
         if (!liveNamespaceMatches(context, ticket)) { await updateState(row, context, ticket, 'delivery-unknown'); return answer('stale-owner', processed); }
-        if (prepared.kind === 'held') { await updateState(row, context, ticket, 'queued-held', null); return answer('blocked', processed); }
+        if (prepared.kind === 'held') {
+          await updateState(row, context, ticket, 'queued-held', null);
+          if (onlyRecordId !== null) return answer('blocked', processed);
+          skippedIds.add(String(row.id));
+          hadHeld = true;
+          continue;
+        }
         if (prepared.kind === 'review-needed') { await updateState(row, context, ticket, 'expired-review', null); return answer('blocked', processed); }
         const lines = Array.isArray(prepared.lines) ? [...prepared.lines] : [];
         const lineBytes = lines.map((line) => typeof line === 'string' && !/[\r\n\u0000]/u.test(line) ? encoder.encode(line).byteLength : Number.POSITIVE_INFINITY);

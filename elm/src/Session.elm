@@ -218,12 +218,12 @@ planSessionReclaim tokens clock =
         Skip { reason = Unauthenticated, meshExpired = meshExpired }
 
     else if mesh == Usable then
-        case bestCredential isMeshKind tokens.credentials of
+        case bestCredential isMeshKind clock.now tokens.credentials of
             Just credential -> Attempt { credentialRef = credential.credentialRef, kind = MeshBearer, credentialKind = credential.kind, meshExpired = False }
             Nothing -> Skip { reason = NoneHeld, meshExpired = meshExpired }
 
     else if List.any (\credential -> isLocalKind credential.kind && credential.restorable) tokens.credentials then
-        case bestCredential isLocalKind tokens.credentials of
+        case bestCredential isLocalKind clock.now tokens.credentials of
             Just credential -> Attempt { credentialRef = credential.credentialRef, kind = LocalBearer, credentialKind = credential.kind, meshExpired = meshExpired }
             Nothing -> Skip { reason = NoneHeld, meshExpired = meshExpired }
 
@@ -251,10 +251,15 @@ isLocalKind : CredentialKind -> Bool
 isLocalKind kind = kind == LocalExact || kind == LocalLogical
 
 
-bestCredential : (CredentialKind -> Bool) -> List CredentialMetadata -> Maybe CredentialMetadata
-bestCredential matches credentials =
+bestCredential : (CredentialKind -> Bool) -> Float -> List CredentialMetadata -> Maybe CredentialMetadata
+bestCredential matches now credentials =
     let
-        candidates = List.filter (\credential -> matches credential.kind && credential.restorable) credentials
+        usable credential =
+            case credential.expiresAtMs of
+                Nothing -> True
+                Just expiresAt -> not (isNaN expiresAt || isInfinite expiresAt) && now < expiresAt - reclaimExpirySkewMs
+
+        candidates = List.filter (\credential -> matches credential.kind && credential.restorable && usable credential) credentials
         exact = List.filter (\credential -> credential.kind == MeshExact || credential.kind == LocalExact) candidates
     in
     List.head (if List.isEmpty exact then candidates else exact)

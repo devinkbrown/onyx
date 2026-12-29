@@ -1,14 +1,13 @@
 import {
   makeWireTimestamp,
-  type AccountId,
   type ConversationId,
   type MessageId,
   type OpaqueWireBodyRef,
   type OwnerSnapshot,
   type PersistableRow,
   type PersistenceProjection,
-  type PersistenceReason,
   type RequestContext,
+  type RequestId,
   makeOpaqueWireBodyRef,
   canonicalTupleKey,
 } from './contracts';
@@ -25,7 +24,7 @@ import {
   scopedRecordId,
   transactionPromise,
 } from './migrations';
-import { fromB64url, isEnvelope, isMultiEnvelope, isValidDmEnvelope, toB64url } from '../../src/lib/e2ee/dmCipher';
+import { fromB64url, isEnvelope, isValidDmEnvelope, toB64url } from '../../src/lib/e2ee/dmCipher';
 import { parseGroupEnvelope } from '../../src/lib/e2ee/groupEnvelope';
 
 declare const recordIdBrand: unique symbol;
@@ -271,7 +270,7 @@ function plainRow(value: unknown): OwnedMessageRow | null {
   if (messageId === undefined) return null;
   const serverTime = row.serverTime === null ? null : makeWireTimestamp(row.serverTime);
   const reply = row.replyTo as Record<string, unknown> | null;
-  const replyTo = reply === null ? null : validText(reply.id, 512) && validText(reply.from, 256) && validText(reply.text, 4096, true)
+  const replyTo = reply === null ? null : validText(reply.id, 512) && validText(reply.from, 256) && (reply.text === null || validText(reply.text, 4096, true))
     ? { id: reply.id, from: reply.from, text: reply.text } : undefined;
   if (replyTo === undefined) return null;
   if (typeof row.deleted !== 'boolean' || typeof row.redacted !== 'boolean' || typeof row.conversationId !== 'string' || typeof row.from !== 'string' || typeof row.body !== 'string') return null;
@@ -814,7 +813,7 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
         const searchMode = request.mode ?? 'hybrid';
         const matchesPlain = (haystack: string): boolean => {
           if (searchMode === 'exact') return haystack.includes(queryText);
-          const lowerTokens = haystack.split(/[^a-z0-9_#-]+/u).filter(Boolean);
+          const lowerTokens = haystack.split(/[^\p{L}\p{N}_#-]+/gu).filter(Boolean);
           const termMatch = queryTerms.length > 0 && queryTerms.every((term) => haystack.includes(term) || lowerTokens.some((tok) => tok.startsWith(term)));
           return searchMode === 'semantic' ? termMatch : (haystack.includes(queryText) || termMatch);
         };
@@ -1109,8 +1108,8 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       if (!mapped || !context || !PRIVACY.has(mapped.privacy)) return result(request, 'invalid');
       const started = now();
       const legacyObject = legacy as Record<string, unknown>;
-      let recoveredMessage: StoredMessage | null = null;
-      let recoveryPolicyRevision: string | null = null;
+      let recoveredMessage: StoredMessage;
+      let recoveryPolicyRevision: string;
       {
         const messageId = validText(legacyObject.id, 512) ? legacyObject.id as MessageId : null;
         const body = typeof legacyObject.body === 'string' ? legacyObject.body : typeof legacyObject.text === 'string' ? legacyObject.text : '';
@@ -1158,7 +1157,7 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       const readTx = transaction(storeName, 'readonly');
       if (!readTx) return result(request, 'unavailable');
       const readDone = transactionPromise(readTx);
-      let exists = false;
+      let exists: boolean;
       try { exists = await requestPromise(readTx.objectStore(storeName).getKey(request.legacyRecordId)) !== undefined; await readDone; } catch { return result(request, 'unavailable'); }
       if (!exists || checkRequest(request) !== 'ready') return result(request, exists ? 'stale-owner' : 'invalid');
       const tx = transaction([storeName, QUARANTINE_DECISIONS], 'readwrite');
@@ -1173,6 +1172,56 @@ export function createOwnedStorage(deps: OwnedStorageDependencies) {
       } catch { abort(tx); return result(request, 'unavailable'); }
       const finalStatus = checkRequest(request);
       return result(request, finalStatus, finalStatus === 'ready' ? 1 : 0);
+    },
+
+    async classifyTarget(request: { readonly schemaVersion: 1; readonly requestId: RequestId; readonly owner: OwnerSnapshot; readonly conversationId: ConversationId }): Promise<{ readonly status: StorageStatusCode; readonly privacy: 'encrypted' | 'plain' | 'unknown' }> {
+      const ticket = ticketFor(request);
+      if (!ticket) return { status: 'stale-owner', privacy: 'unknown' };
+      if (ticket.scope.kind !== 'account') return { status: 'unavailable', privacy: 'unknown' };
+      if (request.schemaVersion !== 1 || !validText(request.requestId, 128) || !validText(request.conversationId, 512)) {
+        return { status: 'invalid', privacy: 'unknown' };
+      }
+      if (!deps.isCurrent(request.owner) || !sameOwner(deps.ownerSnapshot(), request.owner) || !deps.isNamespaceCurrent(ticket, request)) {
+        return { status: 'stale-owner', privacy: 'unknown' };
+      }
+      const opened = await ensureOpen(request.owner);
+      if (opened !== 'ready') return { status: opened, privacy: 'unknown' };
+      if (checkRequest(request) !== 'ready' || ticketFor(request) !== ticket) {
+        return { status: 'stale-owner', privacy: 'unknown' };
+      }
+      const context = keyContext(request.owner, ticket, request.conversationId);
+      if (!context) return { status: 'invalid', privacy: 'unknown' };
+      const tx = transaction(OWNED_MESSAGES, 'readonly');
+      if (!tx) return { status: 'unavailable', privacy: 'unknown' };
+      const done = transactionPromise(tx);
+      let foundEncrypted = false;
+      let foundRows = 0;
+      let status: StorageStatusCode = 'ready';
+      try {
+        const cursor = tx.objectStore(OWNED_MESSAGES).index('by-owner-target').openCursor(IDBKeyRange.only([context.ownerKey, context.targetKey]));
+        cursor.onsuccess = () => {
+          if (status !== 'ready' || foundEncrypted) return;
+          if (checkRequest(request) !== 'ready' || !checkScheme(ticketFor(request)!, context.scheme)) { status = 'stale-owner'; abort(tx); return; }
+          const entry = cursor.result;
+          if (!entry) return;
+          foundRows += 1;
+          const stored = entry.value as Partial<StoredMessage>;
+          const rawRow = stored.row as Record<string, unknown> | undefined;
+          const rawPrivacy = rawRow?.privacy;
+          const rawBody = typeof rawRow?.body === 'string' ? rawRow.body : '';
+          if (rawPrivacy !== 'plain' || E2EE_PREFIXES.some((prefix) => rawBody.startsWith(prefix))) {
+            foundEncrypted = true;
+            return;
+          }
+          entry.continue();
+        };
+        await done;
+      } catch {
+        status = checkRequest(request) === 'stale-owner' ? 'stale-owner' : 'unavailable';
+      }
+      if (status === 'ready' && (checkRequest(request) !== 'ready' || !checkScheme(ticket, context.scheme))) status = 'stale-owner';
+      if (status !== 'ready') return { status, privacy: 'unknown' };
+      return { status: 'ready', privacy: foundEncrypted ? 'encrypted' : foundRows > 0 ? 'plain' : 'unknown' };
     },
 
     dispose(): void {

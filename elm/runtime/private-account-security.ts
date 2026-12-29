@@ -152,7 +152,7 @@ function privateNewPassword(bytes: Uint8Array): string | null {
 }
 function privateCurrentPassword(bytes: Uint8Array): string | null {
   const value = privateText(bytes, 512);
-  return value !== null && !/\s/u.test(value) && !value.startsWith(':') ? value : null;
+  return value !== null && !value.startsWith(':') ? value : null;
 }
 function privateEmail(bytes: Uint8Array, allowStar: boolean): string | null {
   const value = privateText(bytes, 254);

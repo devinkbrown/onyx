@@ -66,6 +66,28 @@ view model =
                 )
                 [ text (if loading then "Checking status…" else "Check again") ]
             ]
+        , case model.networkStatus of
+            Just report ->
+                section [ class "site-section", attribute "aria-labelledby" "status-details-heading" ]
+                    [ h2 [ id "status-details-heading", class "site-h2" ] [ text "Latest network report" ]
+                    , Html.dl [ class "site-status-facts" ]
+                        [ Html.dt [] [ text "Network" ]
+                        , Html.dd [] [ text report.network ]
+                        , Html.dt [] [ text "Reporting node" ]
+                        , Html.dd [] [ text report.node ]
+                        , Html.dt [] [ text "Uptime" ]
+                        , Html.dd [] [ text (Status.formatDuration (toFloat report.uptimeSeconds)) ]
+                        , Html.dt [] [ text "People online" ]
+                        , Html.dd [] [ text (String.fromInt report.usersOnline) ]
+                        , Html.dt [] [ text "Quorum" ]
+                        , Html.dd [] [ text (if report.quorum && not report.partitioned then "Healthy" else "Degraded") ]
+                        , Html.dt [] [ text "Peers reported" ]
+                        , Html.dd [] [ text (String.fromInt (List.length report.peers) ++ (if report.peersComplete then "" else " (partial)")) ]
+                        ]
+                    ]
+
+            Nothing ->
+                text ""
         , section [ class "site-section", attribute "aria-labelledby" "status-next-heading" ]
             [ h2 [ id "status-next-heading", class "site-h2" ] [ text "What we are working on" ]
             , p []

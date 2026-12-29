@@ -25,6 +25,7 @@ import Avatar
 import Html exposing (Html, a, button, div, h2, nav, p, small, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, href, id, type_)
 import Html.Events exposing (onClick)
+import Media
 import Nav
 
 
@@ -167,7 +168,10 @@ navButton model convos isRoom variant item =
 
               else
                 span [ class "onyx-nav-icon", attribute "data-icon" (Nav.idKey item.id) ] []
-            , if att.count > 0 then
+            , if item.id == Nav.Calls && model.calls.lifecycle == Media.RingingIn then
+                span [ class "onyx-nav-badge onyx-nav-badge--mention", attribute "aria-hidden" "true" ] [ text "!" ]
+
+              else if att.count > 0 then
                 span
                     [ classList [ ( "onyx-nav-badge", True ), ( "onyx-nav-badge--mention", att.mention ) ] ]
                     [ text
@@ -310,8 +314,8 @@ youDialog model =
                                 "Status, reconnect, and your chat name"
                                 (YouThen ConnectionDialogOpen)
                             )
-                        , Just (link "you-appearance" "/appearance" "Appearance" "Theme, text size, and motion")
-                        , Just (link "you-guides" "/guides" "Guides" "How Onyx works, step by step")
+                        , Just (link "you-appearance" "/appearance/" "Appearance" "Theme, text size, and motion")
+                        , Just (link "you-guides" "/guides/" "Guides" "How Onyx works, step by step")
                         , Just (door "you-advanced" False "Advanced" "Local services, recovery, devices, and backups" (YouThen AdvancedOpen))
                         ]
                     )

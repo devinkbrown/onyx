@@ -21,9 +21,10 @@ around first" closes the gate, so nobody is trapped behind it.
 import App exposing (ConnectionState(..), Model, Msg(..))
 import Community
 import ConnectGate exposing (Mode(..), Phase(..))
-import Html exposing (Html, button, div, form, h1, h2, input, label, main_, nav, p, span, text)
-import Html.Attributes exposing (attribute, class, classList, disabled, for, id, maxlength, name, placeholder, type_, value)
+import Html exposing (Html, a, button, div, form, h1, h2, input, label, main_, nav, p, span, text)
+import Html.Attributes exposing (attribute, class, classList, disabled, for, href, id, maxlength, name, placeholder, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
+import RuntimeDomain
 import View.Connection exposing (customServerWarning)
 
 
@@ -115,7 +116,7 @@ gate model current =
                             []
                        )
                 )
-                (fields model current busy (errorText /= Nothing)
+                (fields model current busy errorText
                     ++ [ case errorText of
                             Just message ->
                                 p [ class "onyx-gate-error", attribute "role" "alert", id "connect-error" ] [ text message ]
@@ -130,6 +131,47 @@ gate model current =
                             ]
                             [ text (ConnectGate.submitLabel current.mode phase) ]
                        ]
+                    ++ (if current.mode == SignIn then
+                            let
+                                maybeAccount =
+                                    let
+                                        trimmed =
+                                            String.trim current.name
+                                    in
+                                    if String.isEmpty trimmed then
+                                        Nothing
+
+                                    else
+                                        Just trimmed
+                            in
+                            [ div [ class "onyx-gate-alt-actions", attribute "role" "group", attribute "aria-label" "Additional sign-in options" ]
+                                [ button
+                                    [ type_ "button"
+                                    , class "onyx-gate-secondary"
+                                    , disabled busy
+                                    , onClick (RuntimeDomainActionRequested (RuntimeDomain.WebAuthnBegin "authenticate" maybeAccount))
+                                    ]
+                                    [ text "Sign in with a passkey" ]
+                                , button
+                                    [ type_ "button"
+                                    , class "onyx-gate-link"
+                                    , disabled (busy || maybeAccount == Nothing)
+                                    , onClick (RuntimeDomainActionRequested (RuntimeDomain.AccountSecurityBegin "password-reset-request" Nothing maybeAccount))
+                                    ]
+                                    [ text "Forgot password?" ]
+                                , button
+                                    [ type_ "button"
+                                    , class "onyx-gate-link"
+                                    , disabled (busy || maybeAccount == Nothing)
+                                    , onClick (RuntimePrivateAccountFormRequested { kind = "password-reset-confirm", action = "password-reset-confirm", account = maybeAccount })
+                                    ]
+                                    [ text "Enter a recovery reset code" ]
+                                ]
+                            ]
+
+                        else
+                            []
+                       )
                 )
             , nav [ class "onyx-gate-modes", attribute "aria-labelledby" "connect-modes-title", attribute "data-testid" "connect-modes" ]
                 [ h2 [ id "connect-modes-title", class "onyx-gate-modes-title" ] [ text "Other ways to join" ]
@@ -150,6 +192,7 @@ gate model current =
                     ]
                     [ text "Look around first" ]
                 , p [] [ text "You can sign in later from You." ]
+                , a [ href "/", class "onyx-gate-link" ] [ text "Back to site" ]
                 ]
             ]
         ]
@@ -189,18 +232,32 @@ modeButton current busy ( mode, label_ ) =
             )
 
 
-fields : Model -> ConnectGate.Gate -> Bool -> Bool -> List (Html Msg)
-fields model current busy hasError =
+fields : Model -> ConnectGate.Gate -> Bool -> Maybe String -> List (Html Msg)
+fields model current busy errorText =
     let
-        describedBy hintId =
-            if hasError then
+        hasError =
+            errorText /= Nothing
+
+        roomError =
+            case errorText of
+                Just msg ->
+                    String.contains "room" (String.toLower msg) || String.contains "#" msg
+
+                Nothing ->
+                    False
+
+        nameError =
+            hasError && not roomError
+
+        describedBy hintId fieldInvalid =
+            if fieldInvalid then
                 hintId ++ " connect-error"
 
             else
                 hintId
 
-        invalidAttrs =
-            if hasError then
+        invalidAttrs fieldInvalid =
+            if fieldInvalid then
                 [ attribute "aria-invalid" "true" ]
 
             else
@@ -228,11 +285,11 @@ fields model current busy hasError =
                          , attribute "autocomplete" auto
                          , attribute "autocapitalize" "off"
                          , attribute "spellcheck" "false"
-                         , attribute "aria-describedby" (describedBy "connect-name-hint")
+                         , attribute "aria-describedby" (describedBy "connect-name-hint" nameError)
                          , disabled busy
                          , onInput ConnectGateName
                          ]
-                            ++ invalidAttrs
+                            ++ invalidAttrs nameError
                         )
                         []
                 }
@@ -257,11 +314,11 @@ fields model current busy hasError =
                          , attribute "autocomplete" "off"
                          , attribute "autocapitalize" "off"
                          , attribute "spellcheck" "false"
-                         , attribute "aria-describedby" (describedBy "connect-room-hint")
+                         , attribute "aria-describedby" (describedBy "connect-room-hint" roomError)
                          , disabled busy
                          , onInput ConnectGateRoom
                          ]
-                            ++ invalidAttrs
+                            ++ invalidAttrs roomError
                         )
                         []
                 }
@@ -283,10 +340,10 @@ fields model current busy hasError =
                          , class "onyx-gate-input"
                          , attribute "autocomplete" "current-password"
                          , attribute "required" ""
-                         , attribute "aria-describedby" (describedBy "connection-password-hint")
+                         , attribute "aria-describedby" (describedBy "connection-password-hint" nameError)
                          , disabled busy
                          ]
-                            ++ invalidAttrs
+                            ++ invalidAttrs nameError
                         )
                         []
                 }

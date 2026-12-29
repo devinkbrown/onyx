@@ -123,8 +123,7 @@ describe('volatile plaintext send owner', () => {
   });
 
   it('accepts an authentic synchronous proof while the fenced sender is returning', async () => {
-    let service: ReturnType<typeof createMemorySendOwner>;
-    service = createMemorySendOwner({ ownerSnapshot: () => owner, isCurrent: () => true, isRegistered: () => true,
+    const service: ReturnType<typeof createMemorySendOwner> = createMemorySendOwner({ ownerSnapshot: () => owner, isCurrent: () => true, isRegistered: () => true,
       policySnapshot: () => policy, prepareLivePlan: async () => plan, validatePreparedPlan: () => true,
       sendLineGroup: ({ context: attempt, recordId }) => {
         void service.reconcileSendOutcome({ context: attempt, recordId, proofRef: Symbol('real-registered-proof') });

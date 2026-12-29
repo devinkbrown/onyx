@@ -291,4 +291,18 @@ describe('authenticated facts collector', () => {
     expect(sent.slice(sentBefore)).toEqual([]);
     service.dispose();
   });
+
+  it('retries PROP after 421 PROP and 800 RPL_IRCX to complete room policy', async () => {
+    const {owner,sent,service}=harness();
+    await service.ingest({physicalContext:owner,sourceKind:'server',line:':irc.facts.test 005 Alice CASEMAPPING=ascii PREFIX=(qaohv)~&@%+ :supported'});
+    service.observeJoinedTarget({owner},'#room');
+    expect(sent.filter(line=>line==='PROP #room')).toHaveLength(1);
+    await service.ingest({physicalContext:owner,sourceKind:'server',line:':irc.facts.test 421 Alice PROP :IRCX command requires ISIRCX'});
+    expect(service.policySnapshot(owner,'#room').complete).toBe(false);
+    await service.ingest({physicalContext:owner,sourceKind:'server',line:':irc.facts.test 800 Alice 1 0 PLAIN 512 :OID=visible'});
+    expect(sent.filter(line=>line==='PROP #room')).toHaveLength(2);
+    await service.ingest({physicalContext:owner,sourceKind:'server',line:':irc.facts.test 819 Alice #room :End of properties'});
+    expect(service.policySnapshot(owner,'#room')).toMatchObject({complete:true,encryption:'off',ephemeralKnown:true});
+    service.dispose();
+  });
 });

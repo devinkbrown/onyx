@@ -36,7 +36,7 @@ view props =
         , if props.membershipChanged then p [ class "warning" ] [ text "Membership or device trust changed. New room messages are paused until the matching commit and welcome are verified." ] else text ""
         , p [] [ text (if props.backupReady then "Encrypted recovery backup is ready." else "A password-protected recovery backup is required before this change can be sent.") ]
         , label []
-            [ input [ type_ "checkbox", checked props.backupConfirmed, disabled props.busy || not props.backupReady, onClick (props.onBackupConfirmation (not props.backupConfirmed)) ] []
+            [ input [ type_ "checkbox", checked props.backupConfirmed, disabled (props.busy || not props.backupReady), onClick (props.onBackupConfirmation (not props.backupConfirmed)) ] []
             , text "I reviewed the recovery backup and want to rotate this room epoch."
             ]
         , div [ class "encrypted-room-setup-actions" ]

@@ -82,7 +82,7 @@ test('connection recovery remains keyboard operable after a failed mock registra
   const inboxBell = page.getByTestId('inbox-bell');
   await tabUntil(page, active => active.testId === 'inbox-bell');
   await page.keyboard.press('Enter');
-  const inbox = page.getByRole('dialog', { name: 'Notification inbox', exact: true });
+  const inbox = page.getByRole('dialog', { name: 'Inbox', exact: true });
   await expect(inbox).toBeVisible();
   await expect(inbox.getByText('Disconnected: connection closed', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');

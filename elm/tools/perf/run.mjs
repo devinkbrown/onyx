@@ -157,7 +157,7 @@ let lanes = [];
 let baselineLanes = [];
 let baselineFailure = null;
 let baselineStage = null;
-let baselineEvidence = null;
+let baselineEvidence;
 
 async function runBrowserLane(stagePath, resultPath, lanePort) {
   await writeFile(resultPath, '', { mode: 0o600 });

@@ -26,10 +26,20 @@ recordingStatus maybeSnapshot ownerCurrent =
         ( True, Just snapshot ) ->
             case snapshot.call of
                 Just call ->
-                    div [ class "onyx-recording-status", attribute "role" "status", attribute "aria-live" "polite", attribute "data-testid" "live-recording-status" ]
-                        [ strong [] [ text ("Recording " ++ snapshot.recording.actual) ]
-                        , span [] [ text (call.conversationId ++ " · Your consent " ++ snapshot.recording.ownConsent) ]
-                        ]
+                    if snapshot.recording.actual == "inactive" && snapshot.recording.desiredAction == Nothing then
+                        text ""
+
+                    else if snapshot.recording.actual == "idle" && snapshot.recording.desiredAction == Nothing then
+                        text ""
+
+                    else if snapshot.recording.actual == "unknown" && snapshot.recording.desiredAction == Nothing then
+                        text ""
+
+                    else
+                        div [ class "onyx-recording-status", attribute "role" "status", attribute "aria-live" "polite", attribute "data-testid" "live-recording-status" ]
+                            [ strong [] [ text ("Recording " ++ snapshot.recording.actual) ]
+                            , span [] [ text (call.conversationId ++ " · Your consent " ++ snapshot.recording.ownConsent) ]
+                            ]
 
                 Nothing ->
                     text ""
@@ -45,17 +55,12 @@ mediaControlPanel maybeSnapshot ownerCurrent activeChannel transcripts captionLa
             if ownerCurrent then maybeSnapshot else Nothing
 
         exactCall snapshot =
-            case ( snapshot.call, activeChannel ) of
-                ( Just call, Just target ) ->
-                    if call.conversationId == target then Just call else Nothing
-
-                _ ->
-                    Nothing
+            snapshot.call
 
         callPanel snapshot call =
             let
                 devices = snapshot.devices
-                liveCall = call.conversationId == Maybe.withDefault "" activeChannel
+                liveCall = True
                 recordStartAllowed = snapshot.recording.rosterState == "complete" && snapshot.recording.allConsented == Just True && snapshot.recording.policyRevision /= Nothing
                 recordPending = snapshot.recording.requestState == "pending" || snapshot.recording.consentRequest == "pending"
                 captions = snapshot.caption
@@ -322,9 +327,28 @@ callStage mediaState hub activeChannel liveCallRef authoringPending =
         section [ class "onyx-call-stage", attribute "aria-label" "Call video stage and participants" ]
             [ div [ class "onyx-call-video-surface" ]
                 [ div [ class "onyx-call-remote-stage", id "onyx-call-remote-stage" ]
-                    [ span [] [ text "Remote video and screen shares appear here" ] ]
+                    [ Html.node "video"
+                        [ id "onyx-call-remote-video"
+                        , class "onyx-call-video-el"
+                        , attribute "autoplay" ""
+                        , attribute "playsinline" ""
+                        , attribute "aria-label" "Remote video and screen share"
+                        ]
+                        []
+                    , span [ class "onyx-call-stage-hint" ] [ text "Remote video and screen shares appear here" ]
+                    ]
                 , div [ class "onyx-call-local-video", id "onyx-call-local-video" ]
-                    [ span [] [ text "Local camera preview" ] ]
+                    [ Html.node "video"
+                        [ id "onyx-call-local-video-el"
+                        , class "onyx-call-video-el"
+                        , attribute "autoplay" ""
+                        , attribute "muted" ""
+                        , attribute "playsinline" ""
+                        , attribute "aria-label" "Local camera preview"
+                        ]
+                        []
+                    , span [ class "onyx-call-stage-hint" ] [ text "Local camera preview" ]
+                    ]
                 ]
             , if List.isEmpty participants then
                 p [ class "onyx-empty-small", attribute "role" "status" ] [ text "Waiting for call participants…" ]
@@ -358,7 +382,8 @@ callStage mediaState hub activeChannel liveCallRef authoringPending =
                                       else
                                         text ""
                                     , if hasHand then
-                                        span [ attribute "title" "Hand raised", attribute "aria-label" "Hand raised" ] [ text "✋" ]
+                                        span [ attribute "title" "Hand raised", attribute "aria-label" "Hand raised" ]
+                                            [ span [ class "onyx-icon", attribute "data-icon" "hand", attribute "aria-hidden" "true" ] [] ]
 
                                       else
                                         text ""
@@ -370,15 +395,9 @@ callStage mediaState hub activeChannel liveCallRef authoringPending =
             , case ( room, liveCallRef ) of
                 ( Just where_, Just _ ) ->
                     div [ class "onyx-call-react-bar", attribute "aria-label" "Call reactions" ]
-                        [ button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/hand up") ] [ text "Raise hand" ]
-                        , button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/hand down") ] [ text "Lower hand" ]
-                        , button [ type_ "button", disabled authoringPending, onClick (ComposerInput "/transcript") ] [ text "Load transcript" ]
-                        , button
-                            [ type_ "button"
-                            , disabled authoringPending
-                            , onClick (RuntimeDomainActionRequested (RuntimeDomain.MediaScreenStop where_))
-                            ]
-                            [ text "Stop screen share" ]
+                        [ button [ type_ "button", disabled authoringPending, onClick (ExecuteSlashCommand { target = Just where_, command = "/hand up" }) ] [ text "Raise hand" ]
+                        , button [ type_ "button", disabled authoringPending, onClick (ExecuteSlashCommand { target = Just where_, command = "/hand down" }) ] [ text "Lower hand" ]
+                        , button [ type_ "button", disabled authoringPending, onClick (ExecuteSlashCommand { target = Just where_, command = "/transcript" }) ] [ text "Load transcript" ]
                         ]
 
                 _ ->
@@ -459,7 +478,34 @@ callsHub hub activeChannel liveCallRef selfMuted selfDeafened qualityView qualit
                         text ""
                 ]
             ]
-        , if inCall then
+        , if presentation == HubRingingIn then
+            div [ class "onyx-calls-controls onyx-call-dock" ]
+                [ button
+                    [ type_ "button"
+                    , class "onyx-calls-primary"
+                    , attribute "data-onyx-media-capture" "voice"
+                    , attribute "data-onyx-media-conversation" (Maybe.withDefault (Maybe.withDefault "" activeChannel) label)
+                    ]
+                    [ text "Accept" ]
+                , button
+                    [ type_ "button"
+                    , class "onyx-calls-leave"
+                    , onClick CallLeave
+                    ]
+                    [ text "Decline" ]
+                ]
+
+          else if presentation == HubRingingOut then
+            div [ class "onyx-calls-controls onyx-call-dock" ]
+                [ button
+                    [ type_ "button"
+                    , class "onyx-calls-leave"
+                    , onClick CallLeave
+                    ]
+                    [ text "Cancel" ]
+                ]
+
+          else if inCall then
             div [ class "onyx-calls-controls onyx-call-dock" ]
                 [ button
                     [ type_ "button"

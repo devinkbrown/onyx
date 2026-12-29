@@ -13,11 +13,11 @@ async function startFixture(t, files) {
   const tlsDir = await mkdtemp(join(tmpdir(), 'onyx-serve-https-tls-'));
   const keyPath = join(tlsDir, 'key.pem');
   const certPath = join(tlsDir, 'cert.pem');
-  let served;
+  const state = { served: null };
   t.after(async () => {
-    if (served) {
-      served.server.closeAllConnections?.();
-      await new Promise(resolvePromise => served.server.close(resolvePromise));
+    if (state.served) {
+      state.served.server.closeAllConnections?.();
+      await new Promise(resolvePromise => state.served.server.close(resolvePromise));
     }
     await Promise.all([rm(root, { recursive: true, force: true }), rm(tlsDir, { recursive: true, force: true })]);
   });
@@ -32,8 +32,8 @@ async function startFixture(t, files) {
     await mkdir(dirname(fullPath), { recursive: true });
     await writeFile(fullPath, contents, { mode: 0o600 });
   }
-  served = await serve({ root, key: await readFile(keyPath), cert: await readFile(certPath) });
-  return served.url;
+  state.served = await serve({ root, key: await readFile(keyPath), cert: await readFile(certPath) });
+  return state.served.url;
 }
 
 function request(url, pathname) {

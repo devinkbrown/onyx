@@ -565,8 +565,7 @@ export function createCredentialOwner(deps: CredentialOwnerDependencies) {
                   // holding, but remove the now-unrepresentable remembered bundle.
                   delete store[scope];rememberedScopes.delete(scope);
                   for(const [ref,holding] of holdings)if(holding.ownerKey===scope)holdings.set(ref,{...holding,remembered:false});
-                }else if(!mesh){delete store[scope];rememberedScopes.delete(scope);}
-                else{store[scope]={...record,local,mesh};}
+                }else{store[scope]={...record,local,mesh};}
                 deps.storage.setItem(STORAGE_KEY,JSON.stringify(store));
               }
             }catch{/* private remembered state remains unavailable; no public secret detail */}

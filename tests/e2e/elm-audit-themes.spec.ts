@@ -68,7 +68,7 @@ test.describe('every built-in look', () => {
       await page.screenshot({ path: path.join(SHOTS, `${id}-${info.project.name}.png`), fullPage: false });
       // Persists across a reload.
       await page.reload();
-      await page.waitForFunction(() => (window as any).__onyxBooted === true);
+      await page.waitForFunction(() => (window as Window & { __onyxBooted?: boolean }).__onyxBooted === true);
       expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe(id);
       const again = await palette(page);
       expect(again.bg).toBe(p.bg);
@@ -108,7 +108,7 @@ test('THEME-appearance picking a look on /appearance restyles the page and the a
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute('data-theme'))).toBe('plum');
   // Into the app through the page's own link.
   await page.getByRole('link', { name: /back to app/i }).click();
-  await page.waitForFunction(() => (window as any).__onyxBooted === true);
+  await page.waitForFunction(() => (window as Window & { __onyxBooted?: boolean }).__onyxBooted === true);
   await expect.poll(async () => (await palette(page)).bg).toBe('rgb(27, 18, 32)');
 });
 

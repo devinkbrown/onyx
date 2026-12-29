@@ -15,13 +15,13 @@ import type { BrowserPlatform } from './browser-platform';
 import { createMetrics } from './metrics';
 import { createMediaCapture, type CaptureKind, type CaptureReadiness } from './media-capture';
 import { createNotificationRouter, type AllowedNotificationRoute } from './notification-router';
-import { createOwnedStorage, type OwnedMessageInput, type OwnedMessageRow, type OwnedTargetRequest } from './owned-storage';
+import { createOwnedStorage, type OwnedMessageInput, type OwnedMessageRow } from './owned-storage';
 import { createDraftStore } from './draft-store';
 import { createSessionOperationOwner, type SessionOperationLease } from './session-operation-owner';
 import { createSessionMeshControl, type SessionControlResult } from './session-mesh-control';
 import { createAccountCommunityService, type CommunityResult } from './account-community-service';
 import { createIntegrationOperations, type IntegrationAction, type IntegrationResult, type IntegrationView } from './integration-operations';
-import { createOutboxJournal, type QueueIntent, type JournalRow } from './outbox-journal';
+import { createOutboxJournal } from './outbox-journal';
 import { createReadAnchorStore } from './read-anchor-store';
 import { createSettingsStore } from './settings-store';
 import { createEvictionPolicy } from './eviction-policy';
@@ -41,7 +41,7 @@ import type { MediaIdentityAdapter, MediaIdentityContext } from '../../src/lib/c
 import type { LocalNamespaceTicket, LocalOwnerGrant } from './local-workspace-owner';
 import type { CryptoPolicy, FreshGenesisFact } from './private-crypto-provider';
 import { createWorkerLifecycle, type BuildCompatibility, type ClientActivationState, type WorkerStatus } from './worker-lifecycle';
-import { createBrowserNotificationAdapter, createPlatformPrivateStore, createPushLifecycle, type PushSnapshot, type PushIntent } from './push-lifecycle';
+import { createBrowserNotificationAdapter, createPlatformPrivateStore, createPushLifecycle, type PushSnapshot } from './push-lifecycle';
 import {
   makeAccountGeneration, makeAccountId, makeConnectionGeneration,
   makeConversationId, makeMessageId, makeReadMarkerTimestamp, makeWireTimestamp, makeEndpointId, makeLocalPhysicalEpoch, makeNetworkId, makeOwnerRef, makeOwnerSnapshot, makeRequestId, canonicalTupleKey,
@@ -348,6 +348,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     }), parsed[0]!);
   };
   let privateAccountSecurity: ReturnType<typeof createPrivateAccountSecurity> | null = null;
+  // eslint-disable-next-line prefer-const -- forward-declared for earlier closures; assigned once at line 1868 (TDZ if const)
   let privateCrypto!: ReturnType<typeof createPrivateCryptoProvider>;
   let credentialProjection: { readonly credentials: readonly CredentialMetadata[]; readonly issuance: 'idle'|'pending'|'unknown'; readonly remembered: boolean } = { credentials: [], issuance: 'idle', remembered: false };
   const domainListeners = new Set<(event: RuntimeDomainObservation) => void>();
@@ -436,7 +437,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
   let tabIntents = newTabIntentOwner(networkId);
   let activeTabIntentRef: string | null = null;
   let lastWorkspaceGrant: LocalOwnerGrant | null = null;
-  let localWorkspaces = createLocalWorkspaceOwner({ indexedDB: typeof indexedDB === 'undefined' ? null : indexedDB,
+  const localWorkspaces = createLocalWorkspaceOwner({ indexedDB: typeof indexedDB === 'undefined' ? null : indexedDB,
     configuredNetworks: () => [...new Set([networkId,...(config.endpointRegistry ?? []).map(entry=>makeNetworkId(entry.networkId)).filter((value):value is NetworkId=>value!==null)])],
     isProvenLiveOwner: owner => isCurrent(owner) && owner.accountId !== null && learnedPrefix !== null,
     isCurrentGuestOwner: owner => isCurrent(owner) && owner.accountId === null && owner.physicalRef !== null && learnedPrefix !== null,
@@ -653,8 +654,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       pendingPasswordDialog={ownerRef:owner.ownerRef,token:dialogToken,cancel:()=>finish(null)};
       cancel.addEventListener('click',()=>finish(null),{once:true});
       form.addEventListener('submit',event=>{
-        event.preventDefault();const ownerNow=snapshot();let value=field.value;field.value='';
-        const bytes=new TextEncoder().encode(value);value='';
+        event.preventDefault();const ownerNow=snapshot();const value=field.value;field.value='';
+        const bytes=new TextEncoder().encode(value);
         const hasControl=Array.from(new TextDecoder().decode(bytes),character=>character.codePointAt(0)??0).some(code=>code<0x20||code===0x7f);
         if(!isCurrent(owner)||ownerNow.ownerRef!==owner.ownerRef||bytes.byteLength<12||bytes.byteLength>1024||hasControl){bytes.fill(0);finish(null);return;}
         const passwordRef=randomRef();privatePasswords.set(passwordRef,{ownerRef:owner.ownerRef,purpose:input.purpose,bytes,expiresAt:Date.now()+3*60_000});
@@ -964,6 +965,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       return !!saved&&isCurrent(context.owner)&&isCurrent(saved)&&saved.ownerRef===context.owner.ownerRef&&saved.physicalRef===context.owner.physicalRef
         &&advertisedCapabilities.has('sasl')&&/(?:^|[\s,])SESSION-TOKEN(?:$|[\s,])/iu.test(mechanisms)&&transport.isCurrent(context.owner);},randomRef,
     onPrivateAccountLine:(line,owner)=>{const prefix=learnedPrefix;if(prefix)privateAccountSecurity?.ingest({line,owner,serverPrefix:prefix});} });
+  // eslint-disable-next-line prefer-const -- forward-declared for earlier closures; assigned once at line 1521 (TDZ if const)
   let credentials: ReturnType<typeof createCredentialOwner>;
   const transport = createTransportOwner({
     currentOwner: snapshot,
@@ -1101,7 +1103,8 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
             && stagedProof.physicalRef === owner.physicalRef
             && stagedProof.serverPrefix === learnedPrefix
             && !!currentNick
-            && normalizeCase(stagedProof.recipient, caseMapping ?? 'ascii') === normalizeCase(currentNick, caseMapping ?? 'ascii')) {
+            && (normalizeCase(stagedProof.recipient, caseMapping ?? 'ascii') === normalizeCase(currentNick, caseMapping ?? 'ascii')
+              || normalizeCase(stagedProof.account, caseMapping ?? 'ascii') === normalizeCase(currentNick, caseMapping ?? 'ascii'))) {
             applyProvenAccount(stagedProof.account);
             // Keep the welcome that completed proof on this socket's new account owner.
             const proven = snapshot();
@@ -1491,7 +1494,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     },
   });
   const reportIngress = transport.onPrivateIngress(event => privateReport.consume(event.payload));
-  const identifyIngress=transport.onPrivateIngress(envelope=>{
+  const _identifyIngress=transport.onPrivateIngress(envelope=>{
     const {line,owner:sourceOwner,sourceKind}=envelope.payload;const owner=snapshot();
     if(disposed||sourceKind!=='server'||!learnedPrefix||sourceOwner.ownerRef!==owner.ownerRef
       ||sourceOwner.physicalRef!==owner.physicalRef||sourceOwner.connectionGeneration!==owner.connectionGeneration)return false;
@@ -1737,7 +1740,6 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     return true;
   });
 
-  const localScheme = (request: { readonly schemaVersion: 1; readonly requestId: RequestId; readonly owner: OwnerSnapshot }) => localWorkspaces.conversationSchemeForRequest(request);
   const canonicalForTicket = (owner: OwnerSnapshot, target: ConversationId, ticket: LocalNamespaceTicket): string | null => {
     const scheme=ticket.conversationScheme;
     if(!scheme||!target||target.length>512||/[\u0000-\u001f\u007f]/u.test(target))return null;
@@ -1974,7 +1976,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const head=privateCrypto?.groupProviders.currentAcceptedHead(owner,conversationId)??null;
       publishDomain('group',{kind:'group',phase:state,conversationId,epoch:head?.epoch??null,currentCommitHashHex:head?.commitHashHex??null,plan:null,devices:[],operationRef:null,historyOnly:false,bootstrap:null,backupPreview:null,backupOutcome:'none'});
     },
-    readBackupPassword:async(owner,conversationId,epoch)=>{
+    readBackupPassword:async(owner,_conversationId,_epoch)=>{
       if(!isCurrent(owner)||owner.accountId===null)return null;
       if(!runtimeRequest(owner))return null;
       const result=await requestPrivatePassword({purpose:'group-backup-export',ownerRef:owner.ownerRef,
@@ -2227,7 +2229,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const folded=normalizeCase(target,scheme.name);
       return canonicalTupleKey([String(owner.networkId),scheme.name,folded]);
     },
-    projectForPersistence:async({context,conversationId,wireBodyRef,candidate})=>{
+    projectForPersistence:async({context,conversationId,wireBodyRef:_wireBodyRef,candidate})=>{
       if(!isCurrent(context.owner)||!localWorkspaces.namespaceForRequest(context))return {kind:'blocked' as const,reason:'stale-owner' as const};
       const policy=cryptoPolicy(context.owner,conversationId);
       if(!policy||policy.encryption==='unknown')return {kind:'blocked' as const,reason:'policy-unknown' as const};
@@ -2809,7 +2811,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       if(!peer||peer.owner.ownerRef!==input.owner.ownerRef)return {...base,status:'blocked',completionScope:'local',reason:'memo-recipient-unverified',view:null};
       queued=await journal.queueMemo({...request,clientIntentId,operation:'memo-send',recipientAccount:peer.accountId,body:input.text});
     }else queued=await journal.queueMessage({...request,clientIntentId,operation:'privmsg',conversationId,body:input.text,replyTo:input.replyTo,messageKind,audiencePrefix});
-    if(input.intent==='chat'&&queued.status==='memory-only'&&clientIntentId===request.requestId)return sendInMemory();
+    if(input.intent==='chat'&&(queued.status==='memory-only'||queued.status==='unavailable')&&clientIntentId===request.requestId)return sendInMemory();
     let status:RuntimeDomainResult['status']=queued.status==='queued'||queued.status==='existing'?'accepted':queued.status==='memory-only'?'held':queued.status==='stale-owner'?'cancelled':'blocked';
     let reason:string|null=status==='accepted'?null:queued.status;
     let unconfirmed=false;
@@ -3736,7 +3738,6 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         publishDomain('continuation',view);return domainResult(command,{status,scope,reason,view});
       }
       if (command.domain === 'session') {
-        const state = credentials.state(owner);
         let status: RuntimeDomainResult['status'] = 'accepted'; let scope: RuntimeDomainResult['completionScope'] = 'local'; let reason: string|null = null;
         if(['local-list','local-drop','mesh-list','mesh-next','mesh-revoke','mesh-reconcile','mesh-dismiss'].includes(command.action)){
           if(!sessionMeshControl)return domainResult(command,{status:'blocked',reason:'session-control-unavailable'});
@@ -4455,7 +4456,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
         }
         if(command.action.startsWith('worker-')) {
           if(!workerLifecycle||!buildCompatibility)return domainResult(command,{status:'blocked',reason:'build-compatibility-unavailable',view:{kind:'platform',worker:null,push:null}});
-          let result:WorkerStatus|null=null;let activationRef:string|null=null;let targetRef:string|null=null;
+          let result:WorkerStatus|null=null;let activationRef:string|null=null;let targetRef:string|null;
           if(command.action==='worker-register'){
             const local=clientActivationState(owner);
             if(local)workerLifecycle.reportClientState(local);
@@ -4473,7 +4474,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
             if(!active||active.ownerRef!==owner.ownerRef)return domainResult(command,{status:'blocked',reason:'activation-unavailable',view:{kind:'platform',worker:null,push:null}});
             result=await workerLifecycle.requestActivation({...requestContext,requestId:active.requestId,targetBuildId:active.buildId,action:'cancel'});workerActivations.delete(ref);
           }
-          if(result){targetRef=randomRef();workerTargets.set(targetRef,{ownerRef:owner.ownerRef,buildId:result.buildId});const workerView={status:result.status,reason:result.reason,pendingClientCount:result.pendingClientCount,buildId:result.buildId,targetRef,activationRef};
+          if(result){const waitingBuildId=workerLifecycle.waitingTarget()??result.buildId;targetRef=randomRef();workerTargets.set(targetRef,{ownerRef:owner.ownerRef,buildId:waitingBuildId});const workerView={status:result.status,reason:result.reason,pendingClientCount:result.pendingClientCount,buildId:waitingBuildId,targetRef,activationRef};
             return domainResult(command,{status:result.status==='ready'?'accepted':result.status==='failed'||result.status==='unsupported'?'failed':result.status==='blocked-by-clients'?'held':'pending',scope:'local',reason:result.reason,view:{kind:'platform',worker:workerView,push:null}});}
         }
         if(!pushLifecycle||!platform)return domainResult(command,{status:'blocked',reason:'platform-unavailable',view:{kind:'platform',worker:null,push:null}});
@@ -4587,7 +4588,6 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
     if(disposed||!entry||entry.purpose!=='operator-import'||entry.expiresAt<=Date.now()||entry.ownerRef!==context.owner.ownerRef||!sameOwnerSnapshot(entry.owner,context.owner)||!isCurrent(context.owner))return null;
     try{const bytes=new Uint8Array(await entry.file.arrayBuffer());if(!isCurrent(context.owner)||privateInputs.get(ref!)!==entry||entry.expiresAt<=Date.now()){bytes.fill(0);return null;}privateInputs.delete(ref!);operatorInputTokens.delete(ref!);return bytes;}catch{return null;}
   };
-  type MediaGesture='caption-prepare'|'audio-recover'|'output-select';
   type MediaGestureResult={readonly state:string;readonly reason:string|null};
   const currentGestureCall=(owner:OwnerSnapshot,conversationId:string,callRef:string):{readonly requestId:RequestId;readonly conversationId:ConversationId;readonly callRef:import('./contracts').MediaCallRef}|null=>{
     const room=makeConversationId(conversationId);const active=activeMediaRequest;
@@ -5039,6 +5039,12 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
       const owner=snapshot();const request=runtimeRequest(owner);const conversationId=makeConversationId(target);
       if(!request||!conversationId)return {status:'unavailable',affected:0};const result=await ownedStorage.clear({...request,conversationId});return {status:result.status==='ready'?'ready':result.status==='stale-owner'?'stale':'unavailable',affected:result.affected};
     },
+    async vaultClassifyTarget(target:string):Promise<'encrypted'|'plain'|'unknown'> {
+      const owner=snapshot();const request=runtimeRequest(owner);const conversationId=makeConversationId(target);
+      if(!request||!conversationId)return 'unknown';
+      const result=await ownedStorage.classifyTarget({...request,conversationId});
+      return result.status==='ready'?result.privacy:'unknown';
+    },
     async vaultExport(targets:readonly string[],outputRef:string):Promise<boolean> {
       const owner=snapshot();const request=runtimeRequest(owner);const conversationIds=targets.map(makeConversationId).filter((value):value is ConversationId=>value!==null);
       if(!request||!conversationIds.length||conversationIds.length>100)return false;
@@ -5125,7 +5131,7 @@ export function createBrowserRuntime(config: BrowserRuntimeConfig) {
      *  epochs return null; the shell then renders the missing-key state. */
     async openRoomFromCurrentEpoch(input:{readonly owner:OwnerSnapshot;readonly conversationId:string;readonly envelope:string;readonly requestId:string}):Promise<string|null>{
       const conversationId=makeConversationId(input.conversationId),requestId=makeRequestId(input.requestId);
-      if(!conversationId||!requestId||!conversationId.startsWith('#')||!isCurrent(input.owner)||typeof input.envelope!=='string'||input.envelope.length>64*1024
+      if(!conversationId||!requestId||!(conversationId.startsWith('#')||conversationId.startsWith('&'))||!isCurrent(input.owner)||typeof input.envelope!=='string'||input.envelope.length>64*1024
         ||parseGroupEnvelope(input.envelope)===null)return null;
       const opened=await privateCrypto.groupProviders.openRoom(input.owner,conversationId,input.envelope);
       return isCurrent(input.owner)?opened:null;

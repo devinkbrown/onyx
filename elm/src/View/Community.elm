@@ -93,8 +93,28 @@ directoryStatus feed =
 
 roomCard : Stats.StatsChannel -> Html Msg
 roomCard room =
+    let
+        metaParts =
+            List.filter (not << String.isEmpty)
+                [ if room.present > 0 then
+                    String.fromInt room.present ++ (if room.present == 1 then " person here" else " people here")
+
+                  else
+                    ""
+                , if room.messages > 0 then
+                    String.fromInt room.messages ++ " messages"
+
+                  else
+                    ""
+                ]
+    in
     li [ class "community-card" ]
         [ h3 [] [ text room.channel ]
+        , if List.isEmpty metaParts then
+            text ""
+
+          else
+            p [ class "community-card-meta" ] [ text (String.join " · " metaParts) ]
         , if String.isEmpty room.topic then
             text ""
 

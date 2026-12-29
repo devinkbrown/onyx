@@ -189,6 +189,12 @@ export function stampElmRouteMetadata(html, entrypoint) {
       name,
     );
   }
+  stamped = replaceExactlyOnce(
+    stamped,
+    /<noscript>[\s\S]*?<\/noscript>/,
+    `<noscript><main style="background:#0e1518;color:#e9e5d8;font-family:system-ui,sans-serif;padding:2rem;max-width:44rem;margin:0 auto"><h1>${title}</h1><p>${description}</p><p><a href="/" style="color:#e8a33d">Onyx home</a> · <a href="/guides/" style="color:#e8a33d">Guides</a> · <a href="/status/" style="color:#e8a33d">Status</a> · <a href="/download/" style="color:#e8a33d">Download</a></p></main></noscript>`,
+    'noscript',
+  );
   return stamped;
 }
 
@@ -216,10 +222,47 @@ export function stampElmNotFoundMetadata(html) {
     `<meta name="description" content="${escapeHtml(NOT_FOUND.description)}" />`,
     'description',
   );
+  stamped = replaceExactlyOnce(
+    stamped,
+    /<meta\s+property="og:title"[\s\S]*?\/>/,
+    `<meta property="og:title" content="${escapeHtml(NOT_FOUND.title)}" />`,
+    'og:title',
+  );
+  stamped = replaceExactlyOnce(
+    stamped,
+    /<meta\s+property="og:description"[\s\S]*?\/>/,
+    `<meta property="og:description" content="${escapeHtml(NOT_FOUND.description)}" />`,
+    'og:description',
+  );
+  stamped = replaceExactlyOnce(
+    stamped,
+    /<meta\s+name="twitter:title"[\s\S]*?\/>/,
+    `<meta name="twitter:title" content="${escapeHtml(NOT_FOUND.title)}" />`,
+    'twitter:title',
+  );
+  stamped = replaceExactlyOnce(
+    stamped,
+    /<meta\s+name="twitter:description"[\s\S]*?\/>/,
+    `<meta name="twitter:description" content="${escapeHtml(NOT_FOUND.description)}" />`,
+    'twitter:description',
+  );
   stamped = removeExactlyOnce(stamped, /<link\s+rel="canonical"[\s\S]*?\/>/, 'canonical');
   stamped = removeExactlyOnce(stamped, /<meta\s+property="og:url"[\s\S]*?\/>/, 'og:url');
   stamped = stamped.replace('</head>', '  <meta name="robots" content="noindex, nofollow" />\n</head>');
   return stamped;
+}
+
+export function buildSitemapXml() {
+  const urls = [
+    `${ORIGIN}/`,
+    ...ELM_ROUTE_ENTRYPOINTS
+      .filter((entry) => !entry.canonicalRoute && entry.route !== 'app')
+      .map((entry) => `${ORIGIN}/${entry.route}/`),
+  ];
+  const entries = urls
+    .map((loc) => `  <url>\n    <loc>${escapeHtml(loc)}</loc>\n  </url>`)
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
 }
 
 async function main() {
@@ -236,7 +279,8 @@ async function main() {
     await writeFile(resolve(dir, 'index.html'), stamped);
   }
   await writeFile(resolve(distDir, '404.html'), stampElmNotFoundMetadata(base));
-  console.log(`materialized ${ELM_ROUTE_ENTRYPOINTS.length} Elm route documents + 404.html`);
+  await writeFile(resolve(distDir, 'sitemap.xml'), buildSitemapXml());
+  console.log(`materialized ${ELM_ROUTE_ENTRYPOINTS.length} Elm route documents + 404.html + sitemap.xml`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

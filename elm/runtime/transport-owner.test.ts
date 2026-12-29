@@ -299,7 +299,7 @@ describe('alternative transport ownership', () => {
     const publicLines: string[] = [];
     const order: string[] = [];
     let privateOwner: OwnerSnapshot | null = null;
-    let written: string[] = [];
+    const written: string[] = [];
     const transport = createTransportOwner({
       currentOwner: () => liveOwner, isCurrentOwner: () => true,
       authenticatedPrefix: hooks.authenticatedPrefix ?? (() => 'irc.transport.test'),
@@ -416,8 +416,7 @@ describe('alternative transport ownership', () => {
   it('rechecks owner and attempt after ingress hooks and fences old alternative callbacks', () => {
     const callback: { current: ((value: string) => void) | null } = { current: null };
     let hookCalls = 0;
-    let f!: ReturnType<typeof setup>;
-    f = setup({ beforeIngressLine: (_line, capturedOwner) => {
+    const f: ReturnType<typeof setup> = setup({ beforeIngressLine: (_line, capturedOwner) => {
       hookCalls += 1;
       expect(capturedOwner).toEqual(f.owner);
       f.owner = makeOwner('fedcba9876543210fedcba9876543210', 'bcdefghijklmnopqrstuvw', 2);
@@ -437,8 +436,7 @@ describe('alternative transport ownership', () => {
     f.transport.dispose();
   });
   it('blocks an alternative wire write when beforeSend changes the owner', () => {
-    let f!: ReturnType<typeof setup>;
-    f = setup({ beforeSend: () => {
+    const f: ReturnType<typeof setup> = setup({ beforeSend: () => {
       f.owner = makeOwner('fedcba9876543210fedcba9876543210', 'bcdefghijklmnopqrstuvw', 2);
     } });
     expect(f.transport.connectAlternative(f.intent).kind).toBe('transport-admitted');

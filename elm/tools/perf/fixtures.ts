@@ -182,7 +182,7 @@ export async function installWire(page: Page, name: string, options: { roster?: 
         if (marker) socket.send(`:server PONG server :${marker}`);
       } else if (line.startsWith('NICK ')) {
         const nextNick = line.slice('NICK '.length).trim();
-        if (!/^[A-Za-z0-9_\[\]\\^{}|`-]{1,64}$/u.test(nextNick)) return;
+        if (!/^[A-Za-z0-9_[\]\\^{}|`-]{1,64}$/u.test(nextNick)) return;
         if (state.registered && currentNick && nextNick !== currentNick) {
           socket.send(`:${currentNick}!u@h NICK :${nextNick}`);
         }
@@ -224,7 +224,7 @@ export async function installWire(page: Page, name: string, options: { roster?: 
           const ref = nextBatchRef(state);
           socket.send(`:server BATCH +${ref} draft/chathistory-targets`);
           socket.send(`:server BATCH -${ref}`);
-        } else if (args.length >= 3 && /^[#&A-Za-z0-9_\[\]\\^{}|`-]{1,128}$/u.test(args[1] ?? '')) {
+        } else if (args.length >= 3 && /^[#&A-Za-z0-9_[\]\\^{}|`-]{1,128}$/u.test(args[1] ?? '')) {
           sendEmptyHistoryBatch(state, args[1]!);
         }
       } else if (line.startsWith('IDENTIFY ')) {
